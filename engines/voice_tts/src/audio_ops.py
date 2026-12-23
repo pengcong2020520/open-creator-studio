@@ -1,0 +1,336 @@
+"""Pure-stdlib 16/24-bit PCM WAV room-tone tail repair, equal-power stitching & v2.6 audit."""
+from __future__ import annotations
+
+import cmath
+import json
+import math
+import random
+import struct
+import wave
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+
+def read_wav_mono(path: Path) -> Tuple[List[float], int, int]:
+    """Read 16-bit or 24-bit PCM WAV into mono floats in [-1.0, 1.0]."""
+    with wave.open(str(path), "rb") as w:
+        n_ch = w.getnchannels()
+        sw = w.getsampwidth()
+        sr = w.getframerate()
+        raw = w.readframes(w.getnframes())
+
+    if sw == 2:
+        total = len(raw) // 2
+        vals = struct.unpack(f"<{total}h", raw[:total * 2])
+        scale = 32768.0
+    elif sw == 3:
+        total = len(raw) // 3
+        vals_list: List[int] = []
+        for i in range(0, total * 3, 3):
+            v = raw[i] | (raw[i + 1] << 8) | (raw[i + 2] << 16)
+            if v & 0x800000:
+                v -= 0x1000000
+            vals_list.append(v)
+        vals = vals_list
+        scale = 8388608.0
+    else:
+        raise ValueError(f"Unsupported PCM width {sw * 8}-bit (supported: 16, 24)")
+
+    frames = len(vals) // max(1, n_ch)
+    mono = [vals[f * n_ch] / scale for f in range(frames)]
+    return mono, sr, sw * 8
+
+
+def write_wav_mono(path: Path, samples: List[float], sr: int = 24000, bit_depth: int = 16) -> None:
+    path = path.resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    buf = bytearray()
+    for s in samples:
+        clamped = max(-1.0, min(1.0, s))
+        if bit_depth == 16:
+            iv = max(-32768, min(32767, int(clamped * 32767)))
+            buf.extend(struct.pack("<h", iv))
+        elif bit_depth == 24:
+            iv = max(-8388608, min(8388607, int(clamped * 8388607)))
+            if iv < 0:
+                iv += 0x1000000
+            buf.extend(bytes((iv & 0xFF, (iv >> 8) & 0xFF, (iv >> 16) & 0xFF)))
+        else:
+            raise ValueError(f"Unsupported output bit_depth: {bit_depth}")
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(bit_depth // 8)
+        w.setframerate(sr)
+        w.writeframes(bytes(buf))
+
+
+def _make_room_tone(length: int, sr: int, floor_dbfs: float = -48.0, seed: int = 20261223) -> List[float]:
+    """Deterministic gentle warm room-tone noise bed matching target dBFS."""
+    rng = random.Random(seed)
+    raw = [rng.gauss(0.0, 1.0) for _ in range(max(1, length))]
+    # Simple 5-tap moving average low-pass for gentle natural room warmth
+    smoothed: List[float] = []
+    acc = 0.0
+    for i, x in enumerate(raw):
+        acc += x
+        if i >= 5:
+            acc -= raw[i - 5]
+        smoothed.append(acc / min(5, i + 1))
+    rms = math.sqrt(sum(v * v for v in smoothed) / len(smoothed) + 1e-12)
+    target = 10.0 ** (floor_dbfs / 20.0)
+    scale = target / rms
+    return [v * scale for v in smoothed[:length]]
+
+
+def _rms_db(samples: List[float]) -> float:
+    if not samples:
+        return -120.0
+    rms = math.sqrt(sum(s * s for s in samples) / len(samples))
+    return 20.0 * math.log10(max(rms, 1e-6))
+
+
+def repair_tail_with_room_tone(
+    samples: List[float],
+    sr: int,
+    fade_ms: float = 30.0,
+    floor_dbfs: float = -48.0,
+) -> List[float]:
+    """
+    v2.6 tail repair: eliminate digital-zero cliffs (-80/-120 dB) via smooth raised-cosine
+    fade + gentle continuous room-tone floor blended into ultra-quiet tail samples.
+    """
+    out = list(samples)
+    if len(out) < max(16, int(sr * 0.04)):
+        return out
+
+    fade_n = min(len(out) // 4, max(8, int(sr * fade_ms / 1000.0)))
+    # Smoothly taper trailing active speech before silence gap if any
+    nz_indices = [i for i, v in enumerate(out) if abs(v) > 2e-4]
+    if nz_indices:
+        end_i = nz_indices[-1] + 1
+        f0 = max(0, end_i - fade_n)
+        fl = end_i - f0
+        if fl > 2:
+            for k in range(fl):
+                ang = (math.pi / 2.0) * (k / float(fl - 1))
+                out[f0 + k] *= math.cos(ang)
+        for j in range(end_i, len(out)):
+            out[j] = 0.0
+
+    # Blend continuous room-tone floor into the trailing zone wherever ORIGINAL local RMS < -44 dBFS
+    # (read from unmodified snapshot so earlier blended noise does not damp later weights!)
+    tail_zone = min(len(out), int(sr * 0.14))
+    bed = _make_room_tone(tail_zone, sr, floor_dbfs=floor_dbfs)
+    start_tail = len(out) - tail_zone
+    orig_tail = out[start_tail:]
+    win = max(8, int(sr * 0.015))
+    for i in range(tail_zone):
+        lo = max(0, i - win // 2)
+        hi = min(tail_zone, i + win // 2 + 1)
+        env_db = _rms_db(orig_tail[lo:hi])
+        weight = max(0.0, min(1.0, (-44.0 - env_db) / 24.0))
+        out[start_tail + i] = orig_tail[i] + bed[i] * weight
+    return out
+
+
+def overlap_stitch(
+    beat_wavs: List[Path],
+    gaps_ms: List[int],
+    out_wav: Path,
+    manifest_path: Optional[Path] = None,
+    xfade_ms: float = 36.0,
+    floor_dbfs: float = -48.0,
+    end_pad_ms: int = 300,
+) -> Dict[str, Any]:
+    if not beat_wavs:
+        raise ValueError("No beat WAV files supplied to stitch.")
+
+    loaded: List[List[float]] = []
+    sr_ref = 0
+    for wp in beat_wavs:
+        mono, sr, _ = read_wav_mono(wp)
+        if sr_ref == 0:
+            sr_ref = sr
+        elif sr != sr_ref:
+            raise ValueError(f"Sample rate mismatch: {wp.name} is {sr} Hz, expected {sr_ref} Hz")
+        loaded.append(repair_tail_with_room_tone(mono, sr_ref, floor_dbfs=floor_dbfs))
+
+    xfade_n = max(8, int(sr_ref * xfade_ms / 1000.0))
+    stitched: List[float] = []
+    timeline: List[Dict[str, Any]] = []
+    seed_offset = 100
+
+    cur_cursor = 0
+    for idx, seg in enumerate(loaded):
+        start_s = round(cur_cursor / float(sr_ref), 4)
+        dur_s = round(len(seg) / float(sr_ref), 4)
+        end_s = round(start_s + dur_s, 4)
+
+        if idx == 0:
+            stitched = list(seg)
+        else:
+            prev_gap_ms = int(gaps_ms[idx - 1]) if idx - 1 < len(gaps_ms) else 220
+            gap_n = max(0, int(sr_ref * prev_gap_ms / 1000.0))
+            if gap_n > 0:
+                gap = _make_room_tone(gap_n, sr_ref, floor_dbfs=floor_dbfs, seed=2026 + seed_offset)
+                seed_offset += 1
+                f = min(xfade_n, len(stitched) // 6, len(seg) // 6, max(1, gap_n // 2))
+                if f > 1:
+                    gh = _make_room_tone(f, sr_ref, floor_dbfs=floor_dbfs, seed=3026 + seed_offset)
+                    gt = _make_room_tone(f, sr_ref, floor_dbfs=floor_dbfs, seed=4026 + seed_offset)
+                    for k in range(f):
+                        ang = (math.pi / 2.0) * (k / float(f - 1))
+                        c, s = math.cos(ang), math.sin(ang)
+                        stitched[-f + k] = stitched[-f + k] * c + gh[k] * s
+                        seg[k] = gt[k] * c + seg[k] * s
+                stitched.extend(gap)
+                stitched.extend(seg)
+            else:
+                f = min(xfade_n, len(stitched) // 4, len(seg) // 4)
+                if f > 1:
+                    blended: List[float] = []
+                    for k in range(f):
+                        ang = (math.pi / 2.0) * (k / float(f - 1))
+                        blended.append(stitched[-f + k] * math.cos(ang) + seg[k] * math.sin(ang))
+                    stitched = stitched[:-f] + blended + seg[f:]
+                else:
+                    stitched.extend(seg)
+
+        cur_cursor = len(stitched)
+        tail_db = round(_rms_db(seg[-min(len(seg), int(sr_ref * 0.06)):]), 2)
+        timeline.append({
+            "id": f"B{idx + 1:02d}",
+            "start_s": start_s,
+            "end_s": end_s,
+            "dur_s": dur_s,
+            "tail_db": tail_db,
+        })
+
+    if end_pad_ms > 0:
+        pad_n = int(sr_ref * end_pad_ms / 1000.0)
+        stitched.extend(_make_room_tone(pad_n, sr_ref, floor_dbfs=floor_dbfs, seed=9999))
+
+    write_wav_mono(out_wav, stitched, sr=sr_ref, bit_depth=16)
+    manifest = {
+        "schema_version": "1.0",
+        "pipeline_version": "v2.6",
+        "wav_path": str(out_wav.resolve()),
+        "sample_rate_hz": sr_ref,
+        "xfade_ms": xfade_ms,
+        "room_tone_dbfs": floor_dbfs,
+        "total_duration_s": round(len(stitched) / float(sr_ref), 4),
+        "beats": timeline,
+    }
+    if manifest_path is not None:
+        manifest_path = manifest_path.resolve()
+        manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return {"ok": True, "manifest": manifest, "out_wav": str(out_wav.resolve())}
+
+
+def _fft_radix2(x: List[complex]) -> List[complex]:
+    n = len(x)
+    a = list(x)
+    j = 0
+    for i in range(1, n):
+        bit = n >> 1
+        while j & bit:
+            j ^= bit
+            bit >>= 1
+        j |= bit
+        if i < j:
+            a[i], a[j] = a[j], a[i]
+    size = 2
+    while size <= n:
+        half = size // 2
+        w_step = cmath.exp(-2j * math.pi / size)
+        for start in range(0, n, size):
+            w = 1.0 + 0.0j
+            for k in range(half):
+                u = a[start + k]
+                v = a[start + k + half] * w
+                a[start + k] = u + v
+                a[start + k + half] = u - v
+                w *= w_step
+        size <<= 1
+    return a
+
+
+def _tilt_span_db(samples: List[float], sr: int) -> float:
+    if len(samples) < 32:
+        return 0.0
+    floor_pow2 = 1 << (len(samples).bit_length() - 1)
+    win = max(16, min(512, floor_pow2))
+    hop = max(8, win // 2)
+    half = win // 2
+    df = sr / float(win)
+    lo_a, lo_b = max(1, int(150.0 / df)), min(half, int(3500.0 / df))
+    hi_a, hi_b = max(lo_b + 1, int(3500.0 / df)), min(half, int(min(10000.0, sr / 2.0) / df))
+    if hi_b < hi_a or lo_b < lo_a:
+        return 0.0
+
+    hann = [0.5 * (1.0 - math.cos(2.0 * math.pi * i / max(1, win - 1))) for i in range(win)]
+    frame_starts: List[int] = []
+    frame_rms_vals: List[float] = []
+    for start in range(0, len(samples) - win + 1, hop):
+        seg = samples[start:start + win]
+        r = math.sqrt(sum(s * s for s in seg) / len(seg))
+        frame_starts.append(start)
+        frame_rms_vals.append(r)
+
+    if not frame_rms_vals:
+        return 0.0
+    active_thresh = max(max(frame_rms_vals) * 0.5, 1e-4)
+    tilts: List[float] = []
+    for start, r in zip(frame_starts, frame_rms_vals):
+        if r < active_thresh:
+            continue
+        seg = samples[start:start + win]
+        spec = _fft_radix2([complex(seg[i] * hann[i], 0.0) for i in range(win)])
+        pwr = [spec[k].real ** 2 + spec[k].imag ** 2 for k in range(half + 1)]
+        e_lo = sum(pwr[lo_a:lo_b + 1]) + 1e-18
+        e_hi = sum(pwr[hi_a:hi_b + 1]) + 1e-18
+        tilts.append(10.0 * math.log10(e_hi / e_lo))
+        if len(tilts) >= 64:
+            break
+    if len(tilts) < 2:
+        return 0.0
+    if len(tilts) >= 6:
+        ts = sorted(tilts)
+        lo_i = max(0, int(len(ts) * 0.05))
+        hi_i = min(len(ts) - 1, int(len(ts) * 0.95))
+        return round(ts[hi_i] - ts[lo_i], 2)
+    return round(max(tilts) - min(tilts), 2)
+
+
+def audit_wav(wav_path: Path, pace_plan_path: Optional[Path] = None) -> Dict[str, Any]:
+    mono, sr, bit_depth = read_wav_mono(wav_path)
+    clipping = sum(1 for x in mono if abs(x) >= 0.999)
+    tail_n = min(len(mono), max(16, int(sr * 0.06)))
+    tail_db = round(_rms_db(mono[-tail_n:]), 2)
+    tilt_span = _tilt_span_db(mono, sr)
+
+    checks: List[Dict[str, Any]] = [
+        {"metric": "clipping_samples", "value": clipping, "rule": "== 0", "pass": clipping == 0},
+        {"metric": "tail_not_hot_dbfs", "value": tail_db, "rule": "<= -42.0 dBFS", "pass": tail_db <= -42.0},
+        {"metric": "tail_not_dead_zero_dbfs", "value": tail_db, "rule": "> -53.0 dBFS", "pass": tail_db > -53.0},
+        {"metric": "tilt_span_db", "value": tilt_span, "rule": "<= 8.0 dB", "pass": tilt_span <= 8.0},
+    ]
+
+    if pace_plan_path and pace_plan_path.exists():
+        pp = json.loads(pace_plan_path.read_text(encoding="utf-8"))
+        rr = float(pp.get("rate_ratio", 1.0))
+        aj = float(pp.get("max_adj_jump_pct", 0.0))
+        checks.append({"metric": "rate_ratio", "value": rr, "rule": "<= 1.15x", "pass": rr <= 1.15})
+        checks.append({"metric": "max_adj_jump_pct", "value": aj, "rule": "<= 10.0%", "pass": aj <= 10.0})
+
+    passed = all(c["pass"] for c in checks)
+    return {
+        "ok": passed,
+        "verdict": "PASS" if passed else "FAIL",
+        "wav_path": str(wav_path.resolve()),
+        "sample_rate_hz": sr,
+        "bit_depth": bit_depth,
+        "duration_s": round(len(mono) / float(sr), 4),
+        "checks": checks,
+    }

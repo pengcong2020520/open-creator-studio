@@ -28,3 +28,6 @@ jobs:
           ./engines/clone_mentor/mentor.sh test
           ./engines/growth_retro/retro.sh security-check
           ./engines/growth_retro/retro.sh test
+          ./engines/topic_scout/scout.sh test
+          ./engines/script_style/script.sh test
+          ./engines/voice_tts/voice.sh test

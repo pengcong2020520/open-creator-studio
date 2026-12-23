@@ -1,0 +1,215 @@
+"""Deterministic de-AI linter and repair-ticket generator for creator-script-style."""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+DEFAULT_CLICHES: Tuple[str, ...] = (
+    "综上所述", "值得一提的是", "赋能", "抓手", "矩阵", "闭环",
+    "毫无疑问", "总而言之", "让我们拭目以待", "在当今数字化时代",
+)
+DEFAULT_PATTERNS: Tuple[Tuple[str, str], ...] = (
+    ("not_only_but_also", r"不仅.{1,30}更"),
+)
+EXTREME_WORDS: Tuple[str, ...] = ("最好", "最强", "第一", "唯一", "100%", "彻底")
+DEFAULT_AVOID_OPENINGS: Tuple[str, ...] = ("之前我录过一期", "上期回顾", "大家好欢迎来到", "在开始今天的内容之前")
+CLEAN_PLATFORMS = {"xiaohongshu", "douyin"}
+URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+STRIP_CUE_RE = re.compile(r"【[^】]*】")
+
+
+def _resolve_public_dir(profile_dir: Path) -> Path:
+    p = profile_dir.resolve()
+    if p.name == "public" and p.is_dir():
+        return p
+    return p / "public"
+
+
+def _load_profile_rules(profile_dir: Optional[Path]) -> Dict[str, Any]:
+    rules: Dict[str, Any] = {
+        "banned_cliches": list(DEFAULT_CLICHES),
+        "avoid_openings": list(DEFAULT_AVOID_OPENINGS),
+        "avoid_words": [],
+        "particles": ["啊", "呢", "吧", "其实"],
+        "catchphrases": [],
+        "min_quirks_per_1k": 3.0,
+        "min_particles_per_1k": 4.0,
+        "sweet_spot_beat_chars": [45, 78],
+        "max_beat_chars": 92,
+    }
+    if not profile_dir:
+        return rules
+    pub = _resolve_public_dir(profile_dir)
+    sd_fp = pub / "style_dna.json"
+    if sd_fp.exists():
+        sd = json.loads(sd_fp.read_text(encoding="utf-8"))
+        deai = sd.get("deai_rules") or {}
+        if isinstance(deai.get("banned_cliches"), list):
+            for w in deai["banned_cliches"]:
+                if w and w not in rules["banned_cliches"]:
+                    rules["banned_cliches"].append(str(w))
+        if isinstance(deai.get("avoid_openings"), list):
+            for w in deai["avoid_openings"]:
+                if w and w not in rules["avoid_openings"]:
+                    rules["avoid_openings"].append(str(w))
+        cm = sd.get("colloquial_markers") or {}
+        if isinstance(cm.get("particles"), list) and cm["particles"]:
+            rules["particles"] = [str(x) for x in cm["particles"]]
+        if isinstance(cm.get("catchphrases"), list):
+            rules["catchphrases"] = [str(x) for x in cm["catchphrases"]]
+        if "min_quirks_per_1k" in cm:
+            rules["min_quirks_per_1k"] = float(cm["min_quirks_per_1k"])
+        if "min_particles_per_1k" in cm:
+            rules["min_particles_per_1k"] = float(cm["min_particles_per_1k"])
+        pacing = sd.get("pacing") or {}
+        if isinstance(pacing.get("sweet_spot_beat_chars"), list) and len(pacing["sweet_spot_beat_chars"]) == 2:
+            rules["sweet_spot_beat_chars"] = pacing["sweet_spot_beat_chars"]
+        if pacing.get("max_beat_chars"):
+            rules["max_beat_chars"] = int(pacing["max_beat_chars"])
+
+    ch_fp = pub / "channel_dna.json"
+    if ch_fp.exists():
+        ch = json.loads(ch_fp.read_text(encoding="utf-8"))
+        tr = ch.get("title_rules") if isinstance(ch.get("title_rules"), dict) else {}
+        if isinstance(tr.get("avoid_words"), list):
+            rules["avoid_words"] = [str(w) for w in tr["avoid_words"] if str(w).strip()]
+    return rules
+
+
+def lint_script(
+    script_text: str,
+    profile_dir: Optional[Path] = None,
+    platform: str = "bilibili",
+    round_num: int = 1,
+    max_rounds: int = 3,
+) -> Dict[str, Any]:
+    rules = _load_profile_rules(profile_dir)
+    lines = script_text.splitlines()
+    findings: List[Dict[str, Any]] = []
+    plat = platform.lower()
+
+    def add(severity: str, code: str, lineno: int, detail: str, fix_hint: str) -> None:
+        findings.append({
+            "severity": severity,
+            "code": code,
+            "line": lineno,
+            "detail": detail,
+            "fix_hint": fix_hint,
+        })
+
+    # 1. Bracket balance check for 【...】 director tags
+    depth = 0
+    for lineno, line in enumerate(lines, start=1):
+        for ch in line:
+            if ch == "【":
+                depth += 1
+            elif ch == "】":
+                depth -= 1
+                if depth < 0:
+                    add("P0", "unclosed_cue_bracket", lineno, "发现多余的闭合符 】", "补全或删除不成对的 【...】 导演指令")
+                    depth = 0
+    if depth > 0:
+        add("P0", "unclosed_cue_bracket", len(lines), f"存在 {depth} 个未闭合的 【 导演指令符", "闭合所有 【...】 标签后再进入配音")
+
+    # 2. Line-by-line rule checks
+    non_empty_checked = 0
+    for lineno, raw_line in enumerate(lines, start=1):
+        s = raw_line.strip()
+        if not s or s.startswith("#"):
+            continue
+        spoken = STRIP_CUE_RE.sub("", s).strip()
+        if not spoken:
+            continue
+        non_empty_checked += 1
+
+        # Cold open check (first 2 spoken lines)
+        if non_empty_checked <= 2:
+            for opener in rules["avoid_openings"]:
+                if opener in spoken:
+                    add("P0", "slow_cold_open", lineno, f"开头命中慢热套话: {opener}", "0 秒直给结果、反差或真实痛点")
+
+        # Clichés & AI patterns
+        for cliché in rules["banned_cliches"]:
+            if cliché and cliché in spoken:
+                add("P1", "deai_cliche", lineno, f"命中套话/黑话: {cliché}", f"删去或改写为具体口语动作，替代 '{cliché}'")
+
+        for pat_name, pat_re in DEFAULT_PATTERNS:
+            if re.search(pat_re, spoken):
+                add("P1", f"deai_pattern_{pat_name}", lineno, f"命中典型 AI 句式: {pat_name}", "拆成两句短平快大白话")
+
+        # Extreme compliance words
+        for ew in list(EXTREME_WORDS) + rules["avoid_words"]:
+            if ew and ew in spoken:
+                add("P0", "extreme_or_avoid_word", lineno, f"命中极限/禁用词: {ew}", f"替换为中性客观描述，移除 '{ew}'")
+
+        # Clean-platform external URL guard
+        if plat in CLEAN_PLATFORMS and URL_RE.search(spoken):
+            add("P0", "clean_platform_url", lineno, f"洁净平台 {plat} 稿件包含外链 URL", "移除 https:// 或 http:// 外链")
+
+        # Beat max length check (for single spoken paragraphs)
+        clean_len = len(re.sub(r"\s+", "", spoken))
+        if clean_len > rules["max_beat_chars"]:
+            add(
+                "P1",
+                "beat_too_long",
+                lineno,
+                f"单拍长度 {clean_len} 字 > 上限 {rules['max_beat_chars']} 字",
+                f"按自然意群拆分成 {rules['sweet_spot_beat_chars'][0]}–{rules['sweet_spot_beat_chars'][1]} 字甜点拍",
+            )
+
+    # 3. Document-level naturalness / sterility check (>= 400 spoken chars)
+    all_spoken = STRIP_CUE_RE.sub("", "\n".join(ln for ln in lines if not ln.strip().startswith("#")))
+    char_count = len(re.sub(r"\s+", "", all_spoken))
+    particle_hits = sum(all_spoken.count(p) for p in rules["particles"] if p)
+    quirk_hits = sum(all_spoken.count(q) for q in rules["catchphrases"] if q)
+    particles_per_1k = round((particle_hits / max(1, char_count)) * 1000.0, 2)
+    quirks_per_1k = round((quirk_hits / max(1, char_count)) * 1000.0, 2)
+
+    if char_count >= 400:
+        if particles_per_1k < rules["min_particles_per_1k"]:
+            add(
+                "P1",
+                "sterile_no_particles",
+                1,
+                f"语气词密度 {particles_per_1k}/1k < {rules['min_particles_per_1k']}/1k",
+                "适当保留自然语气词，避免过度书面腔",
+            )
+        if rules["catchphrases"] and quirks_per_1k < rules["min_quirks_per_1k"]:
+            add(
+                "P1",
+                "sterile_no_quirks",
+                1,
+                f"个人口癖密度 {quirks_per_1k}/1k < {rules['min_quirks_per_1k']}/1k",
+                "参考 retrieve 召回片段补充自然连接与个人表达习惯",
+            )
+
+    p0_count = sum(1 for f in findings if f["severity"] == "P0")
+    p1_count = sum(1 for f in findings if f["severity"] == "P1")
+    passed = (p0_count == 0 and p1_count == 0)
+    circuit_breaker = (not passed) and (round_num >= max_rounds)
+
+    repair_ticket = {
+        "schema_version": "1.0",
+        "round_num": round_num,
+        "max_rounds": max_rounds,
+        "status": "PASS" if passed else ("CIRCUIT_BREAKER_TRIPPED" if circuit_breaker else "REPAIR_REQUIRED"),
+        "p0_count": p0_count,
+        "p1_count": p1_count,
+        "action_items": [
+            {"line": f["line"], "code": f["code"], "severity": f["severity"], "fix_hint": f["fix_hint"]}
+            for f in findings
+        ],
+    }
+
+    return {
+        "ok": passed,
+        "platform": plat,
+        "spoken_chars": char_count,
+        "particles_per_1k": particles_per_1k,
+        "quirks_per_1k": quirks_per_1k,
+        "summary": {"total": len(findings), "p0": p0_count, "p1": p1_count},
+        "findings": findings,
+        "repair_ticket": repair_ticket,
+    }
