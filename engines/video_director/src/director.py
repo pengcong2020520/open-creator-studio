@@ -57,10 +57,13 @@ def build_plan(
     audio_manifest_path: Optional[Path] = None,
     cues_path: Optional[Path] = None,
     mode: str = "review",
+    open_mode: str = "profile",
     out_dir: Optional[Path] = None,
 ) -> Dict[str, Any]:
     if mode not in {"review", "auto"}:
         raise ValueError(f"Unsupported director mode: {mode} (use review or auto)")
+    if open_mode not in {"profile", "hybrid_restrained", "circle_only", "none"}:
+        raise ValueError(f"Unsupported open_mode: {open_mode} (use profile|hybrid_restrained|circle_only|none)")
 
     ctx = _load_profile(profile_dir)
     bv = ctx["brand_visual"]
@@ -68,8 +71,12 @@ def build_plan(
     sd = ctx["style_dna"]
     prof = ctx["profile"]
 
-    ap = eg["avatar_policy"]
-    avatar_mode = str(ap["mode"])
+    ap = dict(eg["avatar_policy"])
+    profile_avatar_mode = str(ap["mode"])
+    if profile_avatar_mode == "none" and open_mode not in {"profile", "none"}:
+        raise ValueError("[E_AVATAR_FORBIDDEN_IN_NONE_MODE] edit_grammar.avatar_policy.mode == 'none' forbids avatar override.")
+    avatar_mode = profile_avatar_mode if open_mode == "profile" else open_mode
+    ap["mode"] = avatar_mode
     target_cps = float(sd["pacing"]["target_chars_per_sec"])
 
     raw_lines = [
@@ -125,6 +132,18 @@ def build_plan(
             else:
                 full_open_sec = 0.0
 
+    # Pre-select up to 3 well-spaced circle PIP shot indices for circle_only mode
+    circle_target_indices: set[int] = set()
+    if avatar_mode == "circle_only" and total_lines >= 4:
+        if total_lines >= 12:
+            circle_target_indices = {max(1, int(total_lines * 0.22)), max(2, int(total_lines * 0.56)), min(total_lines - 2, int(total_lines * 0.85))}
+        elif total_lines >= 7:
+            circle_target_indices = {max(1, int(total_lines * 0.32)), min(total_lines - 2, int(total_lines * 0.72))}
+        else:
+            circle_target_indices = {max(1, total_lines // 2)}
+    elif avatar_mode == "hybrid_restrained" and total_lines >= 2:
+        circle_target_indices = {max(1, total_lines // 2)}
+
     def _emit_standalone_inserts(after_beat_num: int) -> None:
         nonlocal cursor
         for ins in standalone_inserts_after.get(after_beat_num, []):
@@ -168,7 +187,7 @@ def build_plan(
             shot_avatar_role = "full_open"
             avatar_time_used += min(dur, full_open_sec)
         elif avatar_mode in {"hybrid_restrained", "circle_only"} and ap.get("circle_pip_enabled") and not has_pause_play:
-            if idx == max(1, total_lines // 2) and (avatar_time_used + dur <= avatar_budget or (avatar_time_used == 0.0 and dur <= avatar_budget + 0.01)):
+            if idx in circle_target_indices and (avatar_time_used + dur <= avatar_budget or (avatar_time_used == 0.0 and dur <= avatar_budget + 0.01)):
                 shot_avatar_role = "round_corner"
                 avatar_time_used += dur
 

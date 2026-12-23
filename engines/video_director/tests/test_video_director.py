@@ -75,6 +75,27 @@ class TestVideoDirector(unittest.TestCase):
             # Short script budget pre-check guarantees avatar_ratio <= max_ratio
             self.assertLessEqual(res["report"]["avatar_ratio"], 0.15)
 
+    def test_circle_only_mode_skips_full_open_and_spaces_circle_pips(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            sc = td / "script_long.md"
+            lines = [f"第{i}段演示具体操作与结果对比。" for i in range(1, 15)]
+            lines[0] = "先直接看结果，三步搭好工作流。"
+            sc.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            prof = REPO_ROOT / "community-profiles" / "tech-warm-paper"
+            res = build_plan(prof, sc, mode="review", open_mode="circle_only")
+            self.assertTrue(res["ok"], res["report"])
+            shots = res["shotlist"]["shots"]
+            self.assertEqual(shots[0]["avatar_role"], "none")
+            self.assertNotEqual(shots[0]["visual_kind"], "avatar_full_open")
+            circle_count = sum(1 for s in shots if s["avatar_role"] == "round_corner")
+            self.assertGreaterEqual(circle_count, 1)
+            self.assertLessEqual(circle_count, 3)
+
+            dark = REPO_ROOT / "community-profiles" / "geek-dark-minimal"
+            with self.assertRaisesRegex(ValueError, "E_AVATAR_FORBIDDEN_IN_NONE_MODE"):
+                build_plan(dark, sc, open_mode="circle_only")
+
     def test_five_hard_gates_block_violations(self) -> None:
         bad_shotlist = {
             "avatar_policy": {"mode": "none", "max_ratio": 0.0, "fullscreen_open_max_sec": 0.0, "silent_listen_enabled": False},

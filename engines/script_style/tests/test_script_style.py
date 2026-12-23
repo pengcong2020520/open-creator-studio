@@ -66,6 +66,16 @@ class TestScriptStyle(unittest.TestCase):
             self.assertIn(exp, codes)
         self.assertEqual(res["repair_ticket"]["status"], "CIRCUIT_BREAKER_TRIPPED")
 
+    def test_lint_counts_transitions_and_catchphrases_for_quirks(self) -> None:
+        text = (
+            "先说结论，这套流程其实挺省心啊。咱们按顺序走，换句话说就是把规则写进脚本里吧。"
+            + "接下来看具体操作和效果呢，其实这里有个容易忽略的点。" * 12
+        )
+        res = lint_script(text, profile_dir=REPO_ROOT / "community-profiles" / "tech-warm-paper", platform="bilibili")
+        self.assertGreater(res["catchphrase_hits"], 0)
+        self.assertGreater(res["transition_hits"], 0)
+        self.assertGreaterEqual(res["quirks_per_1k"], 3.0)
+
     def test_strip_director_cues_zero_residue(self) -> None:
         raw = "【全屏开场】先直接看结果。\n【PAUSE_CLICK_PLAY: demo_01】\n【左下圆窗】咱们按三步走。"
         res = strip_director_cues(raw)

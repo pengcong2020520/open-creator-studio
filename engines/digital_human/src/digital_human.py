@@ -57,13 +57,20 @@ def plan_avatar(
     requested_full_open_sec: Optional[float] = None,
     request_manual_circle: bool = False,
     enable_silent_listen: bool = False,
+    open_mode: str = "profile",
     out_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
+    if open_mode not in {"profile", "hybrid_restrained", "circle_only", "none"}:
+        raise ValueError(f"Unsupported open_mode '{open_mode}' (use profile|hybrid_restrained|circle_only|none)")
+
     pub, priv = _resolve_profile_paths(profile_dir)
     eg = json.loads((pub / "edit_grammar.json").read_text(encoding="utf-8"))
     prof = json.loads((pub / "profile.json").read_text(encoding="utf-8"))
     ap = eg["avatar_policy"]
-    mode = str(ap["mode"])
+    profile_mode = str(ap["mode"])
+    if profile_mode == "none" and open_mode not in {"profile", "none"}:
+        raise ValueError("[E_AVATAR_DISABLED_IN_PROFILE] edit_grammar.avatar_policy.mode == 'none' forbids avatar override.")
+    mode = profile_mode if open_mode == "profile" else open_mode
     max_ratio = float(ap.get("max_ratio", 0.0))
 
     # Optional private registry metadata (never contains weights in repo)
@@ -96,9 +103,14 @@ def plan_avatar(
         raise ValueError("[E_SILENT_LISTEN_DISABLED] silent_listen_enabled is false in edit_grammar.")
 
     max_open = float(ap.get("fullscreen_open_max_sec", 3.5))
-    open_sec = float(requested_full_open_sec if requested_full_open_sec is not None else ap.get("fullscreen_open_sec", 2.5))
-    if mode == "hybrid_restrained" and open_sec > max_open:
-        raise ValueError(f"[E_FULL_OPEN_TOO_LONG] full_open {open_sec:.2f}s exceeds max {max_open:.2f}s.")
+    if mode == "circle_only":
+        if requested_full_open_sec is not None and requested_full_open_sec > 0:
+            raise ValueError("[E_FULL_OPEN_DISABLED_IN_CIRCLE_ONLY] circle_only mode forbids full_open segments.")
+        open_sec = 0.0
+    else:
+        open_sec = float(requested_full_open_sec if requested_full_open_sec is not None else ap.get("fullscreen_open_sec", 2.5))
+        if mode == "hybrid_restrained" and open_sec > max_open:
+            raise ValueError(f"[E_FULL_OPEN_TOO_LONG] full_open {open_sec:.2f}s exceeds max {max_open:.2f}s.")
 
     segments: List[Dict[str, Any]] = []
     if shotlist_path and shotlist_path.exists():
@@ -110,6 +122,8 @@ def plan_avatar(
             ts = float(s["t_start"])
             dur = float(s.get("avatar_sec") or (float(s["t_end"]) - ts))
             if role == "full_open":
+                if mode == "circle_only":
+                    raise ValueError(f"[E_FULL_OPEN_DISABLED_IN_CIRCLE_ONLY] {s.get('shot_id', 'shot')}: full_open forbidden in circle_only mode.")
                 if dur > max_open:
                     raise ValueError(f"[E_FULL_OPEN_TOO_LONG] {s['shot_id']}: {dur:.2f}s > {max_open:.2f}s")
                 pad_info = prepare_padded_speech_for_it720(dur)
@@ -179,7 +193,38 @@ def plan_avatar(
                 "pad_to_frames": pad_info["padded_frames"],
                 "trim_back_sec": pad_info["trim_back_sec"],
             })
-        if ap.get("circle_pip_enabled") or request_manual_circle:
+        if mode == "circle_only":
+            target_budget = min(
+                total_duration_sec * max_ratio,
+                total_duration_sec * float(ap.get("target_ratio", 0.10)),
+            )
+            cooldown = float(ap.get("circle_cooldown_sec", 18.0))
+            if total_duration_sec >= 90.0 and target_budget >= 18.0:
+                anchors = [0.22, 0.56, 0.88]
+            elif total_duration_sec >= 40.0 and target_budget >= 8.0:
+                anchors = [0.35, 0.78]
+            else:
+                anchors = [0.50]
+            seg_dur = round(min(12.0, max(3.0, target_budget / float(len(anchors)))), 3)
+            last_end = -cooldown
+            for frac in anchors:
+                c_start = round(max(last_end + cooldown, min(total_duration_sec - seg_dur, total_duration_sec * frac)), 3)
+                if c_start + seg_dur > total_duration_sec:
+                    continue
+                if sum(s["duration_sec"] for s in segments) + seg_dur > total_duration_sec * max_ratio + 1e-6:
+                    continue
+                segments.append({
+                    "id": f"AV_{len(segments) + 1:02d}",
+                    "role": "round_corner",
+                    "t_start": c_start,
+                    "t_end": round(c_start + seg_dur, 3),
+                    "duration_sec": seg_dur,
+                    "engine": "musetalk15_v23_circle_pip",
+                    "pad_to_frames": None,
+                    "trim_back_sec": None,
+                })
+                last_end = c_start + seg_dur
+        elif ap.get("circle_pip_enabled") or request_manual_circle:
             budget_left = max(0.0, total_duration_sec * float(ap.get("target_ratio", 0.10)) - sum(s["duration_sec"] for s in segments))
             if budget_left >= 3.0:
                 c_dur = round(min(6.0, budget_left), 3)

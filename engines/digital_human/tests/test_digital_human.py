@@ -112,6 +112,32 @@ class TestDigitalHuman(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "E_AVATAR_DISABLED_IN_PROFILE"):
             plan_avatar(prof, total_duration_sec=120.0, request_manual_circle=True)
 
+        with self.assertRaisesRegex(ValueError, "E_AVATAR_DISABLED_IN_PROFILE"):
+            plan_avatar(prof, total_duration_sec=120.0, open_mode="circle_only")
+
+    def test_circle_only_l4_distributes_3_segments_and_skips_it720_in_pack(self) -> None:
+        prof = REPO_ROOT / "community-profiles" / "tech-warm-paper"
+        plan = plan_avatar(prof, total_duration_sec=340.0, open_mode="circle_only")
+        _assert_matches_avatar_plan_schema(self, plan)
+        self.assertEqual(plan["avatar_mode"], "circle_only")
+        self.assertEqual(len(plan["segments"]), 3)
+        self.assertTrue(all(s["role"] == "round_corner" for s in plan["segments"]))
+        self.assertLessEqual(plan["avatar_ratio"], 0.15)
+        self.assertGreaterEqual(plan["avatar_ratio"], 0.08)
+
+        with self.assertRaisesRegex(ValueError, "E_FULL_OPEN_DISABLED_IN_CIRCLE_ONLY"):
+            plan_avatar(prof, total_duration_sec=340.0, open_mode="circle_only", requested_full_open_sec=2.5)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            pf = td / "circle_plan.json"
+            pf.write_text(json.dumps(plan), encoding="utf-8")
+            res = pack_avatar_bundle(pf, td / "bundle_l4")
+            nb = json.loads(Path(res["notebook_path"]).read_text(encoding="utf-8"))
+            all_code = "\n".join("".join(c["source"]) for c in nb["cells"])
+            self.assertIn("NEED_IT720 = false", all_code)
+            self.assertIn("NEED_MT15 = true", all_code)
+
     def test_it720_87f_padding_math(self) -> None:
         short = prepare_padded_speech_for_it720(2.5, fps=25)
         self.assertTrue(short["needs_pad"])

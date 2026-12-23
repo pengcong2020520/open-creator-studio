@@ -34,6 +34,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_plan.add_argument("--total-duration-sec", type=float, required=True, help="Total video duration in seconds")
     p_plan.add_argument("--shotlist", default=None, help="Optional shotlist.json path")
     p_plan.add_argument("--full-open-sec", type=float, default=None, help="Override fullscreen opening duration")
+    p_plan.add_argument("--open-mode", default="profile", choices=["profile", "hybrid_restrained", "circle_only", "none"], help="Override opening mode (use circle_only for L4 light mode)")
     p_plan.add_argument("--manual-circle", action="store_true", help="Explicitly request circle PIP segment")
     p_plan.add_argument("--enable-silent-listen", action="store_true", help="Explicitly enable silent listen segment")
     p_plan.add_argument("--out", required=True, help="Output avatar_plan.json path")
@@ -71,6 +72,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 requested_full_open_sec=args.full_open_sec,
                 request_manual_circle=args.manual_circle,
                 enable_silent_listen=args.enable_silent_listen,
+                open_mode=args.open_mode,
                 out_path=Path(args.out),
             )
             _print_json({
