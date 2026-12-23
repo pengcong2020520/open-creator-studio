@@ -32,6 +32,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_guide.add_argument("--tier", default="L1", choices=["L0", "L1", "L2"])
     p_guide.add_argument("--format", default="json", choices=["json", "md"])
     p_guide.add_argument("--no-reuse-guide", action="store_true")
+    p_guide.add_argument("--out", default=None, help="Optional file path to save output")
 
     p_cue = sub.add_parser("cue-card", help="Generate customized 15-minute 'one take, two uses' teleprompter cue card")
     p_cue.add_argument("--domain-terms", default="", help="Comma-separated industry terms to weave into sentences")
@@ -68,10 +69,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         if args.command == "guide":
             g = build_guide(tier=args.tier, include_reuse_guide=not args.no_reuse_guide)
-            if args.format == "md":
-                print(render_guide_markdown(g), end="")
+            rendered = render_guide_markdown(g) if args.format == "md" else json.dumps(g, ensure_ascii=False, indent=2) + "\n"
+            if args.out:
+                out_p = Path(args.out).resolve()
+                out_p.parent.mkdir(parents=True, exist_ok=True)
+                out_p.write_text(rendered, encoding="utf-8")
+                _print_json({"ok": True, "out_path": str(out_p), "tier": args.tier})
             else:
-                _print_json(g)
+                print(rendered, end="")
             return 0
 
         if args.command == "cue-card":

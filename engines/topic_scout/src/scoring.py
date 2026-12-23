@@ -241,16 +241,18 @@ def score_candidates(
 
     scored: List[Dict[str, Any]] = []
     for idx, c in enumerate(candidates, start=1):
-        cid = str(c.get("id") or f"cand_{idx:03d}")
+        cid = str(c.get("id") or c.get("topic_id") or f"cand_{idx:03d}")
         title = str(c.get("title") or "").strip()
         summary = str(c.get("summary") or "").strip()
         pain = str(c.get("pain_point") or "").strip()
         angle = str(c.get("unique_angle") or "").strip()
-        cand_kws = [str(k).strip() for k in (c.get("keywords") or []) if str(k).strip()]
+        raw_kws = c.get("keywords") if c.get("keywords") is not None else c.get("tags")
+        cand_kws = [str(k).strip() for k in (raw_kws or []) if str(k).strip()]
         blob = " ".join([title, summary, pain, angle, " ".join(cand_kws)]).lower()
 
         # 1. Heat & timeliness (0-100)
-        heat_raw = max(0.0, min(100.0, float(c.get("heat_score", 50.0))))
+        heat_val = c.get("heat_score") if c.get("heat_score") is not None else c.get("heat", 50.0)
+        heat_raw = max(0.0, min(100.0, float(heat_val)))
         age_days = max(0.0, float(c.get("age_days", 7.0)))
         freshness = max(0.25, 1.0 - (age_days / 45.0))
         heat_score = round(min(100.0, heat_raw * (0.65 + 0.35 * freshness)), 2)

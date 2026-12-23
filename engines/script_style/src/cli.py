@@ -30,7 +30,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_ret = sub.add_parser("retrieve", help="Retrieve style anchor snippets via BM25 from private RAG or public style_dna")
     p_ret.add_argument("--profile", required=True, help="Creator profile directory")
     p_ret.add_argument("--query", required=True, help="Outline or section query text")
-    p_ret.add_argument("--top", type=int, default=5, help="Max anchors to return")
+    p_ret.add_argument("--top", "--top-k", dest="top", type=int, default=5, help="Max anchors to return")
 
     p_lint = sub.add_parser("lint", help="Run deterministic de-AI & compliance linter with repair ticket")
     p_lint.add_argument("--script", required=True, help="Script markdown/text path")

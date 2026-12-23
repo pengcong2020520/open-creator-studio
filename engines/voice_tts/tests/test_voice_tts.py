@@ -176,12 +176,19 @@ class TestVoiceTTS(unittest.TestCase):
             prof = td / "prof"
             (prof / "private" / "voice").mkdir(parents=True)
             (prof / "private" / "voice" / "voice_config.json").write_text(
-                json.dumps({"finetuned_model_path": "local_model_dir", "ref_audio_path": "local_ref.wav"}),
+                json.dumps({
+                    "finetuned_model_path": "local_model_dir",
+                    "ref_audio_path": "local_ref.wav",
+                    "wrapper_cli": "./custom_tts_wrapper.sh",
+                    "target_lufs_video": -11.0,
+                }),
                 encoding="utf-8",
             )
             r1 = build_render_command(plan_fp, td / "out", tier="L1", profile_dir=prof)
             self.assertIn("local_model_dir", r1["command"])
             self.assertIn("local_ref.wav", r1["command"])
+            self.assertEqual(r1["wrapper_cli"], "./custom_tts_wrapper.sh")
+            self.assertEqual(r1["wrapper_command"][0], "./custom_tts_wrapper.sh")
 
 
 if __name__ == "__main__":
