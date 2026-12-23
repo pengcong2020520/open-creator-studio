@@ -425,8 +425,9 @@ def assert_avatar_gate(stats: dict) -> None:
         )
     if abs(int(stats["av_lag_frames"])) > 1:
         raise ValueError(f"Avatar gate blocked: av_lag_frames={stats['av_lag_frames']} (must be <= 1, target 0)")
-    if float(stats["mouth_lap_med"]) < 150.0:
-        raise ValueError(f"Avatar gate blocked: mouth_lap_med={stats['mouth_lap_med']} < 150.0")
+    # Unified 252x252 circle ROI Laplacian sharpness standard (matches media_audit.py & guide.py).
+    if float(stats["mouth_lap_med"]) < 6.4:
+        raise ValueError(f"Avatar gate blocked: mouth_lap_med={stats['mouth_lap_med']} < 6.4 (252x252 ROI)")
 
 DH_WORK_OUT = WORK_DIR / "avatar_out"
 DH_DRIVE_OUT = DRIVE_RUN_DIR / "dh_musetalk15_out"

@@ -119,12 +119,13 @@ def _compute_real_spectrum_metrics(
     Compute real 95% energy rolloff bandwidth_hz and multi-segment tilt_span_db
     (3.5-10 kHz / 150-3.5 kHz ratio across active speech frames).
     """
-    if len(mono) < 64 or sr <= 0:
+    if len(mono) < 16 or sr <= 0:
         return 0.0, 0.0
 
-    win_len = min(n_fft, 1 << (len(mono) - 1).bit_length())
-    win_len = max(64, min(n_fft, win_len))
-    hop = max(32, win_len // 2)
+    # Floor to largest power-of-2 <= len(mono) (bounded to [16, n_fft]) so window never exceeds buffer.
+    floor_pow2 = 1 << (len(mono).bit_length() - 1)
+    win_len = max(16, min(n_fft, floor_pow2))
+    hop = max(8, win_len // 2)
     window = _hann_window(win_len)
 
     # Frame energy threshold to select active frames

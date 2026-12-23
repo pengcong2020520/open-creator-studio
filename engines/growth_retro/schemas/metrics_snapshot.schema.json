@@ -1,0 +1,159 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open-creator-studio.local/schemas/metrics_snapshot.schema.json",
+  "title": "MetricsSnapshot",
+  "description": "多平台视频数据快照统一契约（兼容现有 SCHEMA.json v1.0，100% BYOD 用户自带数据，严禁自动化爬虫）",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "capture_id",
+    "captured_at",
+    "platforms_status",
+    "works_cross_platform"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "capture_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "captured_at": {
+      "type": "string",
+      "minLength": 1
+    },
+    "collector": {
+      "type": "string",
+      "description": "数据来源标记，如 byod-screenshot / byod-csv / byod-manual / legacy-import"
+    },
+    "platforms_status": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "status": { "type": "string" },
+          "account_name": { "type": ["string", "null"] },
+          "followers": { "type": ["integer", "number", "null"], "minimum": 0 },
+          "video_count": { "type": ["integer", "number", "null"], "minimum": 0 },
+          "last_captured_at": { "type": ["string", "null"] },
+          "note": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "works_cross_platform": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["work_key", "records"],
+        "properties": {
+          "work_key": { "type": "string", "minLength": 1 },
+          "canonical_title": { "type": ["string", "null"] },
+          "local_archive_dir": { "type": ["string", "null"] },
+          "topic_tags": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "format_variants": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "records": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/platform_record" }
+          }
+        }
+      }
+    },
+    "alerts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["severity", "platform", "type", "message"],
+        "properties": {
+          "severity": { "type": "string", "enum": ["high", "medium", "info"] },
+          "platform": { "type": "string" },
+          "work_key": { "type": ["string", "null"] },
+          "type": { "type": "string" },
+          "message": { "type": "string" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "platform_enum": {
+      "type": "string",
+      "enum": ["bilibili", "douyin", "xiaohongshu", "wechat_channels", "youtube"]
+    },
+    "platform_record": {
+      "type": "object",
+      "required": ["platform", "metrics"],
+      "properties": {
+        "platform": { "$ref": "#/$defs/platform_enum" },
+        "platform_id": { "type": ["string", "null"] },
+        "url": { "type": ["string", "null"] },
+        "title": { "type": ["string", "null"] },
+        "published_at": { "type": ["string", "null"] },
+        "duration_sec": { "type": ["number", "null"], "minimum": 0 },
+        "aspect": { "type": ["string", "null"] },
+        "format_variant": { "type": ["string", "null"] },
+        "cover_style": { "type": ["string", "null"] },
+        "hook_type": { "type": ["string", "null"] },
+        "metrics": {
+          "type": "object",
+          "properties": {
+            "impressions": { "type": ["number", "null"], "minimum": 0 },
+            "views": { "type": ["number", "null"], "minimum": 0 },
+            "cover_ctr_pct": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+            "avg_watch_sec": { "type": ["number", "null"], "minimum": 0 },
+            "avg_watch_pct": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+            "completion_rate_pct": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+            "bounce_2s_pct": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+            "bounce_3s_pct": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+            "retention_5s_pct": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+            "retention_30s_pct": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+            "guest_traffic_pct": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+            "likes": { "type": ["number", "null"], "minimum": 0 },
+            "coins": { "type": ["number", "null"], "minimum": 0 },
+            "favorites": { "type": ["number", "null"], "minimum": 0 },
+            "comments": { "type": ["number", "null"], "minimum": 0 },
+            "shares": { "type": ["number", "null"], "minimum": 0 },
+            "danmaku": { "type": ["number", "null"], "minimum": 0 },
+            "new_followers": { "type": ["number", "null"] }
+          }
+        },
+        "delta_since_prev": {
+          "type": "object",
+          "properties": {
+            "views": { "type": ["number", "null"] },
+            "likes": { "type": ["number", "null"] },
+            "favorites": { "type": ["number", "null"] },
+            "comments": { "type": ["number", "null"] },
+            "new_followers": { "type": ["number", "null"] }
+          }
+        },
+        "promotion_audit": {
+          "type": "object",
+          "properties": {
+            "eligible": { "type": ["boolean", "null"] },
+            "status": { "type": ["string", "null"] },
+            "reject_reason": { "type": ["string", "null"] }
+          }
+        },
+        "audience_signals": {
+          "type": "object",
+          "properties": {
+            "top_questions": { "type": "array", "items": { "type": "string" } },
+            "positive_feedback": { "type": "array", "items": { "type": "string" } },
+            "friction_points": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "evidence_screenshots": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    }
+  }
+}

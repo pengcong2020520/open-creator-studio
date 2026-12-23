@@ -1,0 +1,216 @@
+{
+  "schema_version": "1.0",
+  "byod_policy": "采用 100% 创作者自带数据（BYOD）模式：通过后台截图、官方导出 CSV 或手动粘贴喂入数据，轻量安全、即插即用。",
+  "platforms": {
+    "bilibili": {
+      "display_name": "B站（Bilibili）",
+      "recommended_screenshots": [
+        {
+          "name": "稿件管理 - 单稿数据概览",
+          "path_hint": "创作中心 → 内容管理 → 稿件管理 → 点击具体稿件的数据",
+          "captures": ["播放量", "点赞/投币/收藏/评论/分享/弹幕", "涨粉（净增）", "发布时间与时长"]
+        },
+        {
+          "name": "稿件数据 - 观众留存与来源",
+          "path_hint": "同一稿件的数据分析 → 播放/留存分析页",
+          "captures": ["平均观看时长/观看比例", "3s 跳出率（或开头留存）", "游客流量占比", "封面点击率（若有）"]
+        }
+      ],
+      "core_metrics": [
+        "views",
+        "avg_watch_sec",
+        "avg_watch_pct",
+        "bounce_3s_pct",
+        "favorites",
+        "new_followers"
+      ],
+      "extraction_mapping": {
+        "播放": "metrics.views",
+        "曝光/展现": "metrics.impressions",
+        "封面点击率": "metrics.cover_ctr_pct",
+        "平均播放时长": "metrics.avg_watch_sec",
+        "平均播放进度/完播比例": "metrics.avg_watch_pct",
+        "开头3秒流失/跳出": "metrics.bounce_3s_pct",
+        "游客占比": "metrics.guest_traffic_pct",
+        "点赞": "metrics.likes",
+        "投币": "metrics.coins",
+        "收藏": "metrics.favorites",
+        "评论": "metrics.comments",
+        "分享": "metrics.shares",
+        "弹幕": "metrics.danmaku",
+        "涨粉": "metrics.new_followers"
+      },
+      "pitfalls": [
+        "封标相对排名仅表示同类稿件相对位置，不能替代真实封面点击率（若页面无百分比请留 null）。",
+        "涨粉若展示净增，建议在 note 标明是否扣除取关。",
+        "评论中含外链或广告的留言不要填入 audience_signals.top_questions。"
+      ],
+      "extraction_prompt_template": "请读取我贴出的 B站稿件后台截图，严格只抽取画面上真实可见的数字，看不见或缺失的字段一律填 null（禁止猜测）。输出扁平 JSON 数组，每条含 platform='bilibili', work_key, platform_id, title, duration_sec, aspect, cover_style, hook_type, metrics{views, impressions, cover_ctr_pct, avg_watch_sec, avg_watch_pct, bounce_3s_pct, guest_traffic_pct, likes, coins, favorites, comments, shares, danmaku, new_followers}, audience_signals{top_questions, positive_feedback, friction_points}。"
+    },
+    "douyin": {
+      "display_name": "抖音（Douyin）",
+      "recommended_screenshots": [
+        {
+          "name": "作品数据列表 / 单条概览",
+          "path_hint": "创作者服务平台 → 内容管理 → 作品管理 → 数据详情",
+          "captures": ["播放量", "完播率", "平均观看时长", "点赞/收藏/评论/分享/涨粉"]
+        },
+        {
+          "name": "流量与留存明细页",
+          "path_hint": "单条作品数据详情 → 留存分析 & 推广/流量来源",
+          "captures": ["2s 跳出率", "5s 完播率/留存", "封面点击率与曝光分母", "DOU+ 投放状态"]
+        }
+      ],
+      "core_metrics": [
+        "views",
+        "bounce_2s_pct",
+        "retention_5s_pct",
+        "completion_rate_pct",
+        "favorites",
+        "new_followers"
+      ],
+      "extraction_mapping": {
+        "播放量": "metrics.views",
+        "曝光/展现": "metrics.impressions",
+        "封面点击率": "metrics.cover_ctr_pct",
+        "平均播放时长": "metrics.avg_watch_sec",
+        "播完率/完播率": "metrics.completion_rate_pct",
+        "2秒跳出率": "metrics.bounce_2s_pct",
+        "5秒留存/5秒完播": "metrics.retention_5s_pct",
+        "点赞": "metrics.likes",
+        "收藏": "metrics.favorites",
+        "评论": "metrics.comments",
+        "分享": "metrics.shares",
+        "涨粉": "metrics.new_followers"
+      },
+      "pitfalls": [
+        "若封面点击率显示 0% 且没有曝光分母，请将 impressions 保持 null 并在 note 说明，防止误判为封面翻车。",
+        "有 DOU+ 投放时请在 promotion_audit.status 记录投放播放量，勿与自然播放重复相加。",
+        "短版（<75s）与精华中长版（120-240s）请通过 duration_sec 或 format_variant 明确区分。"
+      ],
+      "extraction_prompt_template": "请读取我贴出的抖音作品数据截图，只抽取画面可见的真实值（缺失填 null）。输出扁平 JSON 数组，含 platform='douyin', work_key, platform_id, title, duration_sec, aspect, format_variant, cover_style, hook_type, metrics{views, impressions, cover_ctr_pct, avg_watch_sec, avg_watch_pct, completion_rate_pct, bounce_2s_pct, retention_5s_pct, likes, favorites, comments, shares, new_followers}, promotion_audit{eligible, status, reject_reason}。"
+    },
+    "xiaohongshu": {
+      "display_name": "小红书（Xiaohongshu）",
+      "recommended_screenshots": [
+        {
+          "name": "笔记详情数据页",
+          "path_hint": "创作服务平台 → 笔记管理 → 单篇数据详情",
+          "captures": ["曝光", "封面点击率", "观看量", "点赞/收藏/评论/分享/涨粉"]
+        },
+        {
+          "name": "留存与推广（薯条）状态页",
+          "path_hint": "同篇笔记的数据分析 → 观众分析 & 薯条推广资格/审核提示",
+          "captures": ["平均观看时长", "2s 退出/跳出率", "5s 留存", "完播率", "推广受限原因（如有）"]
+        }
+      ],
+      "core_metrics": [
+        "impressions",
+        "cover_ctr_pct",
+        "views",
+        "bounce_2s_pct",
+        "completion_rate_pct",
+        "favorites"
+      ],
+      "extraction_mapping": {
+        "曝光": "metrics.impressions",
+        "封面点击率": "metrics.cover_ctr_pct",
+        "观看": "metrics.views",
+        "平均观看时长": "metrics.avg_watch_sec",
+        "完播率": "metrics.completion_rate_pct",
+        "2s退出/跳出率": "metrics.bounce_2s_pct",
+        "5s留存": "metrics.retention_5s_pct",
+        "点赞": "metrics.likes",
+        "收藏": "metrics.favorites",
+        "评论": "metrics.comments",
+        "分享": "metrics.shares",
+        "涨粉": "metrics.new_followers"
+      },
+      "pitfalls": [
+        "若薯条/推广提示不可投放或违规原因，务必完整写入 promotion_audit.eligible=false 和 reject_reason。",
+        "笔记基础指标（如昨日零点）与实时观看口径可能不同步，请在 note 标注。",
+        "如含付费流量未拆分，请在 promotion_audit.status 说明自然与付费未拆分。"
+      ],
+      "extraction_prompt_template": "请读取我贴出的小红书笔记后台截图，只抽取真实可见值（缺失填 null）。输出扁平 JSON 数组，含 platform='xiaohongshu', work_key, platform_id, title, duration_sec, aspect, cover_style, hook_type, metrics{impressions, cover_ctr_pct, views, avg_watch_sec, completion_rate_pct, bounce_2s_pct, retention_5s_pct, likes, favorites, comments, shares, new_followers}, promotion_audit{eligible, status, reject_reason}。"
+    },
+    "wechat_channels": {
+      "display_name": "微信视频号（WeChat Channels）",
+      "recommended_screenshots": [
+        {
+          "name": "动态数据概览",
+          "path_hint": "视频号助手 → 数据中心 → 单条动态数据",
+          "captures": ["播放量", "完播率", "平均播放时长", "点赞/推荐/收藏/评论/转发"]
+        },
+        {
+          "name": "观众留存与关注转化",
+          "path_hint": "单条动态数据 → 留存曲线与推荐来源",
+          "captures": ["3s 跳出/流失", "5s 留存", "新增关注", "推荐页占比"]
+        }
+      ],
+      "core_metrics": [
+        "views",
+        "avg_watch_sec",
+        "completion_rate_pct",
+        "likes",
+        "shares",
+        "new_followers"
+      ],
+      "extraction_mapping": {
+        "播放": "metrics.views",
+        "曝光": "metrics.impressions",
+        "平均播放时长": "metrics.avg_watch_sec",
+        "完播率": "metrics.completion_rate_pct",
+        "3秒流失": "metrics.bounce_3s_pct",
+        "点赞": "metrics.likes",
+        "收藏": "metrics.favorites",
+        "评论": "metrics.comments",
+        "转发/分享": "metrics.shares",
+        "新增关注": "metrics.new_followers"
+      },
+      "pitfalls": [
+        "视频号的转发与好友推荐权重极高，建议同步关注 shares/views 比例。",
+        "无独立封面点击率展示时请保持 cover_ctr_pct 为 null。"
+      ],
+      "extraction_prompt_template": "请读取我贴出的微信视频号单条动态截图，只抽取真实可见值（缺失填 null）。输出扁平 JSON 数组，含 platform='wechat_channels', work_key, platform_id, title, duration_sec, aspect, metrics{views, impressions, avg_watch_sec, completion_rate_pct, bounce_3s_pct, retention_5s_pct, likes, favorites, comments, shares, new_followers}。"
+    },
+    "youtube": {
+      "display_name": "YouTube",
+      "recommended_screenshots": [
+        {
+          "name": "Reach（覆盖面）标签页",
+          "path_hint": "YouTube Studio → Content → 具体视频 → Analytics → Reach",
+          "captures": ["Impressions（展示次数）", "Impressions CTR（展示点击率）", "Views（观看次数）"]
+        },
+        {
+          "name": "Engagement（互动）标签页",
+          "path_hint": "同视频 → Analytics → Engagement",
+          "captures": ["Average view duration", "Average percentage viewed", "Likes / Comments / Subscribers"]
+        }
+      ],
+      "core_metrics": [
+        "impressions",
+        "cover_ctr_pct",
+        "views",
+        "avg_watch_sec",
+        "avg_watch_pct",
+        "new_followers"
+      ],
+      "extraction_mapping": {
+        "Impressions": "metrics.impressions",
+        "Impressions click-through rate": "metrics.cover_ctr_pct",
+        "Views": "metrics.views",
+        "Average view duration": "metrics.avg_watch_sec",
+        "Average percentage viewed": "metrics.avg_watch_pct",
+        "Likes": "metrics.likes",
+        "Comments": "metrics.comments",
+        "Shares": "metrics.shares",
+        "Subscribers": "metrics.new_followers"
+      },
+      "pitfalls": [
+        "YouTube 若展示次数很少且 views=0，CTR 会显示 0%，分析时需先看样本量（impressions）。",
+        "Average view duration（如 2:33）请换算为秒（153）。"
+      ],
+      "extraction_prompt_template": "请读取我贴出的 YouTube Studio Analytics 截图（Reach 与 Engagement），只抽取真实可见值（缺失填 null）。输出扁平 JSON 数组，含 platform='youtube', work_key, platform_id, title, duration_sec, aspect, metrics{impressions, cover_ctr_pct, views, avg_watch_sec, avg_watch_pct, likes, comments, shares, new_followers}。"
+    }
+  }
+}

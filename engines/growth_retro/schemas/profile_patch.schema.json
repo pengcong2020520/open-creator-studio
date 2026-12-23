@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open-creator-studio.local/schemas/profile_patch.schema.json",
+  "title": "ProfilePatch",
+  "description": "待创作者审阅确认的个人风格与爆款路谱演进补丁（仅允许修改 creator-profile/public/ 白名单文件）",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "patch_id",
+    "generated_at",
+    "requires_user_approval",
+    "summary",
+    "changes"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0" },
+    "patch_id": { "type": "string", "minLength": 1 },
+    "generated_at": { "type": "string", "minLength": 1 },
+    "source_capture_id": { "type": ["string", "null"] },
+    "requires_user_approval": { "type": "boolean", "const": true },
+    "summary": { "type": "string" },
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "target_file",
+          "json_path",
+          "op",
+          "after",
+          "confidence",
+          "evidence",
+          "rationale"
+        ],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "target_file": {
+            "type": "string",
+            "enum": [
+              "channel_dna.json",
+              "brand_visual.json",
+              "edit_grammar.json",
+              "style_dna.json",
+              "compliance_rules.json",
+              "growth_roadmap.md"
+            ]
+          },
+          "json_path": { "type": "string", "minLength": 1 },
+          "op": {
+            "type": "string",
+            "enum": ["set", "append_unique", "remove_item", "merge_dict", "append_markdown_section"]
+          },
+          "before": {},
+          "after": {},
+          "confidence": { "type": "string", "enum": ["high", "medium", "low"] },
+          "evidence": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "rationale": { "type": "string" },
+          "risk_note": { "type": ["string", "null"] }
+        }
+      }
+    }
+  }
+}
