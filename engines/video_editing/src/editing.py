@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -11,7 +12,21 @@ FILLER_TOKENS: Tuple[str, ...] = (
 )
 EXTREME_WORDS: Tuple[str, ...] = ("最好", "最强", "第一", "唯一", "100%", "彻底", "零穿帮", "史诗级")
 CLEAN_PLATFORMS = {"xiaohongshu", "douyin"}
-URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+URL_RE = re.compile(r"https?://[^\s，。！？；：、（）【】\"'<>]+", re.IGNORECASE)
+DANGLING_LINK_LEAD_RE = re.compile(r"[；;，,、\s]*(?:仓库地址|项目地址|开源地址|链接地址|地址|链接)[：:\s]*$")
+
+
+def _display_char_len(text: str) -> int:
+    """Count display width in CJK-equivalent characters (ASCII letter/digit = 0.5, spaces ignored)."""
+    units = 0.0
+    for ch in text:
+        if ch.isspace():
+            continue
+        if ord(ch) < 128:
+            units += 0.5
+        else:
+            units += 1.0
+    return int(math.ceil(units - 1e-9))
 
 
 def _resolve_public_dir(profile_dir: Path) -> Path:
@@ -107,7 +122,7 @@ def subtitle_lint_and_emit(
 
         final_line = _strip_fillers_keep_punct(raw_text) if (auto_clean and matched_fillers) else _normalize_spacing_keep_latin(re.sub(r"【[^】]*】", "", raw_text))
         metric_line = _clean_line_text(raw_text) if auto_clean else _normalize_spacing_keep_latin(re.sub(r"[，,。！？!?；;、]+", "", re.sub(r"【[^】]*】", "", raw_text)))
-        clean_len = len(metric_line)
+        clean_len = _display_char_len(metric_line)
 
         if clean_len <= 1:
             issues.append({"index": idx, "code": "E_SINGLE_CHAR_ORPHAN", "detail": f"单字孤条: {raw_text!r}"})
@@ -305,6 +320,7 @@ def _sanitize_copy(text: str, strip_urls: bool) -> Tuple[str, List[str]]:
     warnings: List[str] = []
     if strip_urls and URL_RE.search(out):
         out = URL_RE.sub("", out)
+        out = DANGLING_LINK_LEAD_RE.sub("", out)
         warnings.append("removed_external_url")
     for ew in EXTREME_WORDS:
         if ew in out:

@@ -27,13 +27,17 @@ class TestVideoEditing(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             td = Path(tmp)
             ok = subtitle_lint_and_emit(
-                {"beats": [{"start_s": 0.0, "end_s": 2.2, "text": "用 Qwen3 TTS 跑流程"}]},
+                {"beats": [
+                    {"start_s": 0.0, "end_s": 2.2, "text": "用 Qwen3 TTS 跑流程"},
+                    {"start_s": 2.2, "end_s": 4.5, "text": "creator DNA v1 标准"},
+                ]},
                 profile_dir=prof,
                 out_srt=td / "clean.srt",
                 out_qa=td / "qa.json",
             )
             self.assertTrue(ok["ok"], ok)
             self.assertIn("Qwen3 TTS", ok["srt_text"])
+            self.assertIn("creator DNA v1", ok["srt_text"])
 
             # Strict mode rejects fillers and short orphan lines
             strict_bad = subtitle_lint_and_emit(
@@ -112,11 +116,12 @@ class TestVideoEditing(unittest.TestCase):
             self.assertIn("normalize=0", fc)
 
             # package_delivery strips extreme words & URLs from BOTH title and summary on clean platforms
+            # without swallowing trailing CJK parentheticals or leaving dangling "仓库地址" lead-ins.
             pkg = package_delivery(
                 prof,
                 "AI 工作流最强指南 https://example.com/t",
                 [{"time": "00:00", "label": "开场"}],
-                "点击 https://example.com 看最强方案",
+                "完整实操拆解；仓库地址 https://example.com/repo（附完整步骤）。",
                 td / "delivery",
             )
             self.assertTrue(pkg["ok"])
@@ -125,8 +130,21 @@ class TestVideoEditing(unittest.TestCase):
             xhs_section = copy_txt.split("## xiaohongshu")[1].split("## ")[0]
             self.assertNotIn("https://", xhs_section)
             self.assertNotIn("最强", xhs_section)
+            self.assertIn("附完整步骤", xhs_section)
             mf = json.loads(Path(pkg["manifest_path"]).read_text(encoding="utf-8"))
             self.assertNotIn("最强", mf["title"])
+
+            # Trailing dangling "仓库地址" removed cleanly when URL is at the end
+            pkg2 = package_delivery(
+                prof,
+                "AI 工作流指南",
+                [{"time": "00:00", "label": "开场"}],
+                "完整实操拆解；仓库地址 https://example.com/repo",
+                td / "delivery2",
+            )
+            xhs2 = Path(pkg2["publish_copy_path"]).read_text(encoding="utf-8").split("## xiaohongshu")[1].split("## ")[0]
+            self.assertNotIn("仓库地址", xhs2)
+            self.assertNotIn("https://", xhs2)
 
 
 if __name__ == "__main__":
