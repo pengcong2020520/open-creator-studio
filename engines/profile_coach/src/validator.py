@@ -1,0 +1,254 @@
+"""Strict pure-Python validator for creator-dna/v1 public profiles."""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any, Dict, List, Tuple
+
+SCHEMA_VERSION = "creator-dna/v1"
+
+PUBLIC_FILES: List[Tuple[str, str]] = [
+    ("profile.json", "profile.schema.json"),
+    ("style_dna.json", "style_dna.schema.json"),
+    ("brand_visual.json", "brand_visual.schema.json"),
+    ("edit_grammar.json", "edit_grammar.schema.json"),
+    ("channel_dna.json", "channel_dna.schema.json"),
+    ("voice_lexicon.json", "voice_lexicon.schema.json"),
+]
+
+OPTIONAL_PUBLIC_FILES: Tuple[str, ...] = ("growth_roadmap.md",)
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+DEFAULT_SCHEMA_DIR = REPO_ROOT / "spec" / "creator-dna-v1"
+
+
+def _is_number(val: Any) -> bool:
+    return isinstance(val, (int, float)) and not isinstance(val, bool)
+
+
+def _is_integer(val: Any) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool)
+
+
+def _validate_node(value: Any, schema: Dict[str, Any], path: str, errors: List[str]) -> None:
+    if "const" in schema:
+        if value != schema["const"] or type(value) is not type(schema["const"]):
+            errors.append(f"{path}: expected const {schema['const']!r}, got {value!r}")
+        return
+
+    if "enum" in schema:
+        if value not in schema["enum"]:
+            errors.append(f"{path}: value {value!r} not in enum {schema['enum']!r}")
+            return
+
+    expected_type = schema.get("type")
+    if expected_type == "object":
+        if not isinstance(value, dict):
+            errors.append(f"{path}: expected object, got {type(value).__name__}")
+            return
+        props = schema.get("properties", {})
+        for req in schema.get("required", []):
+            if req not in value:
+                errors.append(f"{path}.{req}: missing required field")
+        if schema.get("additionalProperties") is False:
+            extra = sorted(k for k in value.keys() if k not in props)
+            for k in extra:
+                errors.append(f"{path}.{k}: unexpected field (additionalProperties=false)")
+        for k, sub_schema in props.items():
+            if k in value:
+                _validate_node(value[k], sub_schema, f"{path}.{k}", errors)
+        return
+
+    if expected_type == "array":
+        if not isinstance(value, list):
+            errors.append(f"{path}: expected array, got {type(value).__name__}")
+            return
+        min_items = schema.get("minItems")
+        max_items = schema.get("maxItems")
+        if min_items is not None and len(value) < min_items:
+            errors.append(f"{path}: array length {len(value)} < minItems {min_items}")
+        if max_items is not None and len(value) > max_items:
+            errors.append(f"{path}: array length {len(value)} > maxItems {max_items}")
+        item_schema = schema.get("items")
+        if isinstance(item_schema, dict):
+            for idx, elem in enumerate(value):
+                _validate_node(elem, item_schema, f"{path}[{idx}]", errors)
+        return
+
+    if expected_type == "string":
+        if not isinstance(value, str):
+            errors.append(f"{path}: expected string, got {type(value).__name__}")
+            return
+        min_len = schema.get("minLength")
+        max_len = schema.get("maxLength")
+        if min_len is not None and len(value) < min_len:
+            errors.append(f"{path}: string length {len(value)} < minLength {min_len}")
+        if max_len is not None and len(value) > max_len:
+            errors.append(f"{path}: string length {len(value)} > maxLength {max_len}")
+        pat = schema.get("pattern")
+        if pat is not None and re.search(pat, value) is None:
+            errors.append(f"{path}: string {value!r} does not match pattern {pat!r}")
+        return
+
+    if expected_type == "integer":
+        if not _is_integer(value):
+            errors.append(f"{path}: expected integer, got {type(value).__name__}")
+            return
+        minimum = schema.get("minimum")
+        maximum = schema.get("maximum")
+        if minimum is not None and value < minimum:
+            errors.append(f"{path}: {value} < minimum {minimum}")
+        if maximum is not None and value > maximum:
+            errors.append(f"{path}: {value} > maximum {maximum}")
+        return
+
+    if expected_type == "number":
+        if not _is_number(value):
+            errors.append(f"{path}: expected number, got {type(value).__name__}")
+            return
+        minimum = schema.get("minimum")
+        maximum = schema.get("maximum")
+        if minimum is not None and value < minimum:
+            errors.append(f"{path}: {value} < minimum {minimum}")
+        if maximum is not None and value > maximum:
+            errors.append(f"{path}: {value} > maximum {maximum}")
+        return
+
+    if expected_type == "boolean":
+        if not isinstance(value, bool):
+            errors.append(f"{path}: expected boolean, got {type(value).__name__}")
+        return
+
+
+def resolve_public_dir(profile_or_public_dir: Path) -> Path:
+    p = profile_or_public_dir.resolve()
+    if p.name == "public" and p.is_dir():
+        return p
+    pub = p / "public"
+    if pub.is_dir():
+        return pub
+    return p
+
+
+def validate_document(doc: Dict[str, Any], schema_filename: str, schema_dir: Path = DEFAULT_SCHEMA_DIR) -> List[str]:
+    schema_path = schema_dir / schema_filename
+    if not schema_path.exists():
+        return [f"missing schema file: {schema_path.name}"]
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    errors: List[str] = []
+    _validate_node(doc, schema, "$", errors)
+    return errors
+
+
+def validate_cross_fields(docs: Dict[str, Dict[str, Any]]) -> List[str]:
+    """Validate logical cross-field invariants inside creator-dna/v1 documents."""
+    errors: List[str] = []
+
+    sd = docs.get("style_dna.json")
+    if isinstance(sd, dict):
+        pacing = sd.get("pacing", {})
+        ss = pacing.get("sweet_spot_beat_chars")
+        mb = pacing.get("max_beat_chars")
+        if isinstance(ss, list) and len(ss) == 2 and _is_integer(ss[0]) and _is_integer(ss[1]):
+            if ss[0] > ss[1]:
+                errors.append("style_dna.json: pacing.sweet_spot_beat_chars[0] > [1]")
+            if _is_integer(mb) and ss[1] > mb:
+                errors.append("style_dna.json: pacing.sweet_spot_beat_chars[1] > max_beat_chars")
+        sp = sd.get("sentence_profile", {})
+        p50 = sp.get("p50_len_chars")
+        p90 = sp.get("p90_len_chars")
+        if _is_number(p50) and _is_number(p90) and p50 > p90:
+            errors.append("style_dna.json: sentence_profile.p50_len_chars > p90_len_chars")
+
+    eg = docs.get("edit_grammar.json")
+    if isinstance(eg, dict):
+        ap = eg.get("avatar_policy", {})
+        if _is_number(ap.get("target_ratio")) and _is_number(ap.get("max_ratio")):
+            if ap["target_ratio"] > ap["max_ratio"]:
+                errors.append("edit_grammar.json: avatar_policy.target_ratio > max_ratio")
+        if _is_number(ap.get("fullscreen_open_sec")) and _is_number(ap.get("fullscreen_open_max_sec")):
+            if ap["fullscreen_open_sec"] > ap["fullscreen_open_max_sec"]:
+                errors.append("edit_grammar.json: avatar_policy.fullscreen_open_sec > fullscreen_open_max_sec")
+        co = eg.get("cold_open", {})
+        if _is_number(co.get("title_hold_sec")) and _is_number(co.get("max_title_hold_sec")):
+            if co["title_hold_sec"] > co["max_title_hold_sec"]:
+                errors.append("edit_grammar.json: cold_open.title_hold_sec > max_title_hold_sec")
+        fo = eg.get("focus_overlays", {})
+        ul = fo.get("underline_offset_px_range")
+        if isinstance(ul, list) and len(ul) == 2 and _is_integer(ul[0]) and _is_integer(ul[1]):
+            if ul[0] > ul[1]:
+                errors.append("edit_grammar.json: focus_overlays.underline_offset_px_range[0] > [1]")
+
+    bv = docs.get("brand_visual.json")
+    if isinstance(bv, dict):
+        sub = bv.get("subtitle_style", {})
+        if _is_integer(sub.get("min_chars_per_line")) and _is_integer(sub.get("max_chars_per_line")):
+            if sub["min_chars_per_line"] >= sub["max_chars_per_line"]:
+                errors.append("brand_visual.json: subtitle_style.min_chars_per_line >= max_chars_per_line")
+
+    ch = docs.get("channel_dna.json")
+    if isinstance(ch, dict):
+        for idx, plat in enumerate(ch.get("platforms", [])):
+            if not isinstance(plat, dict):
+                continue
+            td = plat.get("target_duration_sec")
+            if isinstance(td, list) and len(td) == 2 and _is_integer(td[0]) and _is_integer(td[1]):
+                if td[0] > td[1]:
+                    errors.append(f"channel_dna.json: platforms[{idx}].target_duration_sec[0] > [1]")
+        tw = ch.get("topic_weights")
+        if isinstance(tw, dict):
+            vals = [v for v in tw.values() if _is_number(v)]
+            if len(vals) == 4:
+                total = sum(vals)
+                if not (0.95 <= total <= 1.05):
+                    errors.append(f"channel_dna.json: topic_weights sum {total:.4f} outside [0.95, 1.05]")
+
+    return errors
+
+
+def validate_profile(profile_or_public_dir: Path, schema_dir: Path = DEFAULT_SCHEMA_DIR) -> Dict[str, Any]:
+    public_dir = resolve_public_dir(profile_or_public_dir)
+    errors: List[str] = []
+    checked_files: List[str] = []
+    loaded_docs: Dict[str, Dict[str, Any]] = {}
+
+    if not public_dir.exists() or not public_dir.is_dir():
+        return {
+            "ok": False,
+            "public_dir": str(public_dir),
+            "checked_files": [],
+            "errors": [f"public directory not found: {public_dir.name}"],
+        }
+
+    if (public_dir / "private").exists():
+        errors.append("public/private: private directory must stay sibling to public/, never inside public/")
+
+    for data_file, schema_file in PUBLIC_FILES:
+        fp = public_dir / data_file
+        if not fp.exists():
+            errors.append(f"{data_file}: missing required public file")
+            continue
+        try:
+            doc = json.loads(fp.read_text(encoding="utf-8"))
+        except Exception as exc:
+            errors.append(f"{data_file}: invalid JSON ({exc})")
+            continue
+        loaded_docs[data_file] = doc
+        for err in validate_document(doc, schema_file, schema_dir=schema_dir):
+            errors.append(f"{data_file}: {err}")
+        checked_files.append(data_file)
+
+    for opt_file in OPTIONAL_PUBLIC_FILES:
+        if (public_dir / opt_file).exists():
+            checked_files.append(opt_file)
+
+    errors.extend(validate_cross_fields(loaded_docs))
+
+    return {
+        "ok": len(errors) == 0,
+        "schema_version": SCHEMA_VERSION,
+        "public_dir": str(public_dir),
+        "checked_files": checked_files,
+        "errors": errors,
+    }

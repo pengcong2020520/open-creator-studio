@@ -1,0 +1,48 @@
+{
+  "schema_version": "creator-dna/v1",
+  "track": "AI 效率工具与开源工作流",
+  "platforms": [
+    {
+      "platform": "bilibili",
+      "preferred_aspect": "16:9",
+      "target_duration_sec": [240, 600],
+      "compliance_profile": "standard"
+    },
+    {
+      "platform": "xiaohongshu",
+      "preferred_aspect": "3:4",
+      "target_duration_sec": [90, 240],
+      "compliance_profile": "clean_no_external_links"
+    },
+    {
+      "platform": "douyin",
+      "preferred_aspect": "9:16",
+      "target_duration_sec": [120, 210],
+      "compliance_profile": "clean_no_external_links"
+    }
+  ],
+  "title_keywords": ["AI", "工作流", "开源", "实测", "零基础", "自动化"],
+  "rss_benchmarks": [
+    {
+      "label": "通用开源工程教程观察",
+      "feed_type": "manual_notes",
+      "topic_focus": "步骤拆解、视觉留白与项目复现率"
+    },
+    {
+      "label": "AI 工具测评赛道观察",
+      "feed_type": "manual_notes",
+      "topic_focus": "开场 3 秒反差钩子与场景化对比"
+    }
+  ],
+  "topic_weights": {
+    "heat": 0.25,
+    "outlier_ratio": 0.3,
+    "audience_fit": 0.25,
+    "conversion_potential": 0.2
+  },
+  "publish_defaults": {
+    "include_chapters": true,
+    "dual_bgm_export": true,
+    "deliver_concise_srt": true
+  }
+}

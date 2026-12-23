@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open-creator-studio.org/spec/creator-dna-v1/voice_lexicon.schema.json",
+  "title": "creator-dna/v1 voice_lexicon",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "english_terms",
+    "polyphones",
+    "domain_acronyms"
+  ],
+  "properties": {
+    "schema_version": { "const": "creator-dna/v1" },
+    "english_terms": {
+      "type": "array",
+      "maxItems": 300,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["term", "spoken_hint"],
+        "properties": {
+          "term": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "spoken_hint": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "note": { "type": "string", "maxLength": 120 }
+        }
+      }
+    },
+    "polyphones": {
+      "type": "array",
+      "maxItems": 120,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["phrase", "reading_hint"],
+        "properties": {
+          "phrase": { "type": "string", "minLength": 1, "maxLength": 32 },
+          "reading_hint": { "type": "string", "minLength": 1, "maxLength": 48 },
+          "note": { "type": "string", "maxLength": 120 }
+        }
+      }
+    },
+    "domain_acronyms": {
+      "type": "array",
+      "maxItems": 120,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["acronym", "pronounce_mode"],
+        "properties": {
+          "acronym": { "type": "string", "minLength": 1, "maxLength": 24 },
+          "pronounce_mode": { "type": "string", "enum": ["spell_letters", "read_as_word", "mixed"] },
+          "spoken_hint": { "type": "string", "maxLength": 64 }
+        }
+      }
+    }
+  }
+}

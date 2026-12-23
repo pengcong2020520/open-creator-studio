@@ -1,0 +1,41 @@
+{
+  "schema_version": "creator-dna/v1",
+  "theme_name": "Geek Dark Minimal",
+  "polarity": "dark",
+  "palette": {
+    "bg": "#111318",
+    "surface": "#1A1F28",
+    "text_primary": "#F1F5F9",
+    "text_secondary": "#94A3B8",
+    "accent": "#38BDF8",
+    "accent_soft": "#162A3A",
+    "border": "#2A3342"
+  },
+  "typography": {
+    "display_font_stack": "\"Inter\", \"Noto Sans SC\", sans-serif",
+    "body_font_stack": "\"Inter\", \"Noto Sans SC\", system-ui, sans-serif",
+    "mono_font_stack": "\"JetBrains Mono\", \"Fira Code\", ui-monospace, monospace",
+    "headline_weight": 800
+  },
+  "cover_grammar": {
+    "style": "深色低噪背景搭配荧光蓝数据折线与单组大字核心差距数值",
+    "max_words": 14,
+    "focal_area_ratio": 0.6,
+    "include_avatar_when_faceless": false,
+    "highlight_model_or_topic_keyword": true
+  },
+  "subtitle_style": {
+    "mode": "concise_semantic",
+    "single_track_only": true,
+    "max_chars_per_line": 14,
+    "min_chars_per_line": 5,
+    "position": "bottom_safe"
+  },
+  "bgm_profile": {
+    "mood_tags": ["ambient-synth", "dark-pulse", "minimal-tech"],
+    "target_lufs_narration": -14.0,
+    "true_peak_dbtp": -1.0,
+    "crossfade_sec": 1.2,
+    "ducking_under_voice_db": -18.0
+  }
+}

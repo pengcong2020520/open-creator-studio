@@ -1,0 +1,73 @@
+# Local private creator data (NEVER commit or share)
+private/
+**/private/
+*.env
+.env
+.env.*
+.privacy_blocklist*
+*.blocklist.local
+
+# Model weights and checkpoints
+*.pth
+*.pt
+*.safetensors
+*.ckpt
+*.bin
+*.onnx
+*.npy
+*.npz
+*.gguf
+*.h5
+*.hdf5
+*.pb
+*.tflite
+*.mlpackage
+
+# Secrets, keys, and local databases
+*.pem
+*.key
+*.p12
+*.pfx
+*.sqlite*
+*.db
+
+# Media assets (audio / video / raw captures)
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.webm
+*.m4v
+*.flv
+*.wav
+*.mp3
+*.flac
+*.m4a
+*.aac
+*.ogg
+*.opus
+*.wma
+*.aiff
+
+# Generated archives and temporary outputs
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.tar.zst
+*.7z
+*.rar
+dist/
+build/
+tmp/
+.tmp/
+
+# Python / OS artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+.DS_Store
+Thumbs.db

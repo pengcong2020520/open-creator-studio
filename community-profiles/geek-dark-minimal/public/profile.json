@@ -1,0 +1,18 @@
+{
+  "schema_version": "creator-dna/v1",
+  "profile_id": "geek-dark-minimal",
+  "display_name": "极客深炭·深度评测",
+  "tagline": "纯画面零出镜的高密度硬核评测风格，深炭底色搭配科技蓝数据高亮。",
+  "language": "zh-CN",
+  "niche": "硬件与 AI 模型深度基准评测",
+  "license": "MIT",
+  "share_scope": "public_only",
+  "version": "1.0.0",
+  "tags": ["deep-review", "dark-minimal", "faceless", "benchmark", "data-driven"],
+  "target_audience": [
+    "关注性能曲线、实测数据与架构权衡的开发者与数码发烧友",
+    "偏好无多余装饰、直奔核心结论与对照实验的理性观众"
+  ],
+  "updated_at": "2026-12-23",
+  "notes": "社区示例公开风格包，演示零出镜深色评测风格一键切换。"
+}

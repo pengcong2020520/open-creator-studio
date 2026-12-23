@@ -1,0 +1,18 @@
+{
+  "schema_version": "creator-dna/v1",
+  "profile_id": "tech-warm-paper",
+  "display_name": "暖白纸感·实操教程",
+  "tagline": "克制温暖的纸感排版配合真实工具实操，用约 10% 轻出镜建立信任感与陪伴感。",
+  "language": "zh-CN",
+  "niche": "AI 工具与自动化工作流教程",
+  "license": "MIT",
+  "share_scope": "public_only",
+  "version": "1.0.0",
+  "tags": ["tutorial", "warm-paper", "minimal-avatar", "workflow", "beginner-friendly"],
+  "target_audience": [
+    "想用 AI 工具提升日常效率的职场与独立创作者",
+    "喜欢清晰步骤拆解、拿到提示词就能照做的实操型观众"
+  ],
+  "updated_at": "2026-12-23",
+  "notes": "社区示例公开风格包，仅包含结构化创作方法论与视觉语法。"
+}

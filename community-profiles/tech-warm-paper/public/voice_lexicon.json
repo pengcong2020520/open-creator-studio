@@ -1,0 +1,23 @@
+{
+  "schema_version": "creator-dna/v1",
+  "english_terms": [
+    { "term": "Workflow", "spoken_hint": "Work Flow", "note": "保留自然双词重音" },
+    { "term": "Qwen3-TTS", "spoken_hint": "千问三 TTS", "note": "避免漏读数字 3" },
+    { "term": "FunASR", "spoken_hint": "Fun A-S-R", "note": "清晰分开缩写字母" },
+    { "term": "Remotion", "spoken_hint": "Ri-mo-tion", "note": "重音在第二个音节" },
+    { "term": "FFmpeg", "spoken_hint": "F-F-m-peg", "note": "常规工程读法" }
+  ],
+  "polyphones": [
+    { "phrase": "口癖", "reading_hint": "kǒu pǐ", "note": "第三声，避免误读" },
+    { "phrase": "还得", "reading_hint": "hái děi", "note": "口语表示需要时" },
+    { "phrase": "空档", "reading_hint": "kòng dàng", "note": "表示间隔空隙" },
+    { "phrase": "调优", "reading_hint": "tiáo yōu", "note": "参数调整优化" }
+  ],
+  "domain_acronyms": [
+    { "acronym": "CLI", "pronounce_mode": "spell_letters", "spoken_hint": "C-L-I" },
+    { "acronym": "API", "pronounce_mode": "spell_letters", "spoken_hint": "A-P-I" },
+    { "acronym": "JSON", "pronounce_mode": "read_as_word", "spoken_hint": "Jay-son" },
+    { "acronym": "SNR", "pronounce_mode": "spell_letters", "spoken_hint": "S-N-R" },
+    { "acronym": "LUFS", "pronounce_mode": "spell_letters", "spoken_hint": "L-U-F-S" }
+  ]
+}

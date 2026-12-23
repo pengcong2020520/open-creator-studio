@@ -1,0 +1,22 @@
+{
+  "schema_version": "creator-dna/v1",
+  "english_terms": [
+    { "term": "Latency", "spoken_hint": "Lay-ten-cy", "note": "首字延迟与尾延迟" },
+    { "term": "Throughput", "spoken_hint": "Through-put", "note": "吞吐量指标" },
+    { "term": "Benchmark", "spoken_hint": "Bench-mark", "note": "基准测试" },
+    { "term": "CUDA", "spoken_hint": "Coo-da", "note": "行业通用读法" },
+    { "term": "Quantization", "spoken_hint": "Quan-ti-za-tion", "note": "量化" }
+  ],
+  "polyphones": [
+    { "phrase": "帧率", "reading_hint": "zhēn lǜ", "note": "画面每秒帧数" },
+    { "phrase": "差值", "reading_hint": "chā zhí", "note": "数值差异" },
+    { "phrase": "重载", "reading_hint": "chóng zài", "note": "编程或系统语境" }
+  ],
+  "domain_acronyms": [
+    { "acronym": "VRAM", "pronounce_mode": "mixed", "spoken_hint": "V-RAM" },
+    { "acronym": "FPS", "pronounce_mode": "spell_letters", "spoken_hint": "F-P-S" },
+    { "acronym": "P99", "pronounce_mode": "mixed", "spoken_hint": "P-99" },
+    { "acronym": "GPU", "pronounce_mode": "spell_letters", "spoken_hint": "G-P-U" },
+    { "acronym": "CPU", "pronounce_mode": "spell_letters", "spoken_hint": "C-P-U" }
+  ]
+}

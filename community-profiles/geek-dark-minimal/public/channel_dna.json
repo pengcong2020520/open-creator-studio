@@ -1,0 +1,43 @@
+{
+  "schema_version": "creator-dna/v1",
+  "track": "开发者工具与模型深度评测",
+  "platforms": [
+    {
+      "platform": "bilibili",
+      "preferred_aspect": "16:9",
+      "target_duration_sec": [300, 720],
+      "compliance_profile": "standard"
+    },
+    {
+      "platform": "youtube",
+      "preferred_aspect": "16:9",
+      "target_duration_sec": [360, 900],
+      "compliance_profile": "standard"
+    },
+    {
+      "platform": "douyin",
+      "preferred_aspect": "9:16",
+      "target_duration_sec": [120, 180],
+      "compliance_profile": "clean_no_external_links"
+    }
+  ],
+  "title_keywords": ["Benchmark", "实测", "横评", "延迟", "吞吐", "成本对比"],
+  "rss_benchmarks": [
+    {
+      "label": "硬核基准测试频道观察",
+      "feed_type": "manual_notes",
+      "topic_focus": "控制变量实验设计与图表可视化"
+    }
+  ],
+  "topic_weights": {
+    "heat": 0.2,
+    "outlier_ratio": 0.35,
+    "audience_fit": 0.25,
+    "conversion_potential": 0.2
+  },
+  "publish_defaults": {
+    "include_chapters": true,
+    "dual_bgm_export": true,
+    "deliver_concise_srt": true
+  }
+}

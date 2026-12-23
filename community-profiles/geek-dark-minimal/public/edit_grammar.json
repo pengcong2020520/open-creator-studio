@@ -1,0 +1,33 @@
+{
+  "schema_version": "creator-dna/v1",
+  "default_format": "deep_review",
+  "cold_open": {
+    "hook_at_zero_sec": true,
+    "title_hold_sec": 1.2,
+    "max_title_hold_sec": 1.8,
+    "montage_ratio_target": 0.8
+  },
+  "avatar_policy": {
+    "mode": "none",
+    "target_ratio": 0.0,
+    "max_ratio": 0.0,
+    "fullscreen_open_sec": 0.0,
+    "fullscreen_open_max_sec": 0.0,
+    "circle_pip_enabled": false,
+    "circle_diameter_px": 0,
+    "circle_cooldown_sec": 0.0,
+    "silent_listen_enabled": false
+  },
+  "shot_rhythm": {
+    "avg_shot_sec": 2.9,
+    "max_static_hold_sec": 5.0,
+    "max_still_ratio": 0.1,
+    "allow_full_bleed_capture": true
+  },
+  "focus_overlays": {
+    "highlight_box_mode": "subtle_border",
+    "underline_offset_px_range": [4, 7],
+    "pause_click_play_enabled": false
+  },
+  "aspect_profiles": ["16:9", "9:16"]
+}

@@ -1,0 +1,41 @@
+{
+  "schema_version": "creator-dna/v1",
+  "theme_name": "Warm Paper Editorial",
+  "polarity": "light",
+  "palette": {
+    "bg": "#FAF7F2",
+    "surface": "#FFFFFF",
+    "text_primary": "#1F1D1A",
+    "text_secondary": "#665E54",
+    "accent": "#B4531A",
+    "accent_soft": "#F3E6DC",
+    "border": "#E6DED3"
+  },
+  "typography": {
+    "display_font_stack": "\"PingFang SC\", \"Noto Sans SC\", \"Inter\", sans-serif",
+    "body_font_stack": "\"PingFang SC\", \"Noto Sans SC\", system-ui, sans-serif",
+    "mono_font_stack": "\"JetBrains Mono\", \"SF Mono\", ui-monospace, monospace",
+    "headline_weight": 700
+  },
+  "cover_grammar": {
+    "style": "高对比实景或工具器物主体搭配极简大字，留出清晰阅读层级",
+    "max_words": 18,
+    "focal_area_ratio": 0.55,
+    "include_avatar_when_faceless": false,
+    "highlight_model_or_topic_keyword": true
+  },
+  "subtitle_style": {
+    "mode": "concise_semantic",
+    "single_track_only": true,
+    "max_chars_per_line": 14,
+    "min_chars_per_line": 6,
+    "position": "bottom_safe"
+  },
+  "bgm_profile": {
+    "mood_tags": ["lo-fi-warm", "acoustic-pulse", "minimal-editorial"],
+    "target_lufs_narration": -14.0,
+    "true_peak_dbtp": -1.0,
+    "crossfade_sec": 1.4,
+    "ducking_under_voice_db": -16.0
+  }
+}

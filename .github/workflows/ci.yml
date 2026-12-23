@@ -1,0 +1,28 @@
+name: Open Creator Studio CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run strict privacy, zero-media & zero-crawler release gate
+        run: python3 scripts/privacy_release_gate.py --root . --strict --json
+
+      - name: Run full unit test suite
+        run: |
+          python3 -m unittest discover -s tests -p "test_*.py" -v
+          ./engines/profile_coach/coach.sh test
+          ./engines/clone_mentor/mentor.sh test

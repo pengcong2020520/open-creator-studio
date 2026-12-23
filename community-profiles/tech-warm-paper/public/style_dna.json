@@ -1,0 +1,80 @@
+{
+  "schema_version": "creator-dna/v1",
+  "tone_keywords": ["平实聊天", "实操导向", "结果前置", "克制不浮夸"],
+  "persona_summary": "像坐在对面帮朋友排错的工程创作者：少堆晦涩概念，多给可复现步骤、踩坑对照与真实取舍建议。",
+  "pacing": {
+    "target_chars_per_sec": 4.8,
+    "sweet_spot_beat_chars": [45, 78],
+    "max_beat_chars": 92,
+    "pause_ms": {
+      "continuous": 180,
+      "sentence": 220,
+      "question": 280,
+      "section": 380
+    }
+  },
+  "sentence_profile": {
+    "avg_len_chars": 15.8,
+    "p50_len_chars": 14.0,
+    "p90_len_chars": 26.5,
+    "question_ratio": 0.14,
+    "exclamation_ratio": 0.04
+  },
+  "transitions": [
+    "先直接看结果",
+    "换句话说",
+    "这里有个容易忽略的点",
+    "实测下来区别就在这",
+    "那具体怎么做",
+    "把这一步拆开来看"
+  ],
+  "colloquial_markers": {
+    "catchphrases": ["先说结论", "别急着堆参数", "这一步省不得", "咱们按顺序走"],
+    "particles": ["啊", "呢", "吧", "其实", "大概"],
+    "min_quirks_per_1k": 3.0,
+    "min_particles_per_1k": 4.0
+  },
+  "deai_rules": {
+    "banned_cliches": [
+      "赋能",
+      "抓手",
+      "闭环生态",
+      "毫无疑问",
+      "总而言之",
+      "值得一提的是",
+      "让我们拭目以待",
+      "在当今数字化时代"
+    ],
+    "avoid_openings": [
+      "大家好欢迎来到",
+      "在开始今天的内容之前",
+      "之前我们聊过很多次"
+    ],
+    "max_consecutive_textbook_starts": 2,
+    "prefer_concrete_examples": true
+  },
+  "benchmark_insights": [
+    {
+      "label": "高完播实操教程通用结构",
+      "category": "tutorial",
+      "narrative_logic": [
+        "0 秒抛出真实前后对比或常见翻车结果，立住问题价值",
+        "10 秒内亮出工具清单与最终产出物，降低观众试错焦虑",
+        "主干按 3–5 个递进步骤拆解，每步先演示操作再补一句话原理",
+        "结尾用一页精简检查单收束，方便观众收藏复查"
+      ],
+      "pacing_pattern": "开场 15 秒快节奏建立预期，主干维持每 3–4 秒一次信息点推进，关键参数处停顿 0.3 秒留白。",
+      "visual_structure": [
+        "真实界面录屏满屏展示，配合 DOM 实测红框聚光聚焦操作区域",
+        "抽象概念切换为暖白纸感要点卡片，保持画面干净低噪",
+        "左下角预留圆窗安全区，避免文字与头像互相遮挡"
+      ],
+      "data_patterns": [
+        "前 3 秒直接给成品效果的视频，留存表现普遍优于寒暄开场",
+        "教程标题包含明确场景词与具体工具名时，搜索与推荐点击更稳定"
+      ],
+      "growth_direction": "持续沉淀可复用的工作流模板与公开检查单，将单期爆款转化为系列化工具方法论。",
+      "adopted_at": "2026-12-23"
+    }
+  ]
+}

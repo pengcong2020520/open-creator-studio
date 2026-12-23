@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open-creator-studio.org/spec/creator-dna-v1/brand_visual.schema.json",
+  "title": "creator-dna/v1 brand_visual",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "theme_name",
+    "polarity",
+    "palette",
+    "typography",
+    "cover_grammar",
+    "subtitle_style",
+    "bgm_profile"
+  ],
+  "properties": {
+    "schema_version": { "const": "creator-dna/v1" },
+    "theme_name": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "polarity": { "type": "string", "enum": ["light", "dark"] },
+    "palette": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bg", "surface", "text_primary", "text_secondary", "accent", "accent_soft", "border"],
+      "properties": {
+        "bg": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "surface": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "text_primary": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "text_secondary": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "accent": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "accent_soft": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "border": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
+      }
+    },
+    "typography": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["display_font_stack", "body_font_stack", "mono_font_stack", "headline_weight"],
+      "properties": {
+        "display_font_stack": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "body_font_stack": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "mono_font_stack": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "headline_weight": { "type": "integer", "minimum": 400, "maximum": 900 }
+      }
+    },
+    "cover_grammar": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["style", "max_words", "focal_area_ratio", "include_avatar_when_faceless", "highlight_model_or_topic_keyword"],
+      "properties": {
+        "style": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "max_words": { "type": "integer", "minimum": 4, "maximum": 28 },
+        "focal_area_ratio": { "type": "number", "minimum": 0.25, "maximum": 0.75 },
+        "include_avatar_when_faceless": { "type": "boolean" },
+        "highlight_model_or_topic_keyword": { "type": "boolean" }
+      }
+    },
+    "subtitle_style": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "single_track_only", "max_chars_per_line", "min_chars_per_line", "position"],
+      "properties": {
+        "mode": { "const": "concise_semantic" },
+        "single_track_only": { "type": "boolean" },
+        "max_chars_per_line": { "type": "integer", "minimum": 8, "maximum": 22 },
+        "min_chars_per_line": { "type": "integer", "minimum": 2, "maximum": 10 },
+        "position": { "type": "string", "enum": ["bottom_safe", "lower_third"] }
+      }
+    },
+    "bgm_profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mood_tags", "target_lufs_narration", "true_peak_dbtp", "crossfade_sec", "ducking_under_voice_db"],
+      "properties": {
+        "mood_tags": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": { "type": "string", "minLength": 1, "maxLength": 32 }
+        },
+        "target_lufs_narration": { "type": "number", "minimum": -18.0, "maximum": -9.0 },
+        "true_peak_dbtp": { "type": "number", "minimum": -3.0, "maximum": -0.5 },
+        "crossfade_sec": { "type": "number", "minimum": 0.2, "maximum": 4.0 },
+        "ducking_under_voice_db": { "type": "number", "minimum": -28.0, "maximum": -6.0 }
+      }
+    }
+  }
+}
