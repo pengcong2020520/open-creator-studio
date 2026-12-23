@@ -39,9 +39,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_plan.add_argument("--enable-silent-listen", action="store_true", help="Explicitly enable silent listen segment")
     p_plan.add_argument("--out", required=True, help="Output avatar_plan.json path")
 
-    p_pk = sub.add_parser("pack", help="Write 0-weight remote scripts and AST-verified Colab Drive notebook")
+    p_pk = sub.add_parser("pack", help="Write 0-weight remote scripts, optional inputs.tar & AST-verified Colab Drive notebook")
     p_pk.add_argument("--plan", required=True, help="Input avatar_plan.json path")
     p_pk.add_argument("--out-dir", required=True, help="Output bundle directory")
+    p_pk.add_argument("--inputs-dir", default=None, help="Optional directory of lightweight inputs (audio/ref clips) to pack into inputs.tar (0 weights)")
+    p_pk.add_argument("--drive-weight-candidates", default="", help="Optional comma-separated Drive candidate paths for existing UNet weight")
+    p_pk.add_argument("--expected-unet-sha256", default="", help="Optional expected SHA-256 for reusing existing Drive UNet weight")
+    p_pk.add_argument("--drive-out-subdir", default="", help="Optional Google Drive MyDrive subdirectory for outputs")
 
     p_ver = sub.add_parser("verify", help="Run 6 executable QA gates and emit repair_feedback.json")
     p_ver.add_argument("--metrics", required=True, help="Input QA metrics JSON")
@@ -85,7 +89,15 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
 
         if args.command == "pack":
-            res = pack_avatar_bundle(Path(args.plan), Path(args.out_dir))
+            cands = [x.strip() for x in args.drive_weight_candidates.split(",") if x.strip()]
+            res = pack_avatar_bundle(
+                Path(args.plan),
+                Path(args.out_dir),
+                inputs_dir=Path(args.inputs_dir) if args.inputs_dir else None,
+                drive_weight_candidates=cands or None,
+                expected_unet_sha256=args.expected_unet_sha256,
+                drive_out_subdir=args.drive_out_subdir,
+            )
             _print_json(res)
             return 0
 
