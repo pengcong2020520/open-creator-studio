@@ -34,6 +34,7 @@ def _load_profile_rules(profile_dir: Optional[Path]) -> Dict[str, Any]:
         "avoid_words": [],
         "particles": ["啊", "呢", "吧", "其实"],
         "catchphrases": [],
+        "transitions": [],
         "min_quirks_per_1k": 3.0,
         "min_particles_per_1k": 4.0,
         "sweet_spot_beat_chars": [45, 78],
@@ -59,6 +60,8 @@ def _load_profile_rules(profile_dir: Optional[Path]) -> Dict[str, Any]:
             rules["particles"] = [str(x) for x in cm["particles"]]
         if isinstance(cm.get("catchphrases"), list):
             rules["catchphrases"] = [str(x) for x in cm["catchphrases"]]
+        if isinstance(sd.get("transitions"), list):
+            rules["transitions"] = [str(x) for x in sd["transitions"]]
         if "min_quirks_per_1k" in cm:
             rules["min_quirks_per_1k"] = float(cm["min_quirks_per_1k"])
         if "min_particles_per_1k" in cm:
@@ -163,7 +166,10 @@ def lint_script(
     all_spoken = STRIP_CUE_RE.sub("", "\n".join(ln for ln in lines if not ln.strip().startswith("#")))
     char_count = len(re.sub(r"\s+", "", all_spoken))
     particle_hits = sum(all_spoken.count(p) for p in rules["particles"] if p)
-    quirk_hits = sum(all_spoken.count(q) for q in rules["catchphrases"] if q)
+    quirk_vocab = list(dict.fromkeys(rules["catchphrases"] + rules["transitions"]))
+    catchphrase_hits = sum(all_spoken.count(q) for q in rules["catchphrases"] if q)
+    transition_hits = sum(all_spoken.count(t) for t in rules["transitions"] if t)
+    quirk_hits = sum(all_spoken.count(q) for q in quirk_vocab if q)
     particles_per_1k = round((particle_hits / max(1, char_count)) * 1000.0, 2)
     quirks_per_1k = round((quirk_hits / max(1, char_count)) * 1000.0, 2)
 
@@ -176,12 +182,12 @@ def lint_script(
                 f"语气词密度 {particles_per_1k}/1k < {rules['min_particles_per_1k']}/1k",
                 "适当保留自然语气词，避免过度书面腔",
             )
-        if rules["catchphrases"] and quirks_per_1k < rules["min_quirks_per_1k"]:
+        if quirk_vocab and quirks_per_1k < rules["min_quirks_per_1k"]:
             add(
                 "P1",
                 "sterile_no_quirks",
                 1,
-                f"个人口癖密度 {quirks_per_1k}/1k < {rules['min_quirks_per_1k']}/1k",
+                f"个人口癖/过渡词密度 {quirks_per_1k}/1k < {rules['min_quirks_per_1k']}/1k",
                 "参考 retrieve 召回片段补充自然连接与个人表达习惯",
             )
 
@@ -209,6 +215,8 @@ def lint_script(
         "spoken_chars": char_count,
         "particles_per_1k": particles_per_1k,
         "quirks_per_1k": quirks_per_1k,
+        "catchphrase_hits": catchphrase_hits,
+        "transition_hits": transition_hits,
         "summary": {"total": len(findings), "p0": p0_count, "p1": p1_count},
         "findings": findings,
         "repair_ticket": repair_ticket,

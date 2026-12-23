@@ -30,6 +30,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_plan.add_argument("--audio-manifest", default=None, help="Optional audio_manifest.json from voice_tts")
     p_plan.add_argument("--cues", default=None, help="Optional director_cues.json from script_style")
     p_plan.add_argument("--mode", default="review", choices=["review", "auto"])
+    p_plan.add_argument("--open-mode", default="profile", choices=["profile", "hybrid_restrained", "circle_only", "none"], help="Override avatar opening mode (e.g. circle_only for L4 light mode)")
     p_plan.add_argument("--out-dir", required=True, help="Output directory")
 
     p_val = sub.add_parser("validate", help="Run all 5 executable hard gates on shotlist.json")
@@ -51,6 +52,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 audio_manifest_path=Path(args.audio_manifest) if args.audio_manifest else None,
                 cues_path=Path(args.cues) if args.cues else None,
                 mode=args.mode,
+                open_mode=args.open_mode,
                 out_dir=Path(args.out_dir),
             )
             _print_json({
