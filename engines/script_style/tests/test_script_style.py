@@ -58,6 +58,8 @@ class TestScriptStyle(unittest.TestCase):
         self.assertNotIn("【", res["clean_text"])
         self.assertNotIn("】", res["clean_text"])
         self.assertEqual(res["director_cues"][1]["action_type"], "audio_insert")
+        self.assertTrue(res["director_cues"][1].get("standalone"))
+        self.assertEqual(res["director_cues"][1].get("insert_after_beat"), 1)
 
         with self.assertRaises(ValueError):
             strip_director_cues("【没有闭合")

@@ -1,0 +1,114 @@
+"""Unit tests for engines/video_director (dual-theme skinning + 5 hard gates)."""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from engines.video_director.src.director import build_plan, render_storyboard_html, validate_shotlist
+
+
+class TestVideoDirector(unittest.TestCase):
+    def test_dual_theme_skinning_and_zero_cdn_storyboard(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            sc = td / "script.md"
+            sc.write_text(
+                "先直接看结果，这套流程三步就能搭建完成，省掉大量重复试错。\n"
+                "先初始化个人风格档案，明确赛道定位、视觉配色与出镜比例。\n"
+                "接着看终端门禁输出，每一项结构与合规指标都会自动校验。\n"
+                "再把核心演示片段放到满屏展示，配合清晰聚焦突出关键参数。\n"
+                "把改前和改后的结果放到同一屏对比，差异一眼就能看清楚。\n"
+                "最后对照检查单核验精简字幕、封面对比度与双版母带参数。\n",
+                encoding="utf-8",
+            )
+            for preset, expected_bg, expected_accent in (
+                ("tech-warm-paper", "#FAF7F2", "#B4531A"),
+                ("geek-dark-minimal", "#111318", "#38BDF8"),
+            ):
+                prof = REPO_ROOT / "community-profiles" / preset
+                res = build_plan(prof, sc, mode="auto", out_dir=td / preset)
+                self.assertTrue(res["ok"], res["report"])
+                self.assertEqual(res["shotlist"]["theme"]["palette"]["bg"], expected_bg)
+                self.assertEqual(res["shotlist"]["theme"]["palette"]["accent"], expected_accent)
+
+                html_fp = td / preset / "storyboard.html"
+                render_storyboard_html(res["shotlist"], html_fp, res["report"])
+                html_txt = html_fp.read_text(encoding="utf-8")
+                self.assertIn(expected_bg, html_txt)
+                self.assertIn(expected_accent, html_txt)
+                self.assertNotIn("https://", html_txt)
+                self.assertNotIn("http://", html_txt)
+
+    def test_standalone_pause_click_play_and_short_script_avatar_budget(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            sc = td / "script.md"
+            sc.write_text(
+                "【全屏开场】先直接看结果，三步搭好流程。\n"
+                "【PAUSE_CLICK_PLAY: demo_01】\n"
+                "接着看门禁校验输出结果。\n",
+                encoding="utf-8",
+            )
+            cues_fp = td / "cues.json"
+            cues_fp.write_text(json.dumps({
+                "cues": [
+                    {"cue_id": "cue_001", "beat_index": 1, "action_type": "visual_cut", "text": "全屏开场"},
+                    {"cue_id": "cue_002", "beat_index": 1, "action_type": "audio_insert", "standalone": True, "insert_after_beat": 1, "text": "PAUSE_CLICK_PLAY: demo_01"},
+                ]
+            }), encoding="utf-8")
+            prof = REPO_ROOT / "community-profiles" / "tech-warm-paper"
+            res = build_plan(prof, sc, cues_path=cues_fp, mode="auto")
+            self.assertTrue(res["ok"], res["report"])
+            shots = res["shotlist"]["shots"]
+            # Standalone audio insert does NOT overwrite S01 cold open
+            self.assertEqual(len(shots), 3)
+            self.assertEqual(shots[0]["phase"], "hook")
+            self.assertEqual(shots[1]["visual_kind"], "audio_wave_stage")
+            self.assertEqual(shots[1]["phase"], "insert")
+            # Short script budget pre-check guarantees avatar_ratio <= max_ratio
+            self.assertLessEqual(res["report"]["avatar_ratio"], 0.15)
+
+    def test_five_hard_gates_block_violations(self) -> None:
+        bad_shotlist = {
+            "avatar_policy": {"mode": "none", "max_ratio": 0.0, "fullscreen_open_max_sec": 0.0, "silent_listen_enabled": False},
+            "shots": [
+                {
+                    "shot_id": "S01",
+                    "t_start": 1.0,
+                    "t_end": 9.0,
+                    "visual_kind": "static_text_card",
+                    "is_static": True,
+                    "narration_excerpt": "之前我录过一期视频。",
+                    "viewer_gain": "",
+                    "avatar_role": "full_open",
+                    "avatar_sec": 5.0,
+                    "bottom_caption_layers": 2,
+                    "is_decorative_waveform": True,
+                }
+            ],
+        }
+        rep = validate_shotlist(bad_shotlist)
+        self.assertFalse(rep["ok"])
+        codes = {e["code"] for e in rep["errors"]}
+        for exp in (
+            "E_LATE_FIRST_SHOT",
+            "E_STATIC_OPENING",
+            "E_SLOW_OPENING_PHRASE",
+            "E_STATIC_HOLD_TOO_LONG",
+            "E_AVATAR_FORBIDDEN_IN_NONE_MODE",
+            "E_MISSING_VIEWER_GAIN",
+            "E_DECORATIVE_WAVEFORM_FILLER",
+            "E_DOUBLE_BOTTOM_CAPTION",
+        ):
+            self.assertIn(exp, codes, f"Missing {exp} in {codes}")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

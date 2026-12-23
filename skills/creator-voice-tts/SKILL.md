@@ -39,9 +39,10 @@ description: 面向 Qwen3-TTS 的 v2.6 本地语音工程闭环 Skill：零导�
   --tier L0 \
   --profile ./my-profile
 
-# 4. 真实房声尾气口修补 + 等功率交叉淡化拼接
+# 4. 真实房声尾气口修补 + 等功率交叉淡化拼接（传入 --plan 自动回填每拍文本与默认间隔）
 ./engines/voice_tts/voice.sh stitch \
   --wavs ./voice_out/beats/B01.wav ./voice_out/beats/B02.wav \
+  --plan ./voice_out/tts_plan.json \
   --gaps-ms 220 \
   --out-wav ./voice_out/main_voice.wav \
   --out-manifest ./voice_out/audio_manifest.json

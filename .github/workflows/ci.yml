@@ -18,16 +18,5 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Run strict privacy, zero-media & zero-crawler release gate
-        run: python3 scripts/privacy_release_gate.py --root . --strict --json
-
-      - name: Run full unit test suite
-        run: |
-          python3 -m unittest discover -s tests -p "test_*.py" -v
-          ./engines/profile_coach/coach.sh test
-          ./engines/clone_mentor/mentor.sh test
-          ./engines/growth_retro/retro.sh security-check
-          ./engines/growth_retro/retro.sh test
-          ./engines/topic_scout/scout.sh test
-          ./engines/script_style/script.sh test
-          ./engines/voice_tts/voice.sh test
+      - name: Run strict privacy gate, all 9 engine test suites, and E2E pipeline
+        run: ./scripts/run_all_tests.sh

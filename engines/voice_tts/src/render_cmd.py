@@ -78,6 +78,10 @@ def build_render_command(
         "tier": tier_up,
         "mode_description": mode_desc,
         "voice_config_loaded": str(cfg_path) if cfg_path else None,
+        "adapter_note": (
+            "Map this deterministic command plan to your local Qwen3-TTS entrypoint "
+            "(for example Qwen3TTSModel.from_pretrained / custom batch wrapper reading tts_plan.json)."
+        ),
         "command": cmd,
         "dry_run_wav": dry_wav_written,
     }

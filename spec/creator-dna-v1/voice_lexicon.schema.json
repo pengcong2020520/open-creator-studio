@@ -36,6 +36,7 @@
         "properties": {
           "phrase": { "type": "string", "minLength": 1, "maxLength": 32 },
           "reading_hint": { "type": "string", "minLength": 1, "maxLength": 48 },
+          "tts_replace": { "type": "string", "maxLength": 64 },
           "note": { "type": "string", "maxLength": 120 }
         }
       }

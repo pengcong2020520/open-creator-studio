@@ -25,15 +25,40 @@ class TestVoiceTTS(unittest.TestCase):
 
     def test_boundary_protected_polyphone_and_mixed_spoken_units(self) -> None:
         txt = "这2句很关键，但第2句、12句和22句不能乱改。今天试试 Qwen3-TTS 的 Workflow。"
-        plan = normalize_script_to_plan(txt, profile_dir=REPO_ROOT / "community-profiles" / "tech-warm-paper")
+        plan = normalize_script_to_plan(
+            txt + "这里注意口癖、还得、空档和调优。",
+            profile_dir=REPO_ROOT / "community-profiles" / "tech-warm-paper",
+        )
         tts = plan["beats"][0]["tts_text"]
         self.assertIn("这两句", tts)
         self.assertIn("第2句", tts)
         self.assertIn("12句", tts)
         self.assertIn("22句", tts)
         self.assertIn("Work Flow", tts)
+        # Polyphone hints activated from tech-warm-paper voice_lexicon.json
+        ph_phrases = {h["phrase"] for h in plan["beats"][0]["polyphone_hints"]}
+        for expected in ("口癖", "还得", "空档", "调优"):
+            self.assertIn(expected, ph_phrases)
+        self.assertGreaterEqual(plan["polyphone_hints_count"], 4)
         # Mixed ZH+EN spoken units must exceed raw Han char count
         self.assertGreater(spoken_unit_len("用 Qwen3-TTS 跑 Workflow"), 6)
+
+        # Optional tts_replace performs literal TTS replacement
+        with tempfile.TemporaryDirectory() as tmp:
+            prof = Path(tmp) / "p"
+            (prof / "public").mkdir(parents=True)
+            (prof / "public" / "voice_lexicon.json").write_text(
+                json.dumps({
+                    "schema_version": "creator-dna/v1",
+                    "english_terms": [],
+                    "domain_acronyms": [],
+                    "polyphones": [{"phrase": "调优", "reading_hint": "tiáo yōu", "tts_replace": "条优"}],
+                }, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            p2 = normalize_script_to_plan("参数调优很关键。", profile_dir=prof)
+            self.assertIn("条优", p2["beats"][0]["tts_text"])
+            self.assertEqual(p2["beats"][0]["polyphone_hints"][0]["phrase"], "调优")
 
     def test_overspeed_anti_boost_lock(self) -> None:
         # Already fast beat (fast_clause_count >= 2) must NEVER get tempo > 1.00
@@ -69,26 +94,68 @@ class TestVoiceTTS(unittest.TestCase):
         self.assertGreater(tail_db, -53.0, f"Expected real room-tone floor, got {tail_db} dB")
         self.assertLess(tail_db, -42.0, f"Expected quiet tail, got {tail_db} dB")
 
-    def test_stitch_equal_power_and_audit_pass(self) -> None:
+    def test_stitch_exact_timeline_gap_overlap_and_plan_text(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             td = Path(tmp)
             sr = 24000
             b1 = td / "b1.wav"
             b2 = td / "b2.wav"
             for fp, freq in ((b1, 220.0), (b2, 240.0)):
-                s = [0.35 * math.sin(2.0 * math.pi * freq * (i / sr)) for i in range(int(sr * 0.35))]
-                s.extend([0.0] * int(sr * 0.10))
+                s = [0.35 * math.sin(2.0 * math.pi * freq * (i / sr)) for i in range(int(sr * 0.5))]
+                s.extend([0.0] * int(sr * 0.1))
                 write_wav_mono(fp, s, sr=sr, bit_depth=16)
+
+            plan_fp = td / "tts_plan.json"
+            plan_fp.write_text(json.dumps({
+                "beats": [
+                    {"id": "B01", "display_text": "第一拍演示文本", "gap_after_ms": 500},
+                    {"id": "B02", "display_text": "第二拍演示文本", "gap_after_ms": 300},
+                ]
+            }, ensure_ascii=False), encoding="utf-8")
 
             out_wav = td / "stitched.wav"
             out_mf = td / "audio_manifest.json"
-            res = overlap_stitch([b1, b2], gaps_ms=[220], out_wav=out_wav, manifest_path=out_mf, xfade_ms=36.0)
+            res = overlap_stitch([b1, b2], gaps_ms=[], out_wav=out_wav, manifest_path=out_mf, xfade_ms=36.0, plan_path=plan_fp)
             self.assertTrue(res["ok"])
-            self.assertEqual(len(res["manifest"]["beats"]), 2)
+            beats = res["manifest"]["beats"]
+            self.assertEqual(len(beats), 2)
+            self.assertAlmostEqual(beats[0]["start_s"], 0.0, places=4)
+            self.assertAlmostEqual(beats[0]["end_s"], 0.6, places=4)
+            self.assertAlmostEqual(beats[1]["start_s"], 1.1, places=4)
+            self.assertAlmostEqual(beats[1]["end_s"], 1.7, places=4)
+            self.assertEqual(beats[0]["text"], "第一拍演示文本")
+            self.assertEqual(beats[1]["text"], "第二拍演示文本")
+
+            # gap=0 equal-power crossfade must align B02 start_s to len(b1) - xfade
+            ov_wav = td / "ov.wav"
+            res_ov = overlap_stitch([b1, b2], gaps_ms=[0], out_wav=ov_wav, xfade_ms=36.0)
+            b_ov = res_ov["manifest"]["beats"]
+            self.assertAlmostEqual(b_ov[1]["start_s"], 0.6 - 0.036, places=3)
+            self.assertAlmostEqual(b_ov[1]["end_s"], 1.2 - 0.036, places=3)
 
             aud = audit_wav(out_wav)
             self.assertTrue(aud["ok"], aud)
             self.assertEqual(aud["verdict"], "PASS")
+
+    def test_read_wav_mono_picks_highest_rms_channel(self) -> None:
+        import struct
+        import wave
+        with tempfile.TemporaryDirectory() as tmp:
+            fp = Path(tmp) / "stereo.wav"
+            sr = 16000
+            raw = bytearray()
+            for i in range(1600):
+                left = 0  # silent channel 0
+                right = int(0.4 * 32767 * math.sin(2.0 * math.pi * 220.0 * (i / sr)))
+                raw.extend(struct.pack("<hh", left, right))
+            with wave.open(str(fp), "wb") as w:
+                w.setnchannels(2)
+                w.setsampwidth(2)
+                w.setframerate(sr)
+                w.writeframes(bytes(raw))
+            mono, out_sr, _ = read_wav_mono(fp)
+            self.assertEqual(out_sr, sr)
+            self.assertGreater(_rms_db(mono), -15.0)
 
     def test_render_cmd_l0_and_l1_config_and_dry_run(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -100,6 +167,7 @@ class TestVoiceTTS(unittest.TestCase):
             r0 = build_render_command(plan_fp, td / "out", tier="L0", dry_run_wav=dry_wav)
             self.assertTrue(r0["ok"])
             self.assertIn("Qwen/Qwen3-TTS-12Hz-1.7B-Base", r0["command"])
+            self.assertIn("adapter_note", r0)
             self.assertTrue(dry_wav.exists())
             mono, sr, _ = read_wav_mono(dry_wav)
             self.assertEqual(sr, 24000)

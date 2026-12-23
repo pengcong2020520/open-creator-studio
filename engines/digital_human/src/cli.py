@@ -1,0 +1,127 @@
+"""Command-line interface for creator-digital-human."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import unittest
+from pathlib import Path
+from typing import List, Optional
+
+from .digital_human import (
+    build_compose_overlay_command,
+    pack_avatar_bundle,
+    plan_avatar,
+    verify_avatar_outputs,
+)
+
+ENGINE_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _print_json(obj: dict) -> None:
+    print(json.dumps(obj, ensure_ascii=False, indent=2))
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="avatar.sh",
+        description="creator-digital-human: v2.3 restrained avatar planning, Colab packing, 6-gate QA & overlay.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_plan = sub.add_parser("plan", help="Plan restrained ~10%% avatar segments reading edit_grammar.json")
+    p_plan.add_argument("--profile", required=True, help="Creator profile directory")
+    p_plan.add_argument("--total-duration-sec", type=float, required=True, help="Total video duration in seconds")
+    p_plan.add_argument("--shotlist", default=None, help="Optional shotlist.json path")
+    p_plan.add_argument("--full-open-sec", type=float, default=None, help="Override fullscreen opening duration")
+    p_plan.add_argument("--manual-circle", action="store_true", help="Explicitly request circle PIP segment")
+    p_plan.add_argument("--enable-silent-listen", action="store_true", help="Explicitly enable silent listen segment")
+    p_plan.add_argument("--out", required=True, help="Output avatar_plan.json path")
+
+    p_pk = sub.add_parser("pack", help="Write 0-weight remote scripts and AST-verified Colab Drive notebook")
+    p_pk.add_argument("--plan", required=True, help="Input avatar_plan.json path")
+    p_pk.add_argument("--out-dir", required=True, help="Output bundle directory")
+
+    p_ver = sub.add_parser("verify", help="Run 6 executable QA gates and emit repair_feedback.json")
+    p_ver.add_argument("--metrics", required=True, help="Input QA metrics JSON")
+    p_ver.add_argument("--round", dest="round_num", type=int, default=1)
+    p_ver.add_argument("--max-rounds", type=int, default=3)
+    p_ver.add_argument("--out-feedback", default=None, help="Optional repair_feedback.json output path")
+
+    p_ov = sub.add_parser("compose-overlay", help="Build deterministic ffmpeg overlay command for circle PIP")
+    p_ov.add_argument("--base-video", required=True, help="Base main video path")
+    p_ov.add_argument("--clip", default=None, help="Single avatar overlay video path")
+    p_ov.add_argument("--manifest", default=None, help="Avatar manifest JSON path (optional clip_path & duration_sec)")
+    p_ov.add_argument("--clip-duration-sec", type=float, default=None, help="Clip duration in seconds for dynamic fade-out")
+    p_ov.add_argument("--out-mp4", required=True, help="Output composed MP4 path")
+    p_ov.add_argument("--canvas-w", type=int, default=1920)
+    p_ov.add_argument("--canvas-h", type=int, default=1080)
+    p_ov.add_argument("--diameter-px", type=int, default=252)
+    p_ov.add_argument("--dry-run", action="store_true", help="Emit command & filter graph without checking disk files")
+
+    sub.add_parser("test", help="Run digital_human unit tests")
+
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "plan":
+            plan = plan_avatar(
+                Path(args.profile),
+                total_duration_sec=args.total_duration_sec,
+                shotlist_path=Path(args.shotlist) if args.shotlist else None,
+                requested_full_open_sec=args.full_open_sec,
+                request_manual_circle=args.manual_circle,
+                enable_silent_listen=args.enable_silent_listen,
+                out_path=Path(args.out),
+            )
+            _print_json({
+                "ok": True,
+                "out": str(Path(args.out).resolve()),
+                "avatar_mode": plan["avatar_mode"],
+                "avatar_ratio": plan["avatar_ratio"],
+                "segment_count": len(plan["segments"]),
+            })
+            return 0
+
+        if args.command == "pack":
+            res = pack_avatar_bundle(Path(args.plan), Path(args.out_dir))
+            _print_json(res)
+            return 0
+
+        if args.command == "verify":
+            m = json.loads(Path(args.metrics).read_text(encoding="utf-8"))
+            res = verify_avatar_outputs(m, round_num=args.round_num, max_rounds=args.max_rounds)
+            if args.out_feedback:
+                fp = Path(args.out_feedback).resolve()
+                fp.parent.mkdir(parents=True, exist_ok=True)
+                fp.write_text(json.dumps(res["repair_feedback"], ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            _print_json(res)
+            return 0 if res["ok"] else 1
+
+        if args.command == "compose-overlay":
+            res = build_compose_overlay_command(
+                Path(args.base_video),
+                manifest_path=Path(args.manifest) if args.manifest else None,
+                out_mp4=Path(args.out_mp4),
+                clip_path=Path(args.clip) if args.clip else None,
+                clip_duration_sec=args.clip_duration_sec,
+                canvas_w=args.canvas_w,
+                canvas_h=args.canvas_h,
+                diameter_px=args.diameter_px,
+                dry_run=bool(args.dry_run),
+            )
+            _print_json(res)
+            return 0
+
+        if args.command == "test":
+            suite = unittest.TestLoader().discover(str(ENGINE_ROOT / "tests"), pattern="test_*.py")
+            result = unittest.TextTestRunner(verbosity=2).run(suite)
+            return 0 if result.wasSuccessful() else 1
+
+    except Exception as exc:
+        _print_json({"ok": False, "error": str(exc)})
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
