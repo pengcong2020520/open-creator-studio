@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open-creator-studio.org/spec/avatar_plan.schema.json",
+  "title": "creator-digital-human avatar_plan",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "pipeline_version",
+    "profile_id",
+    "avatar_mode",
+    "total_duration_sec",
+    "avatar_duration_sec",
+    "avatar_ratio",
+    "max_ratio",
+    "silent_listen_enabled",
+    "segments"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "pipeline_version": { "const": "v2.3_silence_gated" },
+    "profile_id": { "type": "string", "minLength": 1 },
+    "avatar_mode": { "type": "string", "enum": ["none", "hybrid_restrained", "circle_only"] },
+    "total_duration_sec": { "type": "number", "minimum": 0 },
+    "avatar_duration_sec": { "type": "number", "minimum": 0 },
+    "avatar_ratio": { "type": "number", "minimum": 0, "maximum": 1 },
+    "max_ratio": { "type": "number", "minimum": 0, "maximum": 1 },
+    "silent_listen_enabled": { "type": "boolean" },
+    "segments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "role", "t_start", "t_end", "duration_sec", "engine"],
+        "properties": {
+          "id": { "type": "string" },
+          "role": { "type": "string", "enum": ["full_open", "round_corner", "silent_listen"] },
+          "t_start": { "type": "number", "minimum": 0 },
+          "t_end": { "type": "number", "minimum": 0 },
+          "duration_sec": { "type": "number", "minimum": 0 },
+          "engine": { "type": "string" },
+          "pad_to_frames": { "type": ["integer", "null"] },
+          "trim_back_sec": { "type": ["number", "null"] }
+        }
+      }
+    }
+  }
+}

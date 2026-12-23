@@ -1,62 +1,96 @@
 # Open Creator Studio
 
-> 宿主 Agent 原生、基于开放个人风格标准（`creator-dna/v1`）的自进化自媒体视频生产 Agent Skills 套件。  
-> Host-agent native, self-evolving video creator skills suite built on the open `creator-dna/v1` profile standard.
-
 [![CI](https://github.com/pengcong2020520/open-creator-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/pengcong2020520/open-creator-studio/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
----
+[English](./README_EN.md) · [开放标准 `creator-dna/v1`](./spec/creator-dna-v1/SPEC.md) · [基线方案 `MASTER_PLAN.md`](./docs/MASTER_PLAN.md) · [Phase 1 评审报告](./docs/reviews/phase_1_review.md) · [贡献指南](./CONTRIBUTING.md)
 
-## 核心设计原则（Core Principles）
+一套**宿主 Agent 原生、公私双分层、零外部付费 API 强绑、零平台爬虫**的开源自媒体创作 Skill 套件。加载到 Claude Code、Codex、Antigravity、Pi 或 OpenCode 后，只需一份 `creator-dna/v1` 风格档案，即可串联 **3 位冷启动与进化教练 + 6 套生产流水线**，完成从建档、训练体检、复盘进化到选题、口播、配音、导演、克制出镜与总装交付的全链路闭环。
 
-1. **宿主 Agent 原生（0 外部付费 LLM API Key 强绑）**：全部 Skill 遵循开放 Agent Skills 规范，直接加载到你正在使用的 Claude Code / Codex / Antigravity / Pi / OpenCode 中运行；本地引擎仅依赖纯确定性脚本与可执行门禁。
-2. **开放个人风格 DNA 标准（`creator-dna/v1` 公私双分层）**：
-   - `public/`：结构化文本风格档案（人格、口播节奏、视觉主题、剪辑语法、频道定位、词库与可选增长路谱），支持一键脱敏导出与社区换肤导入；
-   - `private/`（`.gitignore` 永不入库）：创作者本机独有的音色权重、数字人素材、原始语料与后台数据快照。
-3. **实证最优开源模型 + 工程化闭环**：声音底座锁定 `Qwen3-TTS`（兼支持 L0 零训练体验），数字人底座锁定 `InfiniteTalk 14B 720P`（开头 2–3s 单 chunk）+ `MuseTalk 1.5`（`d=252px` 圆窗 + `fixed_closed_ref` + Whisper `-35 dBFS` 静音门控 + `-1f` 提前量）。
-4. **0 爬虫 BYOD 自进化飞轮**：严格禁止内置平台自动化爬虫（AST 静态硬门禁守护），支持创作者自带截图/CSV/文本数据复盘并反哺迭代个人风格档案。
-5. **绝对零真人 / 零隐私开源红线**：发版与每次 PR 自动执行 `scripts/privacy_release_gate.py --strict`（0 媒体/权重文件、图片人脸检测、0 本机路径/凭证、0 爬虫静态分析）。
+## 架构全景图
 
----
+```text
+                ┌──────────────────────────────────────────────────────────┐
+                │          creator-dna/v1 开放个人风格档案                 │
+                │  public/（可分享、导出、PR 互换）                        │
+                │    profile / style_dna / brand_visual / edit_grammar /   │
+                │    channel_dna / voice_lexicon / growth_roadmap.md       │
+                │  private/（仅存本地，.gitignore 隔离）                   │
+                │    corpus / voice / avatar / analytics                   │
+                └───────────────────────────┬──────────────────────────────┘
+                                            │
+         ┌──────────────────────────────────┴──────────────────────────────────┐
+         ▼                                                                     ▼
+  【3 位冷启动与进化教练】                                               【6 套生产流水线】
+  1. creator-profile-coach  (建档/拆解/导入导出)                         4. creator-topic-scout    (选题打分/Brief)
+  2. creator-clone-mentor   (一鱼两吃/体检/Colab)                        5. creator-script-style   (RAG/去AI/盲评)
+  3. creator-growth-retro   (BYOD 复盘/补丁自进化)                       6. creator-voice-tts      (v2.6 稳态配音)
+         │                                                               7. creator-video-director (5门禁/分镜板)
+         └────────────────────── 数据与风格反哺 ◄───────────────────────┤ 8. creator-digital-human  (~10% v2.3出镜)
+                                                                         9. creator-video-editing  (字幕/封面/双版)
+```
 
-## 当前进展（Roadmap & Baseline Reviews）
+## 9-Skill 完整速查表
 
-项目严格以冻结基线方案 [`docs/MASTER_PLAN.md`](docs/MASTER_PLAN.md) 推进，每完成一个阶段均执行独立基线对照 Review 并归档评审报告：
+| # | Skill | 类型 | CLI 入口 | 核心能力 |
+| --- | --- | --- | --- | --- |
+| 1 | [`creator-profile-coach`](./skills/creator-profile-coach/SKILL.md) | 教练 | `./engines/profile_coach/coach.sh` | 初始化档案、文稿提取语言特征、拆解吸收标杆方法论、安全导出/导入 `.zip` 风格包 |
+| 2 | [`creator-clone-mentor`](./skills/creator-clone-mentor/SKILL.md) | 教练 | `./engines/clone_mentor/mentor.sh` | L0/L1/L2 开拍检查单、行业专词提词卡、FFT 真实音频体检与 Drive 持久化 Colab 训练包 |
+| 3 | [`creator-growth-retro`](./skills/creator-growth-retro/SKILL.md) | 教练 | `./engines/growth_retro/retro.sh` | 0 爬虫 BYOD 数据入库、5 环节定量归因、迭代路谱与 Schema 校验安全回写 `public/` |
+| 4 | [`creator-topic-scout`](./skills/creator-topic-scout/SKILL.md) | 生产 | `./engines/topic_scout/scout.sh` | 多维可解释选题评分、重复饱和扣分、标题草案净化与 `topic_brief.json` 锁定 |
+| 5 | [`creator-script-style`](./skills/creator-script-style/SKILL.md) | 生产 | `./engines/script_style/script.sh` | BM25 风格锚点召回、去 AI 味/合规硬门禁、0 残留导演指令剥离与 `>=90%` 盲评放行 |
+| 6 | [`creator-voice-tts`](./skills/creator-voice-tts/SKILL.md) | 生产 | `./engines/voice_tts/voice.sh` | 边界保护词库、中英混速锁、真实房声尾气口修补、等功率交叉淡化与 `Qwen3-TTS` 命令生成 |
+| 7 | [`creator-video-director`](./skills/creator-video-director/SKILL.md) | 生产 | `./engines/video_director/director.sh` | 动态换肤策划案、`shotlist.json` 5 大硬门禁与零外链离线 HTML 审稿分镜板 |
+| 8 | [`creator-digital-human`](./skills/creator-digital-human/SKILL.md) | 生产 | `./engines/digital_human/avatar.sh` | ~10% 克制出镜规划、`87f` 单段补零、Colab `v2.3` 打包、6 道硬门禁与 `ffmpeg` 叠层命令 |
+| 9 | [`creator-video-editing`](./skills/creator-video-editing/SKILL.md) | 生产 | `./engines/video_editing/edit.sh` | 精简字幕硬门禁、双主题设计 Token、封面 160px 校验、`-11 LUFS` 同源双版母带与交付打包 |
 
-- [x] **Phase 1 — 开放标准底座 + 2 位冷启动教练 Skill + 零真人发版门禁**（已通过独立 Review **`9.5 / 10`**，详见 [`docs/reviews/phase_1_review.md`](docs/reviews/phase_1_review.md)）
-  - [`spec/creator-dna-v1/`](spec/creator-dna-v1/SPEC.md)：开放标准规范 + 6 份严格 JSON Schema
-  - [`community-profiles/`](community-profiles/)：2 套 0 隐私 0 真人标杆公开风格包（`tech-warm-paper` / `geek-dark-minimal`）
-  - [`skills/creator-profile-coach/`](skills/creator-profile-coach/SKILL.md) + [`engines/profile_coach/`](engines/profile_coach/coach.sh)：建档、风格萃取、标杆拆解与风格包导入导出
-  - [`skills/creator-clone-mentor/`](skills/creator-clone-mentor/SKILL.md) + [`engines/clone_mentor/`](engines/clone_mentor/mentor.sh)：一鱼两吃录制指引、定制提词卡、FFT 音频/视频体检与 Colab Drive 训练打包
-  - [`scripts/privacy_release_gate.py`](scripts/privacy_release_gate.py)：严格隐私、零媒体与零爬虫发版门禁
-- [ ] **Phase 2 — 集成第 3 位教练 Skill（`creator-growth-retro`）+ 6 大生产 Skill 解耦迁移 + 双语完整文档**（PR 推进中）
+## 1 条命令切换风格包演示
+
+仓库内置两套完全脱敏的社区标杆公开包：`tech-warm-paper`（暖白纸感 `#FAF7F2` + 暖橙 `#B4531A` + ~10% 克制出镜）与 `geek-dark-minimal`（极客深炭 `#111318` + 科技蓝 `#38BDF8` + 0 出镜）。通过 `export-pack` / `import-pack` 即可一键换肤，并完整保留本地 `private/` 资产：
+
+```bash
+# 初始化个人档案
+./engines/profile_coach/coach.sh init --target ./my-profile --preset tech-warm-paper
+
+# 导出极客深炭公开包并导入切换（保留 ./my-profile/private/ 不覆盖）
+./engines/profile_coach/coach.sh export-pack --profile community-profiles/geek-dark-minimal --out /tmp/geek-dark.zip
+./engines/profile_coach/coach.sh import-pack --pack /tmp/geek-dark.zip --target ./my-profile
+
+# 立刻校验新风格的设计 Token 与出镜策略
+./engines/video_editing/edit.sh theme-tokens --profile ./my-profile
+```
+
+## 快速安装到宿主 Agent
+
+```bash
+# 查看仓库内全部 9 个 Skill
+./scripts/install_skills.sh --list
+
+# 软链安装到指定宿主 Agent（支持 claude | codex | antigravity | agents）
+./scripts/install_skills.sh --agent claude
+
+# 或自定义目标目录并先做 dry-run 预览
+./scripts/install_skills.sh --target /path/to/skills --dry-run
+```
+
+## 一键运行全部测试与发版硬门禁
+
+```bash
+./scripts/run_all_tests.sh
+```
+
+该脚本依次执行：
+1. `python3 scripts/privacy_release_gate.py --root . --strict --json`（零真人、零媒体/权重、零爬虫 AST 与可选 `--extra-blocklist-file` 发版门禁）
+2. 根目录全量单元与 9-Skill 端到端集成测试
+3. 全部 9 套引擎各自 `*.sh test` 与 `retro.sh security-check`
+
+## 阶段进展与基线评审
+
+- [x] **Phase 1 — 开放标准底座 + 2 位冷启动教练 Skill + 零真人发版门禁**（已获独立 Review `9.5/10`，详见 [`docs/reviews/phase_1_review.md`](docs/reviews/phase_1_review.md)）
+- [x] **Phase 2 — 集成第 3 位教练 Skill + 6 大生产 Skill 解耦迁移 + 双语门面文档**（PR #5/#6 已合入，PR #3 待评审）
 - [ ] **Phase 3 — 本机挂载独立私有档案全链路实战出片 + 持续 PR 迭代打磨**
 - [ ] **Phase 4 — 成片终审交付与开源首发收官**
 
----
+## 许可证
 
-## 快速自检（Quick Verification）
-
-```bash
-# 1. 运行严格发版门禁（零媒体 / 零敏感路径 / 零爬虫 AST）
-python3 scripts/privacy_release_gate.py --root . --strict --json
-
-# 2. 运行全量单元测试
-python3 -m unittest discover -s tests -p "test_*.py" -v
-./engines/profile_coach/coach.sh test
-./engines/clone_mentor/mentor.sh test
-
-# 3. 基于社区标杆包初始化你自己的创作者档案（放在仓库外独立目录）
-./engines/profile_coach/coach.sh init \
-  --target ~/my-creator-profile \
-  --preset tech-warm-paper \
-  --profile-id my-tech-channel \
-  --display-name "My Tech Lab"
-```
-
----
-
-## License
-
-[MIT](LICENSE)
+[MIT License](./LICENSE)

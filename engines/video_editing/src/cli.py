@@ -1,0 +1,137 @@
+"""Command-line interface for creator-video-editing."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import unittest
+from pathlib import Path
+from typing import List, Optional
+
+from .editing import (
+    audit_cover,
+    build_master_plan,
+    build_theme_tokens,
+    package_delivery,
+    subtitle_lint_and_emit,
+)
+
+ENGINE_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _print_json(obj: dict) -> None:
+    print(json.dumps(obj, ensure_ascii=False, indent=2))
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="edit.sh",
+        description="creator-video-editing: concise subtitle QA, theme tokens, cover audit, master plan & delivery.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_sub = sub.add_parser("subtitle-lint", help="Run concise subtitle hard gate & emit clean .srt + subtitle_qa.json")
+    p_sub.add_argument("--input", required=True, help="JSON list of {start_s, end_s, text} subtitle entries")
+    p_sub.add_argument("--profile", default=None, help="Optional creator profile directory")
+    p_sub.add_argument("--double-bottom", action="store_true", help="Flag presence of a second bottom subtitle layer")
+    p_sub.add_argument("--out-srt", default=None, help="Output .srt path")
+    p_sub.add_argument("--out-qa", default=None, help="Output subtitle_qa.json path")
+
+    p_tok = sub.add_parser("theme-tokens", help="Export dual-theme CSS/JSON tokens & underline pixel rules")
+    p_tok.add_argument("--profile", required=True, help="Creator profile directory")
+    p_tok.add_argument("--out-json", default=None)
+    p_tok.add_argument("--out-css", default=None)
+
+    p_cov = sub.add_parser("cover-audit", help="Validate cover spec against contrast/face/keyword/compliance gates")
+    p_cov.add_argument("--spec", required=True, help="Cover spec JSON path")
+    p_cov.add_argument("--profile", required=True, help="Creator profile directory")
+
+    p_mp = sub.add_parser("master-plan", help="Emit deterministic dual-version ffmpeg master & 24MB QA frame plan")
+    p_mp.add_argument("--profile", required=True, help="Creator profile directory")
+    p_mp.add_argument("--base-video", required=True)
+    p_mp.add_argument("--voice-wav", required=True)
+    p_mp.add_argument("--bgm-wav", default=None)
+    p_mp.add_argument("--platform", default="bilibili", choices=["bilibili", "xiaohongshu", "douyin", "youtube"])
+    p_mp.add_argument("--lufs", type=float, default=-11.0)
+    p_mp.add_argument("--out-dir", required=True)
+
+    p_del = sub.add_parser("package-delivery", help="Generate delivery_manifest.json and clean publish_copy.md")
+    p_del.add_argument("--profile", required=True, help="Creator profile directory")
+    p_del.add_argument("--title", required=True)
+    p_del.add_argument("--summary", required=True)
+    p_del.add_argument("--chapters-json", default=None, help="Optional JSON file of [{time, label}]")
+    p_del.add_argument("--out-dir", required=True)
+
+    sub.add_parser("test", help="Run video_editing unit tests")
+
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "subtitle-lint":
+            entries = json.loads(Path(args.input).read_text(encoding="utf-8"))
+            res = subtitle_lint_and_emit(
+                entries,
+                profile_dir=Path(args.profile) if args.profile else None,
+                double_bottom_caption=args.double_bottom,
+                out_srt=Path(args.out_srt) if args.out_srt else None,
+                out_qa=Path(args.out_qa) if args.out_qa else None,
+            )
+            _print_json(res["qa"])
+            return 0 if res["ok"] else 1
+
+        if args.command == "theme-tokens":
+            res = build_theme_tokens(
+                Path(args.profile),
+                out_json=Path(args.out_json) if args.out_json else None,
+                out_css=Path(args.out_css) if args.out_css else None,
+            )
+            _print_json(res["tokens"])
+            return 0
+
+        if args.command == "cover-audit":
+            spec = json.loads(Path(args.spec).read_text(encoding="utf-8"))
+            res = audit_cover(spec, Path(args.profile))
+            _print_json(res)
+            return 0 if res["ok"] else 1
+
+        if args.command == "master-plan":
+            res = build_master_plan(
+                Path(args.profile),
+                Path(args.base_video),
+                Path(args.voice_wav),
+                Path(args.bgm_wav) if args.bgm_wav else None,
+                Path(args.out_dir),
+                platform=args.platform,
+                target_lufs=args.lufs,
+            )
+            _print_json({"ok": True, "plan_path": res["plan_path"]})
+            return 0
+
+        if args.command == "package-delivery":
+            chapters = (
+                json.loads(Path(args.chapters_json).read_text(encoding="utf-8"))
+                if args.chapters_json
+                else [{"time": "00:00", "label": "开场结果与概览"}]
+            )
+            res = package_delivery(
+                Path(args.profile),
+                title=args.title,
+                chapters=chapters,
+                summary=args.summary,
+                out_dir=Path(args.out_dir),
+            )
+            _print_json(res)
+            return 0
+
+        if args.command == "test":
+            suite = unittest.TestLoader().discover(str(ENGINE_ROOT / "tests"), pattern="test_*.py")
+            result = unittest.TextTestRunner(verbosity=2).run(suite)
+            return 0 if result.wasSuccessful() else 1
+
+    except Exception as exc:
+        _print_json({"ok": False, "error": str(exc)})
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
