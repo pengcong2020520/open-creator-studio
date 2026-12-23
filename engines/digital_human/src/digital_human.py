@@ -6,7 +6,9 @@ import hashlib
 import io
 import json
 import math
+import struct
 import tarfile
+import wave
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -56,6 +58,97 @@ def prepare_padded_speech_for_it720(orig_duration_sec: float, fps: int = FPS) ->
     }
 
 
+def _inspect_wav_silence_gate(
+    wav_path: Path,
+    fps: float = float(FPS),
+    threshold_dbfs: float = -35.0,
+    min_run_frames: int = 2,
+) -> Dict[str, Any]:
+    """Pure-stdlib preflight check verifying whether a WAV segment actually triggers the -35 dBFS silence gate."""
+    with wave.open(str(wav_path), "rb") as w:
+        sr = w.getframerate()
+        ch = w.getnchannels()
+        sw = w.getsampwidth()
+        n_frames_audio = w.getnframes()
+        raw = w.readframes(n_frames_audio)
+    if sw == 2:
+        total = len(raw) // 2
+        ints = struct.unpack(f"<{total}h", raw[:total * 2])
+        scale = 32768.0
+    elif sw == 3:
+        ints_list: List[int] = []
+        for i in range(0, len(raw) - 2, 3):
+            v = raw[i] | (raw[i + 1] << 8) | (raw[i + 2] << 16)
+            if v & 0x800000:
+                v -= 0x1000000
+            ints_list.append(v)
+        ints = ints_list
+        scale = 8388608.0
+    elif sw == 4:
+        total = len(raw) // 4
+        ints = struct.unpack(f"<{total}i", raw[:total * 4])
+        scale = 2147483648.0
+    else:
+        return {"file": wav_path.name, "error": f"unsupported_bit_depth_{sw * 8}", "gated_frames": 0}
+
+    frames = len(ints) // max(1, ch)
+    mono = [sum(ints[f * ch + c] for c in range(ch)) / (ch * scale) for f in range(frames)]
+    dur_s = frames / float(max(1, sr))
+    n_vid = max(1, int(round(dur_s * fps)))
+    dbs: List[float] = []
+    for i in range(n_vid):
+        s0 = int(round(i * sr / fps))
+        s1 = min(len(mono), int(round((i + 1) * sr / fps)))
+        if s1 <= s0:
+            dbs.append(-120.0)
+        else:
+            seg = mono[s0:s1]
+            rms = math.sqrt(sum(x * x for x in seg) / len(seg))
+            dbs.append(20.0 * math.log10(max(rms, 1e-6)))
+    raw_sil = [d < threshold_dbfs for d in dbs]
+    gated = 0
+    i = 0
+    while i < n_vid:
+        if raw_sil[i]:
+            j = i
+            while j < n_vid and raw_sil[j]:
+                j += 1
+            if (j - i) >= min_run_frames:
+                gated += (j - i)
+            i = j
+        else:
+            i += 1
+    dbs_sorted = sorted(dbs)
+    p5 = dbs_sorted[max(0, int(len(dbs_sorted) * 0.05))]
+    return {
+        "file": wav_path.name,
+        "duration_sec": round(dur_s, 3),
+        "video_frames": n_vid,
+        "min_dbfs": round(dbs_sorted[0], 2),
+        "p5_dbfs": round(p5, 2),
+        "threshold_dbfs": threshold_dbfs,
+        "gated_frames": gated,
+        "warning": (
+            f"Pause floor exceeds {threshold_dbfs:.1f} dBFS (0 gated frames); lower quiet room-tone to -42..-45 dBFS."
+            if gated == 0
+            else None
+        ),
+    }
+
+
+def _check_master_segment_limit(segments: List[Dict[str, Any]], max_segment_sec: Optional[float]) -> None:
+    if max_segment_sec is None or max_segment_sec <= 0:
+        return
+    for seg in segments:
+        if seg.get("role") == "round_corner":
+            dur = float(seg.get("duration_sec", 0.0))
+            if dur > max_segment_sec + 1e-6:
+                raise ValueError(
+                    f"[E_MASTER_TOO_SHORT] Segment {seg.get('id', '?')} duration {dur:.3f}s exceeds "
+                    f"single-pass master limit {max_segment_sec:.3f}s. Trim slice or supply a longer master video."
+                )
+
+
 def plan_avatar(
     profile_dir: Path,
     total_duration_sec: float,
@@ -64,6 +157,7 @@ def plan_avatar(
     request_manual_circle: bool = False,
     enable_silent_listen: bool = False,
     open_mode: str = "profile",
+    max_segment_sec: Optional[float] = None,
     out_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
     if open_mode not in {"profile", "hybrid_restrained", "circle_only", "none"}:
@@ -211,7 +305,8 @@ def plan_avatar(
                 anchors = [0.35, 0.78]
             else:
                 anchors = [0.50]
-            seg_dur = round(min(12.0, max(3.0, target_budget / float(len(anchors)))), 3)
+            seg_cap = 12.0 if max_segment_sec is None else min(12.0, float(max_segment_sec))
+            seg_dur = round(min(seg_cap, max(3.0, target_budget / float(len(anchors)))), 3)
             last_end = -cooldown
             for frac in anchors:
                 c_start = round(max(last_end + cooldown, min(total_duration_sec - seg_dur, total_duration_sec * frac)), 3)
@@ -263,6 +358,8 @@ def plan_avatar(
                     "pad_to_frames": None,
                     "trim_back_sec": None,
                 })
+
+    _check_master_segment_limit(segments, max_segment_sec)
 
     av_dur = round(sum(s["duration_sec"] for s in segments), 3)
     av_ratio = round(av_dur / max(0.001, total_duration_sec), 4)
@@ -316,8 +413,14 @@ def pack_avatar_bundle(
     drive_weight_candidates: Optional[List[str]] = None,
     expected_unet_sha256: str = "",
     drive_out_subdir: str = "",
+    max_segment_sec: Optional[float] = None,
+    master_nb_frames: Optional[int] = None,
 ) -> Dict[str, Any]:
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    eff_max_seg = max_segment_sec
+    if eff_max_seg is None and master_nb_frames is not None and master_nb_frames > 0:
+        eff_max_seg = round(float(master_nb_frames) / float(FPS), 4)
+    _check_master_segment_limit(list(plan.get("segments") or []), eff_max_seg)
     out_dir = out_dir.resolve()
     remote_dir = out_dir / "remote"
     remote_dir.mkdir(parents=True, exist_ok=True)
@@ -334,6 +437,7 @@ def pack_avatar_bundle(
     tar_path: Optional[Path] = None
     tar_sha: str = ""
     tar_bytes: int = 0
+    silence_preflight: List[Dict[str, Any]] = []
     if inputs_dir is not None:
         in_dir = inputs_dir.resolve()
         if not in_dir.is_dir():
@@ -349,6 +453,14 @@ def pack_avatar_bundle(
             if rel.lower().endswith(FORBIDDEN_TAR_SUFFIXES):
                 raise ValueError(f"[E_FORBIDDEN_WEIGHT_IN_TAR] Weight files must stay on Drive, not in inputs.tar: {rel}")
             items.append((rel, fp))
+            if rel.lower().endswith(".wav"):
+                stat = _inspect_wav_silence_gate(fp)
+                if eff_max_seg is not None and stat.get("duration_sec", 0.0) > eff_max_seg + 1e-6:
+                    raise ValueError(
+                        f"[E_MASTER_TOO_SHORT] Audio slice {rel} ({stat['duration_sec']}s) exceeds "
+                        f"master limit {eff_max_seg:.3f}s."
+                    )
+                silence_preflight.append(stat)
 
         manifest_bytes = json.dumps({
             "schema_version": "1.0",
@@ -563,6 +675,8 @@ def pack_avatar_bundle(
         "inputs_tar_path": str(tar_path) if tar_path else None,
         "inputs_tar_sha256": tar_sha or None,
         "inputs_tar_bytes": tar_bytes,
+        "max_segment_sec": eff_max_seg,
+        "audio_silence_gate_preflight": silence_preflight,
         "code_cells_ast_verified": len(cells),
     }
 

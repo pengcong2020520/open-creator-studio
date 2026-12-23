@@ -284,6 +284,11 @@ def _fft_radix2(x: List[complex]) -> List[complex]:
 
 
 def _tilt_span_db(samples: List[float], sr: int) -> float:
+    """
+    Compute spectral tilt span (dB) across voiced segments.
+    For audio >= 2.0s, average power spectra inside 1.0s voiced windows (RMS > -32 dBFS)
+    so brief unvoiced consonants do not create false >15 dB transient spikes.
+    """
     if len(samples) < 32:
         return 0.0
     floor_pow2 = 1 << (len(samples).bit_length() - 1)
@@ -297,6 +302,43 @@ def _tilt_span_db(samples: List[float], sr: int) -> float:
         return 0.0
 
     hann = [0.5 * (1.0 - math.cos(2.0 * math.pi * i / max(1, win - 1))) for i in range(win)]
+    min_voiced_rms = 10.0 ** (-32.0 / 20.0)
+
+    def _window_tilt(seg_samples: List[float]) -> Optional[float]:
+        frame_tilts: List[float] = []
+        for st in range(0, len(seg_samples) - win + 1, hop):
+            sub = seg_samples[st:st + win]
+            r = math.sqrt(sum(s * s for s in sub) / len(sub))
+            if r < min_voiced_rms:
+                continue
+            spec = _fft_radix2([complex(sub[i] * hann[i], 0.0) for i in range(win)])
+            pwr = [spec[k].real ** 2 + spec[k].imag ** 2 for k in range(half + 1)]
+            e_lo = sum(pwr[lo_a:lo_b + 1]) + 1e-18
+            e_hi = sum(pwr[hi_a:hi_b + 1]) + 1e-18
+            frame_tilts.append(10.0 * math.log10(e_hi / e_lo))
+        if len(frame_tilts) < 3:
+            return None
+        frame_tilts.sort()
+        return frame_tilts[len(frame_tilts) // 2]
+
+    # Multi-second audio: compute averaged spectral tilt per 1.0s voiced segment
+    if len(samples) >= int(sr * 2.0):
+        chunk_n = int(sr * 1.0)
+        seg_tilts: List[float] = []
+        for c0 in range(0, len(samples) - chunk_n + 1, chunk_n):
+            val = _window_tilt(samples[c0:c0 + chunk_n])
+            if val is not None:
+                seg_tilts.append(val)
+        if len(seg_tilts) >= 2:
+            ts = sorted(seg_tilts)
+            if len(ts) >= 6:
+                lo_i = max(0, int(len(ts) * 0.05))
+                hi_i = min(len(ts) - 1, int(len(ts) * 0.95))
+                return round(ts[hi_i] - ts[lo_i], 2)
+            return round(max(ts) - min(ts), 2)
+        return 0.0
+
+    # Short clips (< 2.0s): frame-level steady-state tilt
     frame_starts: List[int] = []
     frame_rms_vals: List[float] = []
     for start in range(0, len(samples) - win + 1, hop):

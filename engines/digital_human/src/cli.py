@@ -35,6 +35,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_plan.add_argument("--shotlist", default=None, help="Optional shotlist.json path")
     p_plan.add_argument("--full-open-sec", type=float, default=None, help="Override fullscreen opening duration")
     p_plan.add_argument("--open-mode", default="profile", choices=["profile", "hybrid_restrained", "circle_only", "none"], help="Override opening mode (use circle_only for L4 light mode)")
+    p_plan.add_argument("--max-segment-sec", type=float, default=None, help="Optional single-pass master video length cap for round_corner segments")
     p_plan.add_argument("--manual-circle", action="store_true", help="Explicitly request circle PIP segment")
     p_plan.add_argument("--enable-silent-listen", action="store_true", help="Explicitly enable silent listen segment")
     p_plan.add_argument("--out", required=True, help="Output avatar_plan.json path")
@@ -46,6 +47,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_pk.add_argument("--drive-weight-candidates", default="", help="Optional comma-separated Drive candidate paths for existing UNet weight")
     p_pk.add_argument("--expected-unet-sha256", default="", help="Optional expected SHA-256 for reusing existing Drive UNet weight")
     p_pk.add_argument("--drive-out-subdir", default="", help="Optional Google Drive MyDrive subdirectory for outputs")
+    p_pk.add_argument("--max-segment-sec", type=float, default=None, help="Hard cap on round_corner segment duration to prevent MASTER_TOO_SHORT")
+    p_pk.add_argument("--master-nb-frames", type=int, default=None, help="Optional reference master frame count (divided by 25 fps)")
 
     p_ver = sub.add_parser("verify", help="Run 6 executable QA gates and emit repair_feedback.json")
     p_ver.add_argument("--metrics", required=True, help="Input QA metrics JSON")
@@ -77,6 +80,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 request_manual_circle=args.manual_circle,
                 enable_silent_listen=args.enable_silent_listen,
                 open_mode=args.open_mode,
+                max_segment_sec=args.max_segment_sec,
                 out_path=Path(args.out),
             )
             _print_json({
@@ -97,6 +101,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 drive_weight_candidates=cands or None,
                 expected_unet_sha256=args.expected_unet_sha256,
                 drive_out_subdir=args.drive_out_subdir,
+                max_segment_sec=args.max_segment_sec,
+                master_nb_frames=args.master_nb_frames,
             )
             _print_json(res)
             return 0

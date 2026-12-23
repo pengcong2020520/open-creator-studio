@@ -23,6 +23,21 @@ class TestVoiceTTS(unittest.TestCase):
         with self.assertRaises(ValueError):
             normalize_script_to_plan("【未剥离标记】先看结果。")
 
+    def test_tilt_span_db_voiced_segment_average_ignores_short_transients(self) -> None:
+        sr = 16000
+        # 4s steady voiced tone with a brief 20ms high-frequency consonant burst at start
+        samples = [
+            0.3 * math.sin(2.0 * math.pi * (4200.0 if i < int(0.02 * sr) else 260.0) * (i / sr))
+            for i in range(int(4.0 * sr))
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            wp = Path(tmp) / "voiced_4s.wav"
+            write_wav_mono(wp, samples, sr=sr, bit_depth=16)
+            aud = audit_wav(wp)
+            tilt_check = next(c for c in aud["checks"] if c["metric"] == "tilt_span_db")
+            self.assertTrue(tilt_check["pass"], tilt_check)
+            self.assertLessEqual(tilt_check["value"], 3.0)
+
     def test_boundary_protected_polyphone_and_mixed_spoken_units(self) -> None:
         txt = "这2句很关键，但第2句、12句和22句不能乱改。今天试试 Qwen3-TTS 的 Workflow。"
         plan = normalize_script_to_plan(
