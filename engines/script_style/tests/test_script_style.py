@@ -1,0 +1,91 @@
+"""Unit tests for engines/script_style."""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from engines.script_style.src.cues import strip_director_cues
+from engines.script_style.src.linter import lint_script
+from engines.script_style.src.retriever import retrieve_style_anchors
+from engines.script_style.src.review_gate import build_review_rubric, evaluate_review_gate
+
+
+class TestScriptStyle(unittest.TestCase):
+    def test_retrieve_fallback_public_and_private_rag(self) -> None:
+        res_pub = retrieve_style_anchors(REPO_ROOT / "community-profiles" / "tech-warm-paper", "先说结论 步骤", top_k=3)
+        self.assertTrue(res_pub["ok"])
+        self.assertEqual(res_pub["source_mode"], "public_style_dna")
+        self.assertGreaterEqual(len(res_pub["results"]), 1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            prof = Path(tmp) / "p"
+            (prof / "private" / "corpus").mkdir(parents=True)
+            (prof / "public").mkdir(parents=True)
+            (prof / "private" / "corpus" / "rag_chunks.jsonl").write_text(
+                json.dumps({"chunk_id": "c1", "text": "咱们直接跑一遍自动化脚本看结果。"}, ensure_ascii=False) + "\n"
+                + json.dumps({"chunk_id": "c2", "text": "今天聊聊咖啡豆烘焙曲线。"}, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+            res_priv = retrieve_style_anchors(prof, "自动化脚本", top_k=1)
+            self.assertEqual(res_priv["source_mode"], "private_rag")
+            self.assertEqual(res_priv["results"][0]["chunk_id"], "c1")
+
+    def test_lint_catches_cliches_extreme_url_and_circuit_breaker(self) -> None:
+        bad_script = (
+            "之前我录过一期视频，今天不仅讲方法更讲底层赋能。\n"
+            "这是最好最强 100% 稳的方法，点击 https://example.com 查看。\n"
+            "【未闭合导演指令\n"
+        )
+        res = lint_script(bad_script, platform="xiaohongshu", round_num=3, max_rounds=3)
+        self.assertFalse(res["ok"])
+        codes = {f["code"] for f in res["findings"]}
+        for exp in ("slow_cold_open", "deai_cliche", "deai_pattern_not_only_but_also", "extreme_or_avoid_word", "clean_platform_url", "unclosed_cue_bracket"):
+            self.assertIn(exp, codes)
+        self.assertEqual(res["repair_ticket"]["status"], "CIRCUIT_BREAKER_TRIPPED")
+
+    def test_strip_director_cues_zero_residue(self) -> None:
+        raw = "【全屏开场】先直接看结果。\n【PAUSE_CLICK_PLAY: demo_01】\n【左下圆窗】咱们按三步走。"
+        res = strip_director_cues(raw)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["cue_count"], 3)
+        self.assertNotIn("【", res["clean_text"])
+        self.assertNotIn("】", res["clean_text"])
+        self.assertEqual(res["director_cues"][1]["action_type"], "audio_insert")
+
+        with self.assertRaises(ValueError):
+            strip_director_cues("【没有闭合")
+
+    def test_review_gate_rubric_pass_fail_and_circuit_breaker(self) -> None:
+        rubric = build_review_rubric(REPO_ROOT / "community-profiles" / "tech-warm-paper")
+        self.assertEqual(sum(d["weight_points"] for d in rubric["dimensions"]), 100)
+
+        pass_res = evaluate_review_gate({
+            "round_num": 1,
+            "reviews": [
+                {"reviewer": "r1", "total_score": 92, "p0_count": 0},
+                {"reviewer": "r2", "total_score": 91, "p0_count": 0},
+            ],
+        })
+        self.assertTrue(pass_res["ok"])
+        self.assertEqual(pass_res["status"], "PASS")
+
+        fail_res = evaluate_review_gate({
+            "round_num": 3,
+            "reviews": [
+                {"reviewer": "r1", "total_score": 94, "p0_count": 0},
+                {"reviewer": "r2", "total_score": 86, "p0_count": 1, "issues": ["开场拖沓"]},
+            ],
+        }, max_rounds=3)
+        self.assertFalse(fail_res["ok"])
+        self.assertEqual(fail_res["status"], "CIRCUIT_BREAKER_TRIPPED")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
