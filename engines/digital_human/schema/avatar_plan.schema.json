@@ -26,6 +26,7 @@
     "avatar_ratio": { "type": "number", "minimum": 0, "maximum": 1 },
     "max_ratio": { "type": "number", "minimum": 0, "maximum": 1 },
     "silent_listen_enabled": { "type": "boolean" },
+    "registry_loaded": { "type": "boolean" },
     "segments": {
       "type": "array",
       "items": {

@@ -67,9 +67,10 @@ mapfile_skills() {
 
 if [[ "${LIST_ONLY}" -eq 1 ]]; then
   echo "Bundled open-creator-studio skills:"
-  for d in $(mapfile_skills); do
+  while IFS= read -r d; do
+    [[ -n "${d}" ]] || continue
     echo "  - $(basename "${d}")"
-  done
+  done < <(mapfile_skills)
   exit 0
 fi
 
@@ -101,7 +102,8 @@ if [[ "${DRY_RUN}" -eq 0 ]]; then
 fi
 
 COUNT=0
-for src in $(mapfile_skills); do
+while IFS= read -r src; do
+  [[ -n "${src}" ]] || continue
   name="$(basename "${src}")"
   dst="${TARGET_DIR}/${name}"
   COUNT=$((COUNT + 1))
@@ -116,6 +118,6 @@ for src in $(mapfile_skills); do
     fi
     echo "[installed] ${MODE_LABEL}: ${name} -> ${dst}"
   fi
-done
+done < <(mapfile_skills)
 
 echo "Done: ${COUNT} skill(s) processed (dry_run=${DRY_RUN}, mode=${MODE_LABEL})."

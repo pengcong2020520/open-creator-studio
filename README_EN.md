@@ -84,6 +84,13 @@ This runs:
 2. All root unit & full 9-Skill end-to-end integration tests
 3. All 9 individual engine test suites plus `retro.sh security-check`
 
+## Roadmap & Baseline Reviews
+
+- [x] **Phase 1 — Open spec foundation + 2 cold-start coach Skills + zero-real-person release gate** (Independent review `9.5/10`, see [`docs/reviews/phase_1_review.md`](docs/reviews/phase_1_review.md))
+- [ ] **Phase 2 — 3rd coach Skill (`creator-growth-retro`) + 6 production Skills + bilingual docs** (PR #5/#6 merged, PR #7 under review)
+- [ ] **Phase 3 — Full end-to-end production run with local private creator profile & iterative PR refinements**
+- [ ] **Phase 4 — Final video QA delivery & public open-source launch**
+
 ## License
 
 [MIT License](./LICENSE)

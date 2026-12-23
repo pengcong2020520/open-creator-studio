@@ -31,9 +31,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_sub = sub.add_parser("subtitle-lint", help="Run concise subtitle hard gate & emit clean .srt + subtitle_qa.json")
-    p_sub.add_argument("--input", required=True, help="JSON list of {start_s, end_s, text} subtitle entries")
+    p_sub.add_argument("--input", required=True, help="JSON list or {'beats': [...]} object of subtitle entries")
     p_sub.add_argument("--profile", default=None, help="Optional creator profile directory")
     p_sub.add_argument("--double-bottom", action="store_true", help="Flag presence of a second bottom subtitle layer")
+    p_sub.add_argument("--auto-clean", action="store_true", help="Automatically strip filler words instead of failing")
     p_sub.add_argument("--out-srt", default=None, help="Output .srt path")
     p_sub.add_argument("--out-qa", default=None, help="Output subtitle_qa.json path")
 
@@ -72,6 +73,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 entries,
                 profile_dir=Path(args.profile) if args.profile else None,
                 double_bottom_caption=args.double_bottom,
+                auto_clean=args.auto_clean,
                 out_srt=Path(args.out_srt) if args.out_srt else None,
                 out_qa=Path(args.out_qa) if args.out_qa else None,
             )

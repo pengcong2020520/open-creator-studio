@@ -92,10 +92,11 @@ def _load_lexicon_and_pacing(profile_dir: Optional[Path]) -> Dict[str, Any]:
     return cfg
 
 
-def apply_lexicon_with_boundaries(text: str, cfg: Dict[str, Any]) -> Tuple[str, List[str]]:
-    """Apply boundary-protected numeric/polyphone/english term pronunciation hints for TTS only."""
+def apply_lexicon_with_boundaries(text: str, cfg: Dict[str, Any]) -> Tuple[str, List[str], List[Dict[str, str]]]:
+    """Apply boundary-protected numeric/polyphone/english term rules and emit polyphone reading hints."""
     tts_text = text
     applied: List[str] = []
+    polyphone_hints: List[Dict[str, str]] = []
 
     # 1. Built-in numeric counter boundary rules
     for pat, repl, label in _BOUNDARY_RULES:
@@ -128,18 +129,19 @@ def apply_lexicon_with_boundaries(text: str, cfg: Dict[str, Any]) -> Tuple[str, 
             tts_text = new_text
             applied.append(f"{acr}->{hint} (x{n})")
 
-    # 4. Polyphone replacements only if explicit replacement text (non-pinyin) is provided via "replace"
-    # Note: reading_hint in public/voice_lexicon.json may store pinyin; apply literal replacement only if present.
+    # 4. Polyphones: emit structured reading hints for every matched phrase; apply tts_replace (or legacy replace) if set
     for item in cfg.get("polyphones") or []:
         phrase = str(item.get("phrase") or "").strip()
-        repl = str(item.get("replace") or "").strip()
-        if phrase and repl and phrase != repl:
-            cnt = tts_text.count(phrase)
-            if cnt > 0:
+        reading_hint = str(item.get("reading_hint") or "").strip()
+        repl = str(item.get("tts_replace") or item.get("replace") or "").strip()
+        if phrase and phrase in tts_text:
+            polyphone_hints.append({"phrase": phrase, "reading_hint": reading_hint})
+            if repl and phrase != repl:
+                cnt = tts_text.count(phrase)
                 tts_text = tts_text.replace(phrase, repl)
                 applied.append(f"{phrase}->{repl} (x{cnt})")
 
-    return tts_text, applied
+    return tts_text, applied, polyphone_hints
 
 
 def _split_into_beats(
@@ -204,10 +206,12 @@ def normalize_script_to_plan(
 
     plan_beats: List[Dict[str, Any]] = []
     all_applied: List[str] = []
+    total_polyphone_hints = 0
     for idx, b in enumerate(raw_beats):
         disp = b["text"]
-        tts_text, applied = apply_lexicon_with_boundaries(disp, cfg)
+        tts_text, applied, phints = apply_lexicon_with_boundaries(disp, cfg)
         all_applied.extend(applied)
+        total_polyphone_hints += len(phints)
         units_disp = spoken_unit_len(disp)
         units_tts = spoken_unit_len(tts_text)
         # Determine natural breath gap after this beat
@@ -234,6 +238,7 @@ def normalize_script_to_plan(
             "is_question": b["is_question"],
             "gap_after_ms": gap_ms,
             "lexicon_applied": applied,
+            "polyphone_hints": phints,
         })
 
     plan = {
@@ -246,6 +251,7 @@ def normalize_script_to_plan(
         "total_spoken_units": sum(b["spoken_units"] for b in plan_beats),
         "total_est_dur_s": round(sum(b["est_dur_s"] + b["gap_after_ms"] / 1000.0 for b in plan_beats), 3),
         "lexicon_rules_applied_count": len(all_applied),
+        "polyphone_hints_count": total_polyphone_hints,
         "beats": plan_beats,
     }
     if out_path is not None:

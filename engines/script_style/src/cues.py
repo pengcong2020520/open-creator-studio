@@ -44,18 +44,24 @@ def strip_director_cues(script_text: str) -> Dict[str, Any]:
         line_cues = list(_CUE_RE.finditer(raw_line))
         cleaned = _CUE_RE.sub("", raw_line)
         cleaned = re.sub(r"[ \t]{2,}", " ", cleaned).strip()
+        is_standalone_line = (not cleaned) and bool(line_cues)
         if cleaned and not cleaned.startswith("#"):
             beat_idx += 1
         for m in line_cues:
             txt = m.group(1).strip()
-            cues.append({
+            action_type = _classify_cue(txt)
+            cue_obj: Dict[str, Any] = {
                 "cue_id": f"cue_{len(cues) + 1:03d}",
                 "beat_index": max(1, beat_idx),
                 "line": lineno,
                 "char_offset": running_offset,
-                "action_type": _classify_cue(txt),
+                "action_type": action_type,
                 "text": txt,
-            })
+            }
+            if is_standalone_line and action_type == "audio_insert":
+                cue_obj["standalone"] = True
+                cue_obj["insert_after_beat"] = beat_idx
+            cues.append(cue_obj)
         clean_lines.append(cleaned)
         running_offset += len(cleaned) + 1
 

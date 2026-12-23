@@ -29,7 +29,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_plan = sub.add_parser("plan", help="Plan restrained ~10% avatar segments reading edit_grammar.json")
+    p_plan = sub.add_parser("plan", help="Plan restrained ~10%% avatar segments reading edit_grammar.json")
     p_plan.add_argument("--profile", required=True, help="Creator profile directory")
     p_plan.add_argument("--total-duration-sec", type=float, required=True, help="Total video duration in seconds")
     p_plan.add_argument("--shotlist", default=None, help="Optional shotlist.json path")
@@ -50,12 +50,14 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     p_ov = sub.add_parser("compose-overlay", help="Build deterministic ffmpeg overlay command for circle PIP")
     p_ov.add_argument("--base-video", required=True, help="Base main video path")
-    p_ov.add_argument("--manifest", required=True, help="Avatar manifest/clip path")
+    p_ov.add_argument("--clip", default=None, help="Single avatar overlay video path")
+    p_ov.add_argument("--manifest", default=None, help="Avatar manifest JSON path (optional clip_path & duration_sec)")
+    p_ov.add_argument("--clip-duration-sec", type=float, default=None, help="Clip duration in seconds for dynamic fade-out")
     p_ov.add_argument("--out-mp4", required=True, help="Output composed MP4 path")
     p_ov.add_argument("--canvas-w", type=int, default=1920)
     p_ov.add_argument("--canvas-h", type=int, default=1080)
     p_ov.add_argument("--diameter-px", type=int, default=252)
-    p_ov.add_argument("--dry-run", action="store_true", help="Emit command & filter graph only")
+    p_ov.add_argument("--dry-run", action="store_true", help="Emit command & filter graph without checking disk files")
 
     sub.add_parser("test", help="Run digital_human unit tests")
 
@@ -98,12 +100,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.command == "compose-overlay":
             res = build_compose_overlay_command(
                 Path(args.base_video),
-                Path(args.manifest),
-                Path(args.out_mp4),
+                manifest_path=Path(args.manifest) if args.manifest else None,
+                out_mp4=Path(args.out_mp4),
+                clip_path=Path(args.clip) if args.clip else None,
+                clip_duration_sec=args.clip_duration_sec,
                 canvas_w=args.canvas_w,
                 canvas_h=args.canvas_h,
                 diameter_px=args.diameter_px,
-                dry_run=args.dry_run or True,
+                dry_run=bool(args.dry_run),
             )
             _print_json(res)
             return 0

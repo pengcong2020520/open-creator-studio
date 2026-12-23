@@ -46,6 +46,35 @@ class TestVideoDirector(unittest.TestCase):
                 self.assertNotIn("https://", html_txt)
                 self.assertNotIn("http://", html_txt)
 
+    def test_standalone_pause_click_play_and_short_script_avatar_budget(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            sc = td / "script.md"
+            sc.write_text(
+                "【全屏开场】先直接看结果，三步搭好流程。\n"
+                "【PAUSE_CLICK_PLAY: demo_01】\n"
+                "接着看门禁校验输出结果。\n",
+                encoding="utf-8",
+            )
+            cues_fp = td / "cues.json"
+            cues_fp.write_text(json.dumps({
+                "cues": [
+                    {"cue_id": "cue_001", "beat_index": 1, "action_type": "visual_cut", "text": "全屏开场"},
+                    {"cue_id": "cue_002", "beat_index": 1, "action_type": "audio_insert", "standalone": True, "insert_after_beat": 1, "text": "PAUSE_CLICK_PLAY: demo_01"},
+                ]
+            }), encoding="utf-8")
+            prof = REPO_ROOT / "community-profiles" / "tech-warm-paper"
+            res = build_plan(prof, sc, cues_path=cues_fp, mode="auto")
+            self.assertTrue(res["ok"], res["report"])
+            shots = res["shotlist"]["shots"]
+            # Standalone audio insert does NOT overwrite S01 cold open
+            self.assertEqual(len(shots), 3)
+            self.assertEqual(shots[0]["phase"], "hook")
+            self.assertEqual(shots[1]["visual_kind"], "audio_wave_stage")
+            self.assertEqual(shots[1]["phase"], "insert")
+            # Short script budget pre-check guarantees avatar_ratio <= max_ratio
+            self.assertLessEqual(res["report"]["avatar_ratio"], 0.15)
+
     def test_five_hard_gates_block_violations(self) -> None:
         bad_shotlist = {
             "avatar_policy": {"mode": "none", "max_ratio": 0.0, "fullscreen_open_max_sec": 0.0, "silent_listen_enabled": False},

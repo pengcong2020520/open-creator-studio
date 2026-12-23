@@ -1,4 +1,4 @@
-"""Unified CLI entrypoint for owner-growth-retro."""
+"""Unified CLI entrypoint for creator-growth-retro."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ def _print_json(data: dict[str, Any]) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="retro.sh",
-        description="owner-growth-retro: 0 爬虫 BYOD 线上数据复盘、5 环节归因、自循环路谱与个人风格演进 CLI",
+        description="creator-growth-retro: 0 爬虫 BYOD 线上数据复盘、5 环节归因、自循环路谱与个人风格演进 CLI",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 

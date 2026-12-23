@@ -11,6 +11,13 @@ PIPELINE_VERSION = "v2.3_silence_gated"
 FPS = 25
 IT720_CHUNK_LIMIT = 81
 IT720_PAD_FRAMES = 87
+REMOTE_SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "remote"
+REMOTE_SCRIPT_NAMES = (
+    "remote_setup_it720.py",
+    "remote_setup_mt15_base.py",
+    "remote_run_it720_single.py",
+    "remote_run_mt15_v23.py",
+)
 
 
 def _resolve_profile_paths(profile_dir: Path) -> tuple[Path, Path]:
@@ -127,6 +134,38 @@ def plan_avatar(
                     "pad_to_frames": None,
                     "trim_back_sec": None,
                 })
+            elif role == "silent_listen":
+                if not ap.get("silent_listen_enabled", False):
+                    raise ValueError(
+                        f"[E_SILENT_LISTEN_DISABLED] {s.get('shot_id', 'shot')}: "
+                        "silent_listen_enabled is false in edit_grammar."
+                    )
+                segments.append({
+                    "id": f"AV_{len(segments) + 1:02d}",
+                    "role": "silent_listen",
+                    "t_start": round(ts, 3),
+                    "t_end": round(ts + dur, 3),
+                    "duration_sec": round(dur, 3),
+                    "engine": "closed_mouth_listen_atom",
+                    "pad_to_frames": None,
+                    "trim_back_sec": None,
+                })
+        if request_manual_circle and not any(seg["role"] == "round_corner" for seg in segments):
+            if not ap.get("circle_pip_enabled"):
+                raise ValueError("[E_CIRCLE_PIP_DISABLED] circle_pip_enabled is false in edit_grammar.")
+            budget_left = max(0.0, total_duration_sec * max_ratio - sum(s["duration_sec"] for s in segments))
+            c_dur = round(min(6.0, max(2.0, budget_left if budget_left > 0 else 3.0)), 3)
+            c_start = round(total_duration_sec * 0.5, 3)
+            segments.append({
+                "id": f"AV_{len(segments) + 1:02d}",
+                "role": "round_corner",
+                "t_start": c_start,
+                "t_end": round(c_start + c_dur, 3),
+                "duration_sec": c_dur,
+                "engine": "musetalk15_v23_circle_pip",
+                "pad_to_frames": None,
+                "trim_back_sec": None,
+            })
     else:
         if mode == "hybrid_restrained" and open_sec > 0:
             pad_info = prepare_padded_speech_for_it720(open_sec)
@@ -140,10 +179,28 @@ def plan_avatar(
                 "pad_to_frames": pad_info["padded_frames"],
                 "trim_back_sec": pad_info["trim_back_sec"],
             })
-        if ap.get("circle_pip_enabled"):
+        if ap.get("circle_pip_enabled") or request_manual_circle:
             budget_left = max(0.0, total_duration_sec * float(ap.get("target_ratio", 0.10)) - sum(s["duration_sec"] for s in segments))
             if budget_left >= 3.0:
                 c_dur = round(min(6.0, budget_left), 3)
+                c_start = round(total_duration_sec * 0.5, 3)
+                segments.append({
+                    "id": f"AV_{len(segments) + 1:02d}",
+                    "role": "round_corner",
+                    "t_start": c_start,
+                    "t_end": round(c_start + c_dur, 3),
+                    "duration_sec": c_dur,
+                    "engine": "musetalk15_v23_circle_pip",
+                    "pad_to_frames": None,
+                    "trim_back_sec": None,
+                })
+            elif request_manual_circle:
+                max_left = max(0.0, total_duration_sec * max_ratio - sum(s["duration_sec"] for s in segments))
+                if max_left < 1.0:
+                    raise ValueError(
+                        f"[E_AVATAR_RATIO_TOO_HIGH] Cannot add manual circle segment within max_ratio={max_ratio:.3f}"
+                    )
+                c_dur = round(min(4.0, max_left), 3)
                 c_start = round(total_duration_sec * 0.5, 3)
                 segments.append({
                     "id": f"AV_{len(segments) + 1:02d}",
@@ -181,61 +238,16 @@ def plan_avatar(
     return plan
 
 
-def _remote_scripts() -> Dict[str, str]:
-    return {
-        "remote_setup_it720.py": (
-            "import json\n"
-            "def describe():\n"
-            "    return {'engine': 'InfiniteTalk 14B 720P + FusionX 8-step LoRA', 'requires_vram_gb': 72}\n"
-            "if __name__ == '__main__':\n"
-            "    print(json.dumps(describe()))\n"
-        ),
-        "remote_run_it720_single.py": (
-            "import math, json\n"
-            "IT720_CHUNK_LIMIT = 81\n"
-            "IT720_PAD_FRAMES = 87\n"
-            "def prepare_padded_speech_for_it720(orig_dur_sec: float, fps: int = 25):\n"
-            "    orig_frames = int(math.ceil(orig_dur_sec * fps))\n"
-            "    padded = IT720_PAD_FRAMES if orig_frames <= IT720_CHUNK_LIMIT else orig_frames\n"
-            "    assert padded > IT720_CHUNK_LIMIT or orig_frames > IT720_CHUNK_LIMIT\n"
-            "    return {'orig_frames': orig_frames, 'padded_frames': padded, 'trim_back_sec': orig_dur_sec}\n"
-            "if __name__ == '__main__':\n"
-            "    print(json.dumps(prepare_padded_speech_for_it720(2.5)))\n"
-        ),
-        "remote_setup_mt15_base.py": (
-            "import importlib, os, subprocess, sys, json\n"
-            "def setup_deps(install: bool = False):\n"
-            "    if install:\n"
-            "        subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', 'transformers', 'diffusers', 'einops', 'hf_transfer'], check=True)\n"
-            "    try:\n"
-            "        importlib.import_module('hf_transfer')\n"
-            "        os.environ['HF_HUB_ENABLE_HF_TRANSFER'] = '1'\n"
-            "        fast = True\n"
-            "    except Exception:\n"
-            "        os.environ['HF_HUB_ENABLE_HF_TRANSFER'] = '0'\n"
-            "        fast = False\n"
-            "    return {'hf_transfer_enabled': fast}\n"
-            "if __name__ == '__main__':\n"
-            "    print(json.dumps(setup_deps(False)))\n"
-        ),
-        "remote_run_mt15_v23.py": (
-            "import os, json\n"
-            "os.environ['TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD'] = '1'\n"
-            "V23_CONTRACT = {\n"
-            "    'ref_strategy': 'fixed_closed_ref',\n"
-            "    'whisper_silence_gate_dbfs': -35.0,\n"
-            "    'zero_pad_sec': 2.0,\n"
-            "    'min_silence_run_frames': 2,\n"
-            "    'edge_enter_weight': 0.65,\n"
-            "    'edge_exit_weight': 0.50,\n"
-            "    'audio_shift_frames': -1,\n"
-            "    'allow_pingpong': False,\n"
-            "    'weights_only': False,\n"
-            "}\n"
-            "if __name__ == '__main__':\n"
-            "    print(json.dumps(V23_CONTRACT))\n"
-        ),
-    }
+def _load_remote_scripts() -> Dict[str, str]:
+    scripts: Dict[str, str] = {}
+    for fname in REMOTE_SCRIPT_NAMES:
+        fp = REMOTE_SCRIPTS_DIR / fname
+        if not fp.is_file():
+            raise FileNotFoundError(f"Missing production remote script: {fp}")
+        src = fp.read_text(encoding="utf-8")
+        ast.parse(src, filename=fname)
+        scripts[fname] = src
+    return scripts
 
 
 def pack_avatar_bundle(plan_path: Path, out_dir: Path) -> Dict[str, Any]:
@@ -244,32 +256,160 @@ def pack_avatar_bundle(plan_path: Path, out_dir: Path) -> Dict[str, Any]:
     remote_dir = out_dir / "remote"
     remote_dir.mkdir(parents=True, exist_ok=True)
 
-    scripts = _remote_scripts()
+    scripts = _load_remote_scripts()
     for fname, src in scripts.items():
-        ast.parse(src, filename=fname)
         (remote_dir / fname).write_text(src, encoding="utf-8")
 
-    # Build AST-verified Drive-persistent Colab Notebook (0 files.download, 0 cv2.addWeighted)
+    # Persist snapshot of avatar_plan.json inside the bundle so Colab cells consume real segments
+    (out_dir / "avatar_plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
     def _lines(t: str) -> List[str]:
         ls = t.strip("\n").splitlines()
         return [l + "\n" for l in ls[:-1]] + ([ls[-1]] if ls else [])
 
-    cell_sources = [
-        "import os, json, time\nfrom pathlib import Path\nfrom google.colab import drive\n"
+    profile_id_json = json.dumps(plan["profile_id"])
+    avatar_mode_json = json.dumps(plan["avatar_mode"])
+    has_full_open = any(s.get("role") == "full_open" for s in (plan.get("segments") or []))
+    has_circle = any(s.get("role") == "round_corner" for s in (plan.get("segments") or []))
+
+    cell_1 = (
+        "import hashlib, json, os, tarfile\n"
+        "from pathlib import Path\n"
+        "from google.colab import drive\n\n"
         "os.environ['TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD'] = '1'\n"
-        "drive.mount('/content/drive')\n"
-        f"PLAN_PROFILE = {json.dumps(plan['profile_id'])}\n"
-        f"AVATAR_MODE = {json.dumps(plan['avatar_mode'])}\n"
-        "print(json.dumps({'status': 'mounted', 'profile': PLAN_PROFILE, 'mode': AVATAR_MODE}))\n",
-        "import importlib, os\n"
-        "try:\n    importlib.import_module('hf_transfer')\n    os.environ['HF_HUB_ENABLE_HF_TRANSFER'] = '1'\n"
-        "except Exception:\n    os.environ['HF_HUB_ENABLE_HF_TRANSFER'] = '0'\n"
-        "V23_CONFIG = {'ref_strategy': 'fixed_closed_ref', 'silence_gate_dbfs': -35.0, 'audio_shift_frames': -1, 'allow_pingpong': False, 'it720_pad_frames': 87, 'weights_only': False}\n"
-        "print(V23_CONFIG)\n",
-        "try:\n    print('Run remote scripts from ./remote/ and persist outputs atomically to Drive.')\n"
-        "finally:\n    os.sync()\n    time.sleep(15)\n    drive.flush_and_unmount()\n"
-        "    from google.colab import runtime\n    runtime.unassign()\n",
-    ]
+        "drive.mount('/content/drive')\n\n"
+        f"PLAN_PROFILE = {profile_id_json}\n"
+        f"AVATAR_MODE = {avatar_mode_json}\n"
+        "DRIVE_ROOT = Path('/content/drive/MyDrive/open_creator_studio/avatar')\n"
+        "WORK_DIR = Path('/content/ocs_avatar_work')\n"
+        "INPUT_TAR = DRIVE_ROOT / f'{PLAN_PROFILE}_inputs.tar'\n"
+        "EXPECTED_TAR_SHA256 = os.environ.get('EXPECTED_TAR_SHA256', '').strip()\n"
+        "AUTO_UNASSIGN_AFTER_DONE = True\n"
+        "WORK_DIR.mkdir(parents=True, exist_ok=True)\n\n"
+        "def sha256_file(path: Path) -> str:\n"
+        "    h = hashlib.sha256()\n"
+        "    with path.open('rb') as fp:\n"
+        "        for chunk in iter(lambda: fp.read(1024 * 1024), b''):\n"
+        "            h.update(chunk)\n"
+        "    return h.hexdigest()\n\n"
+        "def safe_extract_tar(tar_path: Path, dest: Path) -> None:\n"
+        "    dest_resolved = dest.resolve()\n"
+        "    with tarfile.open(tar_path, 'r:*') as tf:\n"
+        "        for member in tf.getmembers():\n"
+        "            if member.issym() or member.islnk():\n"
+        "                raise ValueError(f'Unsafe link in archive: {member.name}')\n"
+        "            target = (dest_resolved / member.name).resolve()\n"
+        "            if not str(target).startswith(str(dest_resolved)):\n"
+        "                raise ValueError(f'Path traversal blocked: {member.name}')\n"
+        "        tf.extractall(dest_resolved)\n\n"
+        "if not INPUT_TAR.exists():\n"
+        "    raise FileNotFoundError(f'Upload bundle archive to {INPUT_TAR}')\n"
+        "actual_sha = sha256_file(INPUT_TAR)\n"
+        "if EXPECTED_TAR_SHA256 and actual_sha != EXPECTED_TAR_SHA256:\n"
+        "    raise ValueError(f'SHA mismatch: {actual_sha} != {EXPECTED_TAR_SHA256}')\n"
+        "safe_extract_tar(INPUT_TAR, WORK_DIR)\n"
+        "REGISTRY_PATH = WORK_DIR / 'avatar_registry.json'\n"
+        "REGISTRY = json.loads(REGISTRY_PATH.read_text(encoding='utf-8')) if REGISTRY_PATH.exists() else {}\n"
+        "unet_rel = REGISTRY.get('unet_weight_path', '')\n"
+        "unet_exists = bool(unet_rel and Path(unet_rel).exists())\n"
+        "print(json.dumps({'status': 'ready', 'profile': PLAN_PROFILE, 'mode': AVATAR_MODE, 'tar_sha256': actual_sha, 'unet_exists': unet_exists}))\n"
+    )
+
+    cell_2 = (
+        "import importlib, json, os, subprocess, sys\n"
+        "from pathlib import Path\n\n"
+        "REMOTE_DIR = WORK_DIR / 'remote'\n"
+        f"NEED_IT720 = {json.dumps(has_full_open)}\n"
+        f"NEED_MT15 = {json.dumps(has_circle)}\n\n"
+        "if NEED_IT720:\n"
+        "    subprocess.run([sys.executable, str(REMOTE_DIR / 'remote_setup_it720.py')], check=True)\n"
+        "if NEED_MT15:\n"
+        "    subprocess.run([sys.executable, str(REMOTE_DIR / 'remote_setup_mt15_base.py'), '--download-weights'], check=True)\n\n"
+        "try:\n"
+        "    importlib.import_module('hf_transfer')\n"
+        "    os.environ['HF_HUB_ENABLE_HF_TRANSFER'] = '1'\n"
+        "    hf_fast = True\n"
+        "except Exception:\n"
+        "    os.environ['HF_HUB_ENABLE_HF_TRANSFER'] = '0'\n"
+        "    hf_fast = False\n"
+        "print(json.dumps({'setup_complete': True, 'it720': NEED_IT720, 'mt15': NEED_MT15, 'hf_transfer': hf_fast}))\n"
+    )
+
+    cell_3 = (
+        "import hashlib, json, os, shutil, subprocess, sys\n"
+        "from pathlib import Path\n\n"
+        "PLAN = json.loads((WORK_DIR / 'avatar_plan.json').read_text(encoding='utf-8'))\n"
+        "OUT_DRIVE = DRIVE_ROOT / 'outputs' / PLAN_PROFILE\n"
+        "OUT_DRIVE.mkdir(parents=True, exist_ok=True)\n"
+        "REMOTE_DIR = WORK_DIR / 'remote'\n"
+        "ARTIFACTS = {}\n"
+        "V23_CONFIG = {'ref_strategy': 'fixed_closed_ref', 'silence_gate_dbfs': -35.0, 'audio_shift_frames': -1, 'allow_pingpong': False, 'it720_pad_frames': 87, 'weights_only': False}\n\n"
+        "def atomic_copy_to_drive(src: Path, dst: Path) -> str:\n"
+        "    dst.parent.mkdir(parents=True, exist_ok=True)\n"
+        "    tmp = dst.with_suffix(dst.suffix + '.tmp')\n"
+        "    shutil.copy2(src, tmp)\n"
+        "    os.replace(tmp, dst)\n"
+        "    h = hashlib.sha256()\n"
+        "    with dst.open('rb') as fp:\n"
+        "        for chunk in iter(lambda: fp.read(1024 * 1024), b''):\n"
+        "            h.update(chunk)\n"
+        "    return h.hexdigest()\n\n"
+        "for seg in PLAN.get('segments') or []:\n"
+        "    sid = seg['id']\n"
+        "    role = seg['role']\n"
+        "    seg_audio = WORK_DIR / 'audio' / f'{sid}.wav'\n"
+        "    if role == 'full_open':\n"
+        "        ref_img = WORK_DIR / 'images' / f'{sid}_ref.png'\n"
+        "        out_mp4 = WORK_DIR / 'render' / f'{sid}_it720.mp4'\n"
+        "        meta_fp = WORK_DIR / 'render' / f'{sid}_meta.json'\n"
+        "        gen_cmd = os.environ.get('IT720_GENERATOR_CMD', '')\n"
+        "        subprocess.run([sys.executable, str(REMOTE_DIR / 'remote_run_it720_single.py'), '--image', str(ref_img), '--audio', str(seg_audio), '--out-mp4', str(out_mp4), '--meta-json', str(meta_fp), '--generator-cmd', gen_cmd], check=True)\n"
+        "        ARTIFACTS[out_mp4.name] = {'path': str(OUT_DRIVE / out_mp4.name), 'size': out_mp4.stat().st_size, 'sha256': atomic_copy_to_drive(out_mp4, OUT_DRIVE / out_mp4.name)}\n"
+        "        ARTIFACTS[meta_fp.name] = {'path': str(OUT_DRIVE / meta_fp.name), 'size': meta_fp.stat().st_size, 'sha256': atomic_copy_to_drive(meta_fp, OUT_DRIVE / meta_fp.name)}\n"
+        "    elif role == 'round_corner':\n"
+        "        meta_fp = WORK_DIR / 'render' / f'{sid}_mt15_v23_meta.json'\n"
+        "        unet_sha = os.environ.get('OWNER_UNET_SHA256', '')\n"
+        "        subprocess.run([sys.executable, str(REMOTE_DIR / 'remote_run_mt15_v23.py'), '--audio', str(seg_audio), '--meta-out', str(meta_fp), '--unet-sha256', unet_sha], check=True)\n"
+        "        ARTIFACTS[meta_fp.name] = {'path': str(OUT_DRIVE / meta_fp.name), 'size': meta_fp.stat().st_size, 'sha256': atomic_copy_to_drive(meta_fp, OUT_DRIVE / meta_fp.name)}\n\n"
+        "manifest_tmp = OUT_DRIVE / 'artifacts_sha256.json.tmp'\n"
+        "manifest_dst = OUT_DRIVE / 'artifacts_sha256.json'\n"
+        "manifest_tmp.write_text(json.dumps({'profile': PLAN_PROFILE, 'v23_config': V23_CONFIG, 'artifacts': ARTIFACTS}, ensure_ascii=False, indent=2) + '\\n', encoding='utf-8')\n"
+        "os.replace(manifest_tmp, manifest_dst)\n"
+        "print(json.dumps({'ok': True, 'artifact_count': len(ARTIFACTS)}))\n"
+    )
+
+    cell_4 = (
+        "import hashlib, json, os, time\n"
+        "from pathlib import Path\n\n"
+        "def verify_manifest(manifest_path: Path) -> dict:\n"
+        "    data = json.loads(manifest_path.read_text(encoding='utf-8'))\n"
+        "    checked = 0\n"
+        "    for name, info in (data.get('artifacts') or {}).items():\n"
+        "        fp = Path(info['path'])\n"
+        "        if not fp.exists() or fp.stat().st_size != int(info['size']):\n"
+        "            raise RuntimeError(f'Artifact size mismatch: {name}')\n"
+        "        h = hashlib.sha256()\n"
+        "        with fp.open('rb') as f:\n"
+        "            for chunk in iter(lambda: f.read(1024 * 1024), b''):\n"
+        "                h.update(chunk)\n"
+        "        if h.hexdigest() != info['sha256']:\n"
+        "            raise RuntimeError(f'Artifact SHA mismatch: {name}')\n"
+        "        checked += 1\n"
+        "    return {'verified_artifacts': checked}\n\n"
+        "try:\n"
+        "    mf = DRIVE_ROOT / 'outputs' / PLAN_PROFILE / 'artifacts_sha256.json'\n"
+        "    if mf.exists():\n"
+        "        print(json.dumps(verify_manifest(mf)))\n"
+        "finally:\n"
+        "    os.sync()\n"
+        "    time.sleep(15)\n"
+        "    drive.flush_and_unmount()\n"
+        "    if AUTO_UNASSIGN_AFTER_DONE:\n"
+        "        from google.colab import runtime\n"
+        "        runtime.unassign()\n"
+    )
+
+    cell_sources = [cell_1, cell_2, cell_3, cell_4]
     cells = []
     for i, csrc in enumerate(cell_sources, start=1):
         ast.parse(csrc, filename=f"<avatar_cell_{i}>")
@@ -354,31 +494,78 @@ def verify_avatar_outputs(
 
 def build_compose_overlay_command(
     base_video: Path,
-    manifest_path: Path,
-    out_mp4: Path,
+    manifest_path: Optional[Path] = None,
+    out_mp4: Path = Path("out.mp4"),
+    clip_path: Optional[Path] = None,
+    clip_duration_sec: Optional[float] = None,
     canvas_w: int = 1920,
     canvas_h: int = 1080,
     diameter_px: int = 252,
     fade_sec: float = 0.24,
     dry_run: bool = True,
 ) -> Dict[str, Any]:
+    """Build deterministic ffmpeg circle PIP overlay command with RGBA circular alpha mask & dynamic fade-out."""
+    resolved_clip: Optional[Path] = clip_path
+    resolved_dur: Optional[float] = clip_duration_sec
+    manifest_segments: List[Dict[str, Any]] = []
+
+    if manifest_path is not None:
+        if manifest_path.suffix.lower() == ".json":
+            if manifest_path.exists():
+                mdata = json.loads(manifest_path.read_text(encoding="utf-8"))
+                segs = list(mdata.get("segments") or [])
+                if segs:
+                    manifest_segments = segs
+                    if resolved_clip is None and segs[0].get("clip_path"):
+                        resolved_clip = Path(str(segs[0]["clip_path"]))
+                    if resolved_dur is None and segs[0].get("duration_sec") is not None:
+                        resolved_dur = float(segs[0]["duration_sec"])
+                elif resolved_clip is None and mdata.get("clip_path"):
+                    resolved_clip = Path(str(mdata["clip_path"]))
+                if resolved_dur is None and mdata.get("duration_sec") is not None:
+                    resolved_dur = float(mdata["duration_sec"])
+            elif not dry_run:
+                raise FileNotFoundError(f"Avatar manifest not found: {manifest_path}")
+        elif resolved_clip is None:
+            resolved_clip = manifest_path
+
+    if resolved_clip is None:
+        raise ValueError("Provide --clip <video.mp4> or a --manifest <json> containing clip_path.")
+
+    if not dry_run:
+        if not base_video.exists():
+            raise FileNotFoundError(f"Base video not found: {base_video}")
+        if not resolved_clip.exists():
+            raise FileNotFoundError(f"Avatar overlay clip not found: {resolved_clip}")
+
     # Scale circle proportionally and clamp cleanly for non-1080p canvases
     scale_factor = min(canvas_w / 1920.0, canvas_h / 1080.0)
     eff_d = max(96, min(min(canvas_w, canvas_h) // 2, int(round(diameter_px * scale_factor))))
+    radius = eff_d / 2.0
     cx = max(eff_d // 2 + 12, int(round(176 * scale_factor)))
     cy = min(canvas_h - eff_d // 2 - 12, int(round(768 * scale_factor)))
 
+    # Circular anti-aliased alpha mask (1.5px edge feather)
+    alpha_expr = f"255*clip(({radius:.2f}-hypot(X-{radius:.2f},Y-{radius:.2f}))/1.5,0,1)"
+    fade_filter = ""
+    fade_out_start: Optional[float] = None
+    if resolved_dur is not None and resolved_dur > 0:
+        fade_out_start = round(max(0.0, float(resolved_dur) - fade_sec), 3)
+        fade_filter = f",fade=t=out:st={fade_out_start:.3f}:d={fade_sec:.2f}:alpha=1"
+
     filter_complex = (
         f"[1:v]scale={eff_d}:{eff_d}:force_original_aspect_ratio=increase,"
-        f"crop={eff_d}:{eff_d},fade=t=out:st=2.0:d={fade_sec:.2f}:alpha=1[pip];"
+        f"crop={eff_d}:{eff_d},format=rgba,"
+        f"geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='{alpha_expr}'"
+        f"{fade_filter}[pip];"
         f"[0:v][pip]overlay={cx - eff_d // 2}:{cy - eff_d // 2}:eof_action=pass[outv]"
     )
     cmd = [
         "ffmpeg", "-y", "-hide_banner",
         "-i", str(base_video),
-        "-i", str(manifest_path),
+        "-i", str(resolved_clip),
         "-filter_complex", filter_complex,
-        "-map", "[outv]", "-map", "0:a",
+        "-map", "[outv]", "-map", "0:a:0",
         "-c:a", "copy",
         str(out_mp4),
     ]
@@ -386,9 +573,14 @@ def build_compose_overlay_command(
         "ok": True,
         "dry_run": dry_run,
         "canvas": [canvas_w, canvas_h],
+        "clip_path": str(resolved_clip),
+        "clip_duration_sec": resolved_dur,
+        "fade_out_start_sec": fade_out_start,
         "circle_diameter_px": eff_d,
         "circle_center": [cx, cy],
         "fade_out_sec": fade_sec,
+        "manifest_segment_count": len(manifest_segments),
+        "circular_alpha_mask": True,
         "filter_complex": filter_complex,
         "command": cmd,
     }

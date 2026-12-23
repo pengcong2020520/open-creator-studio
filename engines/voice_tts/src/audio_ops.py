@@ -37,7 +37,21 @@ def read_wav_mono(path: Path) -> Tuple[List[float], int, int]:
         raise ValueError(f"Unsupported PCM width {sw * 8}-bit (supported: 16, 24)")
 
     frames = len(vals) // max(1, n_ch)
-    mono = [vals[f * n_ch] / scale for f in range(frames)]
+    if n_ch <= 1 or frames == 0:
+        mono = [vals[f * n_ch] / scale for f in range(frames)]
+    else:
+        # Automatically pick the channel with the highest RMS energy
+        best_ch = 0
+        best_e = -1.0
+        for c in range(n_ch):
+            e = 0.0
+            for f in range(frames):
+                v = vals[f * n_ch + c] / scale
+                e += v * v
+            if e > best_e:
+                best_e = e
+                best_ch = c
+        mono = [vals[f * n_ch + best_ch] / scale for f in range(frames)]
     return mono, sr, sw * 8
 
 
@@ -141,9 +155,17 @@ def overlap_stitch(
     xfade_ms: float = 36.0,
     floor_dbfs: float = -48.0,
     end_pad_ms: int = 300,
+    plan_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
     if not beat_wavs:
         raise ValueError("No beat WAV files supplied to stitch.")
+
+    plan_beats: List[Dict[str, Any]] = []
+    if plan_path is not None and plan_path.exists():
+        pdata = json.loads(plan_path.read_text(encoding="utf-8"))
+        plan_beats = list(pdata.get("beats") or [])
+        if not gaps_ms and plan_beats:
+            gaps_ms = [int(b.get("gap_after_ms", 220)) for b in plan_beats[:-1]]
 
     loaded: List[List[float]] = []
     sr_ref = 0
@@ -160,13 +182,10 @@ def overlap_stitch(
     timeline: List[Dict[str, Any]] = []
     seed_offset = 100
 
-    cur_cursor = 0
     for idx, seg in enumerate(loaded):
-        start_s = round(cur_cursor / float(sr_ref), 4)
-        dur_s = round(len(seg) / float(sr_ref), 4)
-        end_s = round(start_s + dur_s, 4)
-
+        seg_len = len(seg)
         if idx == 0:
+            seg_start_n = 0
             stitched = list(seg)
         else:
             prev_gap_ms = int(gaps_ms[idx - 1]) if idx - 1 < len(gaps_ms) else 220
@@ -184,27 +203,35 @@ def overlap_stitch(
                         stitched[-f + k] = stitched[-f + k] * c + gh[k] * s
                         seg[k] = gt[k] * c + seg[k] * s
                 stitched.extend(gap)
+                seg_start_n = len(stitched)
                 stitched.extend(seg)
             else:
                 f = min(xfade_n, len(stitched) // 4, len(seg) // 4)
                 if f > 1:
+                    seg_start_n = len(stitched) - f
                     blended: List[float] = []
                     for k in range(f):
                         ang = (math.pi / 2.0) * (k / float(f - 1))
                         blended.append(stitched[-f + k] * math.cos(ang) + seg[k] * math.sin(ang))
                     stitched = stitched[:-f] + blended + seg[f:]
                 else:
+                    seg_start_n = len(stitched)
                     stitched.extend(seg)
 
-        cur_cursor = len(stitched)
+        start_s = round(seg_start_n / float(sr_ref), 4)
+        dur_s = round(seg_len / float(sr_ref), 4)
+        end_s = round((seg_start_n + seg_len) / float(sr_ref), 4)
         tail_db = round(_rms_db(seg[-min(len(seg), int(sr_ref * 0.06)):]), 2)
-        timeline.append({
-            "id": f"B{idx + 1:02d}",
+        entry: Dict[str, Any] = {
+            "id": plan_beats[idx]["id"] if idx < len(plan_beats) and plan_beats[idx].get("id") else f"B{idx + 1:02d}",
             "start_s": start_s,
             "end_s": end_s,
             "dur_s": dur_s,
             "tail_db": tail_db,
-        })
+        }
+        if idx < len(plan_beats) and plan_beats[idx].get("display_text"):
+            entry["text"] = str(plan_beats[idx]["display_text"])
+        timeline.append(entry)
 
     if end_pad_ms > 0:
         pad_n = int(sr_ref * end_pad_ms / 1000.0)

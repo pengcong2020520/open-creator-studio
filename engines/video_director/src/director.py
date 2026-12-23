@@ -75,7 +75,7 @@ def build_plan(
     raw_lines = [
         ln.strip()
         for ln in script_path.read_text(encoding="utf-8").splitlines()
-        if ln.strip() and not ln.strip().startswith("#")
+        if ln.strip() and not ln.strip().startswith("#") and _CUE_RE.sub("", ln).strip()
     ]
     if not raw_lines:
         raise ValueError("Script contains no speakable lines.")
@@ -86,16 +86,21 @@ def build_plan(
         audio_beats = list(mf.get("beats") or [])
 
     cues_by_beat: Dict[int, List[Dict[str, Any]]] = {}
+    standalone_inserts_after: Dict[int, List[Dict[str, Any]]] = {}
     if cues_path and cues_path.exists():
         cd = json.loads(cues_path.read_text(encoding="utf-8"))
         for c in (cd.get("cues") or []):
-            bi = int(c.get("beat_index", 1))
-            cues_by_beat.setdefault(bi, []).append(c)
+            if c.get("standalone") and c.get("action_type") == "audio_insert":
+                after_bi = int(c.get("insert_after_beat", c.get("beat_index", 0)))
+                standalone_inserts_after.setdefault(after_bi, []).append(c)
+            else:
+                bi = int(c.get("beat_index", 1))
+                cues_by_beat.setdefault(bi, []).append(c)
 
     shots: List[Dict[str, Any]] = []
     cursor = 0.0
     total_lines = len(raw_lines)
-    full_open_sec = float(ap.get("fullscreen_open_sec", 0.0)) if avatar_mode == "hybrid_restrained" else 0.0
+    raw_full_open_sec = float(ap.get("fullscreen_open_sec", 0.0)) if avatar_mode == "hybrid_restrained" else 0.0
 
     # Reserve total estimated duration first for ~10% restrained avatar placement
     est_durations: List[float] = []
@@ -106,12 +111,46 @@ def build_plan(
         else:
             dur = max(2.2, round(len(re.sub(r"\s+", "", clean_line)) / max(1.5, target_cps), 2))
         est_durations.append(dur)
-    total_est = sum(est_durations)
+    standalone_dur_total = 3.0 * sum(len(v) for v in standalone_inserts_after.values())
+    total_est = sum(est_durations) + standalone_dur_total
 
-    # Decide if a subtle round_corner avatar fits budget
+    # Budget-check full_open up front so build_plan() stays compliant with avatar_budget
     avatar_time_used = 0.0
     avatar_budget = total_est * float(ap.get("max_ratio", 0.0)) if avatar_mode != "none" else 0.0
+    full_open_sec = raw_full_open_sec
+    if avatar_mode == "hybrid_restrained" and full_open_sec > 0 and avatar_budget > 0:
+        if full_open_sec > avatar_budget:
+            if avatar_budget >= 1.5:
+                full_open_sec = round(avatar_budget, 3)
+            else:
+                full_open_sec = 0.0
 
+    def _emit_standalone_inserts(after_beat_num: int) -> None:
+        nonlocal cursor
+        for ins in standalone_inserts_after.get(after_beat_num, []):
+            dur_ins = 3.0
+            ts_ins = round(cursor, 3)
+            te_ins = round(cursor + dur_ins, 3)
+            cursor = te_ins
+            shots.append({
+                "shot_id": f"S{len(shots) + 1:02d}",
+                "phase": "insert",
+                "t_start": ts_ins,
+                "t_end": te_ins,
+                "duration_sec": dur_ins,
+                "visual_kind": "audio_wave_stage",
+                "is_static": False,
+                "narration_excerpt": str(ins.get("text") or "PAUSE_CLICK_PLAY")[:120],
+                "viewer_gain": "原音对比插播，纯波形舞台呈现细节",
+                "relevance_proof": "standalone_audio_insert_cue",
+                "avatar_role": "none",
+                "avatar_sec": 0.0,
+                "bottom_caption_layers": 0,
+                "caption_policy": "pure_listen_zero_caption",
+                "is_decorative_waveform": False,
+            })
+
+    _emit_standalone_inserts(0)
     for idx, raw_line in enumerate(raw_lines):
         clean_line = _CUE_RE.sub("", raw_line).strip()
         beat_cues = cues_by_beat.get(idx + 1, [])
@@ -125,11 +164,11 @@ def build_plan(
         phase = "hook" if idx == 0 else ("outro" if idx == total_lines - 1 else "body")
 
         shot_avatar_role = "none"
-        if avatar_mode == "hybrid_restrained" and idx == 0 and full_open_sec > 0:
+        if avatar_mode == "hybrid_restrained" and idx == 0 and full_open_sec > 0 and not has_pause_play:
             shot_avatar_role = "full_open"
             avatar_time_used += min(dur, full_open_sec)
         elif avatar_mode in {"hybrid_restrained", "circle_only"} and ap.get("circle_pip_enabled") and not has_pause_play:
-            if idx == max(1, total_lines // 2) and (avatar_time_used + dur <= avatar_budget or avatar_time_used == 0.0 and dur <= avatar_budget + 0.01):
+            if idx == max(1, total_lines // 2) and (avatar_time_used + dur <= avatar_budget or (avatar_time_used == 0.0 and dur <= avatar_budget + 0.01)):
                 shot_avatar_role = "round_corner"
                 avatar_time_used += dur
 
@@ -137,7 +176,7 @@ def build_plan(
             vkind = "motion_card"
 
         shots.append({
-            "shot_id": f"S{idx + 1:02d}",
+            "shot_id": f"S{len(shots) + 1:02d}",
             "phase": phase,
             "t_start": t_start,
             "t_end": t_end,
@@ -153,6 +192,7 @@ def build_plan(
             "caption_policy": "pure_listen_zero_caption" if has_pause_play else "concise_single_line",
             "is_decorative_waveform": False,
         })
+        _emit_standalone_inserts(idx + 1)
 
     shotlist = {
         "schema_version": "1.0",

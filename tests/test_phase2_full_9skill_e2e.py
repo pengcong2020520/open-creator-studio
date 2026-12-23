@@ -65,14 +65,14 @@ class TestPhase2Full9SkillE2E(unittest.TestCase):
                 self._run([str(SCRIPT_SH), "retrieve", "--profile", str(prof), "--query", "先说结论 实操步骤"])
                 script_fp = td / "FINAL_SCRIPT.md"
                 script_fp.write_text(
-                    "【全屏开场】先说结论，三步就能把自动化工作流搭起来，省掉大量重复操作。\n"
-                    "【演示】先初始化个人风格档案，明确赛道定位与目标受众。\n"
-                    "【演示】接着整理历史文稿或公开方法论，形成可复用的结构资产。\n"
-                    "【终端】再运行本地确定性检查脚本，确认每项指标都满足验收基线。\n"
-                    "【对比】把改前和改后的结果放到同一屏对比，差异一眼就能看出来。\n"
-                    "【演示】配音环节自动处理多音字边界和自然房声气口，听感更连贯平稳。\n"
-                    "【演示】分镜导演按档案配色自动生成离线审稿板，换主题只需要切换档案。\n"
-                    "【收尾】最后对照检查单核验精简字幕、封面对比度与双版母带参数。\n",
+                    "【全屏开场】先说结论，三步搭好工作流。\n"
+                    "【PAUSE_CLICK_PLAY: demo_01】\n"
+                    "【演示】先初始化个人风格档案。\n"
+                    "【演示】整理公开方法论与结构。\n"
+                    "【终端】运行确定性检查脚本。\n"
+                    "【对比】改前改后同屏对比差异。\n"
+                    "【演示】自动处理多音字与房声。\n"
+                    "【收尾】核验精简字幕与双版母带。\n",
                     encoding="utf-8",
                 )
                 self._run([str(SCRIPT_SH), "lint", "--script", str(script_fp), "--profile", str(prof), "--platform", "xiaohongshu"])
@@ -80,37 +80,92 @@ class TestPhase2Full9SkillE2E(unittest.TestCase):
                 cues_fp = td / "cues.json"
                 self._run([str(SCRIPT_SH), "strip-cues", "--script", str(script_fp), "--out-text", str(clean_txt), "--out-cues", str(cues_fp)])
 
-                # Skill 6: creator-voice-tts
+                # Skill 6: creator-voice-tts (chain clean.txt -> tts_plan -> stitch --plan -> audio_manifest with text)
                 plan_fp = td / "tts_plan.json"
                 self._run([str(VOICE_SH), "normalize", "--script", str(clean_txt), "--profile", str(prof), "--out", str(plan_fp)])
+                tts_plan = json.loads(plan_fp.read_text(encoding="utf-8"))
                 pace_fp = td / "pace_plan.json"
                 self._run([str(VOICE_SH), "pace-plan", "--plan", str(plan_fp), "--out", str(pace_fp)])
-                b1 = td / "b1.wav"
-                self._run([str(VOICE_SH), "render-cmd", "--plan", str(plan_fp), "--out-dir", str(td), "--tier", "L0", "--dry-run-wav", str(b1)])
+                beat_wavs: list[str] = []
+                for bi in range(len(tts_plan["beats"])):
+                    bw = td / f"b{bi + 1}.wav"
+                    self._run([str(VOICE_SH), "render-cmd", "--plan", str(plan_fp), "--out-dir", str(td), "--tier", "L0", "--dry-run-wav", str(bw)])
+                    beat_wavs.append(str(bw))
                 out_wav = td / "main.wav"
                 out_mf = td / "audio_manifest.json"
-                self._run([str(VOICE_SH), "stitch", "--wavs", str(b1), "--out-wav", str(out_wav), "--out-manifest", str(out_mf)])
+                self._run([str(VOICE_SH), "stitch", "--wavs", *beat_wavs, "--plan", str(plan_fp), "--out-wav", str(out_wav), "--out-manifest", str(out_mf)])
                 self._run([str(VOICE_SH), "audit", "--wav", str(out_wav), "--pace-plan", str(pace_fp)])
+                mf_data = json.loads(out_mf.read_text(encoding="utf-8"))
+                self.assertTrue(all(b.get("text") for b in mf_data["beats"]), "stitch --plan must populate beat text")
 
-                # Skill 7: creator-video-director
+                # Skill 7: creator-video-director (chain real audio_manifest.json + cues.json)
                 dir_out = td / "director"
-                self._run([str(DIRECTOR_SH), "plan", "--profile", str(prof), "--script", str(script_fp), "--cues", str(cues_fp), "--mode", "auto", "--out-dir", str(dir_out)])
+                self._run([
+                    str(DIRECTOR_SH), "plan",
+                    "--profile", str(prof),
+                    "--script", str(script_fp),
+                    "--audio-manifest", str(out_mf),
+                    "--cues", str(cues_fp),
+                    "--mode", "auto",
+                    "--out-dir", str(dir_out),
+                ])
+                shotlist_fp = dir_out / "shotlist.json"
+                self._run([str(DIRECTOR_SH), "validate", "--shotlist", str(shotlist_fp), "--profile", str(prof)])
+                sl_data = json.loads(shotlist_fp.read_text(encoding="utf-8"))
+                self.assertEqual(sl_data["shots"][0]["phase"], "hook")
+                self.assertTrue(any(s["visual_kind"] == "audio_wave_stage" and s["phase"] == "insert" for s in sl_data["shots"]))
                 sb_html = dir_out / "storyboard.html"
-                self._run([str(DIRECTOR_SH), "storyboard", "--shotlist", str(dir_out / "shotlist.json"), "--out", str(sb_html)])
+                self._run([str(DIRECTOR_SH), "storyboard", "--shotlist", str(shotlist_fp), "--out", str(sb_html)])
                 sb_txt = sb_html.read_text(encoding="utf-8")
                 self.assertIn(exp_bg, sb_txt)
                 self.assertIn(exp_accent, sb_txt)
 
-                # Skill 8: creator-digital-human
+                # Skill 8: creator-digital-human (chain real shotlist.json -> pack -> verify)
                 av_plan_fp = td / "avatar_plan.json"
-                av_out = json.loads(self._run([str(AVATAR_SH), "plan", "--profile", str(prof), "--total-duration-sec", "120", "--out", str(av_plan_fp)]).stdout)
+                av_out = json.loads(self._run([
+                    str(AVATAR_SH), "plan",
+                    "--profile", str(prof),
+                    "--total-duration-sec", str(max(20.0, sl_data["total_duration_sec"])),
+                    "--shotlist", str(shotlist_fp),
+                    "--out", str(av_plan_fp),
+                ]).stdout)
                 self.assertEqual(av_out["avatar_mode"], exp_avatar_mode)
                 self.assertEqual(av_out["segment_count"] > 0, exp_has_avatar_seg)
+                bundle_dir = td / "avatar_bundle"
+                self._run([str(AVATAR_SH), "pack", "--plan", str(av_plan_fp), "--out-dir", str(bundle_dir)])
+                self.assertTrue((bundle_dir / "run_avatar_colab.ipynb").exists())
+                metrics_fp = td / "avatar_metrics.json"
+                metrics_fp.write_text(json.dumps({
+                    "audio_sha256": "deadbeef1234",
+                    "duration_delta_sec": 0.01,
+                    "iod_ratio": 0.18,
+                    "pause_mar_p95": 0.06,
+                    "silence_leaks": 0,
+                    "av_lag_frames": 0,
+                    "fps": 25,
+                    "height_px": 704,
+                }), encoding="utf-8")
+                self._run([str(AVATAR_SH), "verify", "--metrics", str(metrics_fp)])
 
-                # Skill 9: creator-video-editing
+                # Skill 9: creator-video-editing (chain real audio_manifest.json into subtitle-lint!)
                 tok = json.loads(self._run([str(EDIT_SH), "theme-tokens", "--profile", str(prof)]).stdout)
                 self.assertEqual(tok["palette"]["bg"], exp_bg)
                 self.assertEqual(tok["palette"]["accent"], exp_accent)
+                sub_srt = td / "clean.srt"
+                sub_qa = td / "subtitle_qa.json"
+                sub_res = subprocess.run(
+                    [str(EDIT_SH), "subtitle-lint", "--input", str(out_mf), "--profile", str(prof), "--out-srt", str(sub_srt), "--out-qa", str(sub_qa)],
+                    capture_output=True, text=True, timeout=30,
+                )
+                self.assertTrue(sub_qa.exists())
+                self.assertIn("entry_count", sub_res.stdout)
+                # Ensure concise subtitle JSON list also passes cleanly
+                concise_fp = td / "concise_subs.json"
+                concise_fp.write_text(json.dumps([
+                    {"start_s": 0.0, "end_s": 2.0, "text": "三步搭好工作流"},
+                    {"start_s": 2.0, "end_s": 4.0, "text": "用 Qwen3 TTS 合成"},
+                ], ensure_ascii=False), encoding="utf-8")
+                self._run([str(EDIT_SH), "subtitle-lint", "--input", str(concise_fp), "--profile", str(prof), "--out-srt", str(sub_srt)])
                 self._run([str(EDIT_SH), "master-plan", "--profile", str(prof), "--base-video", str(td / "base.mp4"), "--voice-wav", str(out_wav), "--platform", "xiaohongshu", "--out-dir", str(td / "master")])
                 self._run([str(EDIT_SH), "package-delivery", "--profile", str(prof), "--title", "AI 工作流实测", "--summary", "三步复现完整工作流", "--out-dir", str(td / "delivery")])
 

@@ -42,6 +42,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_st.add_argument("--gaps-ms", default="", help="Optional comma-separated inter-beat gap ms")
     p_st.add_argument("--out-wav", required=True, help="Output stitched WAV path")
     p_st.add_argument("--out-manifest", default=None, help="Optional output audio_manifest.json path")
+    p_st.add_argument("--plan", default=None, help="Optional tts_plan.json to populate display text & default gaps")
     p_st.add_argument("--xfade-ms", type=float, default=36.0)
     p_st.add_argument("--floor-dbfs", type=float, default=-48.0)
 
@@ -94,6 +95,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 manifest_path=Path(args.out_manifest) if args.out_manifest else None,
                 xfade_ms=args.xfade_ms,
                 floor_dbfs=args.floor_dbfs,
+                plan_path=Path(args.plan) if args.plan else None,
             )
             _print_json({"ok": True, "out_wav": res["out_wav"], "beat_count": len(res["manifest"]["beats"])})
             return 0

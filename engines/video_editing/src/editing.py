@@ -31,12 +31,27 @@ def _load_profile(profile_dir: Path) -> Dict[str, Any]:
     }
 
 
+def _normalize_spacing_keep_latin(text: str) -> str:
+    """Collapse extra whitespace while preserving a single space between Latin/digit tokens."""
+    t = re.sub(r"\s+", " ", text).strip()
+    t = re.sub(r"(?<![A-Za-z0-9]) +| +(?![A-Za-z0-9])", "", t)
+    return t
+
+
 def _clean_line_text(text: str) -> str:
     out = re.sub(r"【[^】]*】", "", text)
     for filler in sorted(FILLER_TOKENS, key=len, reverse=True):
         out = out.replace(filler, "")
-    out = re.sub(r"[，,。！？!?；;、\s]+", "", out)
-    return out
+    out = re.sub(r"[，,。！？!?；;、]+", "", out)
+    return _normalize_spacing_keep_latin(out)
+
+
+def _strip_fillers_keep_punct(text: str) -> str:
+    out = re.sub(r"【[^】]*】", "", text)
+    for filler in sorted(FILLER_TOKENS, key=len, reverse=True):
+        out = out.replace(filler, "")
+    out = re.sub(r"[，,。！？!?；;、]+", "", out)
+    return _normalize_spacing_keep_latin(out)
 
 
 def _fmt_srt_time(sec: float) -> str:
@@ -48,12 +63,20 @@ def _fmt_srt_time(sec: float) -> str:
 
 
 def subtitle_lint_and_emit(
-    manifest_or_lines: List[Dict[str, Any]],
+    manifest_or_lines: Any,
     profile_dir: Optional[Path] = None,
     double_bottom_caption: bool = False,
+    auto_clean: bool = False,
     out_srt: Optional[Path] = None,
     out_qa: Optional[Path] = None,
 ) -> Dict[str, Any]:
+    if isinstance(manifest_or_lines, dict):
+        entries = list(manifest_or_lines.get("beats") or [])
+    elif isinstance(manifest_or_lines, list):
+        entries = list(manifest_or_lines)
+    else:
+        raise ValueError("subtitle-lint input must be a JSON list or an object with a 'beats' list.")
+
     min_chars = 6
     max_chars = 14
     if profile_dir is not None:
@@ -67,27 +90,36 @@ def subtitle_lint_and_emit(
 
     srt_blocks: List[str] = []
     cleaned_entries: List[Dict[str, Any]] = []
-    for idx, entry in enumerate(manifest_or_lines, start=1):
-        raw_text = str(entry.get("text") or "").strip()
+    for idx, entry in enumerate(entries, start=1):
+        raw_text = str(entry.get("text") or entry.get("display_text") or "").strip()
         start_s = float(entry.get("start_s", (idx - 1) * 2.5))
         end_s = float(entry.get("end_s", start_s + 2.5))
+        is_exempt_short = bool(entry.get("exempt_short") or entry.get("is_heading") or entry.get("is_title") or raw_text.endswith(("!", "！")))
         if not raw_text:
             continue
 
-        for filler in FILLER_TOKENS:
-            if filler in raw_text:
-                issues.append({"index": idx, "code": "W_FILLER_FOUND", "detail": f"命中口水垫话 '{filler}'，已提示精简"})
-        clean_len = len(_clean_line_text(raw_text))
+        matched_fillers = [f for f in FILLER_TOKENS if f in raw_text]
+        for filler in matched_fillers:
+            if auto_clean:
+                issues.append({"index": idx, "code": "W_FILLER_CLEANED", "detail": f"已自动移除口水垫话 '{filler}'"})
+            else:
+                issues.append({"index": idx, "code": "E_FILLER_RESIDUE", "detail": f"命中口水垫话残留 '{filler}'，请精简或启用 --auto-clean"})
+
+        final_line = _strip_fillers_keep_punct(raw_text) if (auto_clean and matched_fillers) else _normalize_spacing_keep_latin(re.sub(r"【[^】]*】", "", raw_text))
+        metric_line = _clean_line_text(raw_text) if auto_clean else _normalize_spacing_keep_latin(re.sub(r"[，,。！？!?；;、]+", "", re.sub(r"【[^】]*】", "", raw_text)))
+        clean_len = len(metric_line)
+
         if clean_len <= 1:
             issues.append({"index": idx, "code": "E_SINGLE_CHAR_ORPHAN", "detail": f"单字孤条: {raw_text!r}"})
+        elif clean_len < min_chars and not is_exempt_short:
+            issues.append({"index": idx, "code": "E_LINE_TOO_SHORT", "detail": f"精简后 {clean_len} 字 < 下限 {min_chars} 字"})
         if clean_len > max_chars:
             issues.append({"index": idx, "code": "E_LINE_TOO_LONG", "detail": f"精简后 {clean_len} 字 > 上限 {max_chars} 字"})
         if raw_text.endswith(("的", "了", "和", "与", "在", "把")):
             issues.append({"index": idx, "code": "E_BROKEN_WORD_END", "detail": f"疑似跨条腰斩断词: {raw_text!r}"})
 
-        final_line = _clean_line_text(raw_text) if any(f in raw_text for f in FILLER_TOKENS) else raw_text.replace(" ", "")
         srt_blocks.append(f"{idx}\n{_fmt_srt_time(start_s)} --> {_fmt_srt_time(end_s)}\n{final_line}\n")
-        cleaned_entries.append({"index": idx, "start_s": start_s, "end_s": end_s, "text": final_line, "char_count": len(final_line)})
+        cleaned_entries.append({"index": idx, "start_s": start_s, "end_s": end_s, "text": final_line, "char_count": clean_len})
 
     hard_errors = [x for x in issues if x["code"].startswith("E_")]
     qa = {
@@ -95,6 +127,7 @@ def subtitle_lint_and_emit(
         "entry_count": len(cleaned_entries),
         "char_range_rule": [min_chars, max_chars],
         "single_track_only": not double_bottom_caption,
+        "auto_clean": auto_clean,
         "error_count": len(hard_errors),
         "warning_count": len(issues) - len(hard_errors),
         "issues": issues,
@@ -219,17 +252,22 @@ def build_master_plan(
     # Same-source video stream (-c:v copy) dual-track export + moov faststart
     cmd_no_bgm = [
         "ffmpeg", "-y", "-i", str(base_video), "-i", str(voice_wav),
+        "-map", "0:v:0", "-map", "1:a:0", "-shortest",
         "-c:v", "copy", "-af", f"loudnorm=I={target_lufs}:TP={true_peak_dbtp}:LRA=11",
         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(no_bgm_mp4),
     ]
-    cmd_with_bgm = [
-        "ffmpeg", "-y", "-i", str(no_bgm_mp4), "-i", str(bgm_wav or "<BGM_WAV>"),
-        "-filter_complex", "[2:a]volume=-12.5dB[b];[1:a][b]amix=inputs=2:duration=first[aout]",
-        "-map", "0:v", "-map", "[aout]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-        "-movflags", "+faststart", str(with_bgm_mp4),
-    ]
+    requires_bgm_wav = bgm_wav is None
+    cmd_with_bgm: Optional[List[str]] = None
+    if bgm_wav is not None:
+        cmd_with_bgm = [
+            "ffmpeg", "-y", "-i", str(no_bgm_mp4), "-i", str(bgm_wav),
+            "-filter_complex", "[1:a]volume=-12.5dB[b];[0:a][b]amix=inputs=2:duration=first:normalize=0[aout]",
+            "-map", "0:v:0", "-map", "[aout]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+            "-movflags", "+faststart", str(with_bgm_mp4),
+        ]
+    qa_source_mp4 = with_bgm_mp4 if bgm_wav is not None else no_bgm_mp4
     qa_contact_sheet_cmd = [
-        "ffmpeg", "-y", "-i", str(with_bgm_mp4),
+        "ffmpeg", "-y", "-i", str(qa_source_mp4),
         "-vf", "fps=0.5,scale=320:-1,tile=4x3",
         "-q:v", "5", str(out_dir / "review_contact_sheet.jpg"),
     ]
@@ -239,9 +277,10 @@ def build_master_plan(
         "profile_id": ctx["profile"]["profile_id"],
         "platform": plat,
         "clean_no_external_links": is_clean,
+        "requires_bgm_wav": requires_bgm_wav,
         "loudness_target": {"lufs": target_lufs, "true_peak_dbtp": true_peak_dbtp},
         "dual_version_outputs": {
-            "with_bgm": str(with_bgm_mp4),
+            "with_bgm": str(with_bgm_mp4) if bgm_wav is not None else None,
             "no_bgm": str(no_bgm_mp4),
             "same_video_stream_copy": True,
         },
@@ -261,6 +300,19 @@ def build_master_plan(
     return {"ok": True, "plan_path": str(plan_fp), "plan": plan}
 
 
+def _sanitize_copy(text: str, strip_urls: bool) -> Tuple[str, List[str]]:
+    out = text
+    warnings: List[str] = []
+    if strip_urls and URL_RE.search(out):
+        out = URL_RE.sub("", out)
+        warnings.append("removed_external_url")
+    for ew in EXTREME_WORDS:
+        if ew in out:
+            out = out.replace(ew, "")
+            warnings.append(f"removed_extreme_word:{ew}")
+    return re.sub(r"\s{2,}", " ", out).strip(), warnings
+
+
 def package_delivery(
     profile_dir: Path,
     title: str,
@@ -274,17 +326,23 @@ def package_delivery(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     platforms = [p["platform"] for p in ctx["channel_dna"]["platforms"]]
-    clean_summary = URL_RE.sub("", summary).strip()
-    for ew in EXTREME_WORDS:
-        clean_summary = clean_summary.replace(ew, "")
+    all_warnings: List[str] = []
+    safe_default_title, w_def_t = _sanitize_copy(title, strip_urls=False)
+    all_warnings.extend(w_def_t)
+    safe_default_summary, w_def_s = _sanitize_copy(summary, strip_urls=False)
+    all_warnings.extend(w_def_s)
 
-    copy_lines = [f"# 发布文案包 · {title}", ""]
+    copy_lines = [f"# 发布文案包 · {safe_default_title}", ""]
     for plat in platforms:
-        body = clean_summary if plat in CLEAN_PLATFORMS else summary
+        is_clean = plat in CLEAN_PLATFORMS
+        plat_title, wt = _sanitize_copy(title, strip_urls=is_clean)
+        plat_summary, ws = _sanitize_copy(summary, strip_urls=is_clean)
+        all_warnings.extend(f"{plat}:title:{x}" for x in wt)
+        all_warnings.extend(f"{plat}:summary:{x}" for x in ws)
         copy_lines.extend([
             f"## {plat}",
-            f"- **标题**：{title}",
-            f"- **简介**：{body}",
+            f"- **标题**：{plat_title}",
+            f"- **简介**：{plat_summary}",
             "- **章节**：",
         ])
         for ch in chapters:
@@ -299,12 +357,18 @@ def package_delivery(
     manifest = {
         "schema_version": "1.0",
         "profile_id": ctx["profile"]["profile_id"],
-        "title": title,
+        "title": safe_default_title,
         "platforms": platforms,
         "chapters": chapters,
         "artifacts": artifacts or [],
+        "compliance_warnings": sorted(set(all_warnings)),
         "publish_copy_path": str(copy_fp),
     }
     mf_fp = out_dir / "delivery_manifest.json"
     mf_fp.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    return {"ok": True, "manifest_path": str(mf_fp), "publish_copy_path": str(copy_fp)}
+    return {
+        "ok": True,
+        "manifest_path": str(mf_fp),
+        "publish_copy_path": str(copy_fp),
+        "compliance_warnings": manifest["compliance_warnings"],
+    }
