@@ -38,10 +38,11 @@ description: 基于 v2.3 实证标准的克制出镜数字人 Skill（~10% 配�
   --round 1 \
   --out-feedback ./avatar_qa/repair_feedback.json
 
-# 4. 生成 ffmpeg 叠层命令（--dry-run 仅输出命令与滤镜图）
+# 4. 生成 ffmpeg 叠层命令（--clip 指定单段视频，或 --manifest 指定 avatar_manifest.json；--dry-run 仅输出命令与滤镜图）
 ./engines/digital_human/avatar.sh compose-overlay \
   --base-video ./main_16x9.mp4 \
-  --manifest ./avatar_clip.mp4 \
+  --clip ./avatar_clip.mp4 \
+  --clip-duration-sec 5.0 \
   --out-mp4 ./final_with_avatar.mp4 \
   --dry-run
 

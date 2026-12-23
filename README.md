@@ -87,7 +87,7 @@
 ## 阶段进展与基线评审
 
 - [x] **Phase 1 — 开放标准底座 + 2 位冷启动教练 Skill + 零真人发版门禁**（已获独立 Review `9.5/10`，详见 [`docs/reviews/phase_1_review.md`](docs/reviews/phase_1_review.md)）
-- [ ] **Phase 2 — 集成第 3 位教练 Skill + 6 大生产 Skill 解耦迁移 + 双语门面文档**（PR #5/#6 已合入，PR #7 评审修复中）
+- [x] **Phase 2 — 集成第 3 位教练 Skill + 6 大生产 Skill 解耦迁移 + 双语门面文档**（已获独立 Review `9.6/10`，详见 [`docs/reviews/phase_2_review.md`](docs/reviews/phase_2_review.md)）
 - [ ] **Phase 3 — 本机挂载独立私有档案全链路实战出片 + 持续 PR 迭代打磨**
 - [ ] **Phase 4 — 成片终审交付与开源首发收官**
 

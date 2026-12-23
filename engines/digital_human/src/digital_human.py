@@ -299,7 +299,7 @@ def pack_avatar_bundle(plan_path: Path, out_dir: Path) -> Dict[str, Any]:
         "            if member.issym() or member.islnk():\n"
         "                raise ValueError(f'Unsafe link in archive: {member.name}')\n"
         "            target = (dest_resolved / member.name).resolve()\n"
-        "            if not str(target).startswith(str(dest_resolved)):\n"
+        "            if os.path.commonpath([str(dest_resolved), str(target)]) != str(dest_resolved):\n"
         "                raise ValueError(f'Path traversal blocked: {member.name}')\n"
         "        tf.extractall(dest_resolved)\n\n"
         "if not INPUT_TAR.exists():\n"

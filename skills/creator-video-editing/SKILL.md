@@ -21,10 +21,11 @@ description: profile 驱动的自动化视频剪辑总装规划 Skill：永久�
 ## 标准执行流程
 
 ```bash
-# 1. 精简字幕门禁与 SRT 导出
+# 1. 精简字幕门禁与 SRT 导出（原生兼容裸列表或 voice_tts 产出的 audio_manifest.json；可选 --auto-clean 自动删净口水词）
 ./engines/video_editing/edit.sh subtitle-lint \
-  --input ./subtitles_raw.json \
+  --input ./voice_out/audio_manifest.json \
   --profile ./my-profile \
+  --auto-clean \
   --out-srt ./edit_out/concise.srt \
   --out-qa ./edit_out/subtitle_qa.json
 
