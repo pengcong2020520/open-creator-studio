@@ -170,6 +170,57 @@ class TestDigitalHuman(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "E_FORBIDDEN_WEIGHT_IN_TAR"):
                 pack_avatar_bundle(pf, td / "bad_bundle", inputs_dir=bad_in)
 
+    def test_master_too_short_guard_and_silence_gate_preflight(self) -> None:
+        prof = REPO_ROOT / "community-profiles" / "tech-warm-paper"
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            # Plan with an 11.12s round_corner segment must fail pack when master_nb_frames=250 (10.0s)
+            over_plan = td / "over_plan.json"
+            over_plan.write_text(json.dumps({
+                "schema_version": "1.0",
+                "pipeline_version": "v2.3_silence_gated",
+                "profile_id": "tech-warm-paper",
+                "avatar_mode": "circle_only",
+                "total_duration_sec": 120.0,
+                "avatar_duration_sec": 11.12,
+                "avatar_ratio": 0.0927,
+                "max_ratio": 0.15,
+                "silent_listen_enabled": False,
+                "segments": [{"id": "AV_01", "role": "round_corner", "t_start": 30.0, "t_end": 41.12, "duration_sec": 11.12, "engine": "musetalk15_v23_circle_pip"}],
+            }), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "E_MASTER_TOO_SHORT"):
+                pack_avatar_bundle(over_plan, td / "out_bad", master_nb_frames=250)
+
+            # Safe 9.0s plan with quiet-pause WAV reports gated_frames > 0
+            ok_plan = td / "ok_plan.json"
+            ok_plan.write_text(json.dumps({
+                "schema_version": "1.0",
+                "pipeline_version": "v2.3_silence_gated",
+                "profile_id": "tech-warm-paper",
+                "avatar_mode": "circle_only",
+                "total_duration_sec": 120.0,
+                "avatar_duration_sec": 9.0,
+                "avatar_ratio": 0.075,
+                "max_ratio": 0.15,
+                "silent_listen_enabled": False,
+                "segments": [{"id": "AV_01", "role": "round_corner", "t_start": 30.0, "t_end": 39.0, "duration_sec": 9.0, "engine": "musetalk15_v23_circle_pip"}],
+            }), encoding="utf-8")
+            in_dir = td / "in_ok"
+            in_dir.mkdir()
+            _write_test_wav(in_dir / "AV_01.wav", [(0.4, 0.35), (0.25, 0.002), (0.4, 0.35)], sr=16000)
+            res = pack_avatar_bundle(ok_plan, td / "out_ok", inputs_dir=in_dir, master_nb_frames=250)
+            self.assertTrue(res["ok"])
+            self.assertGreater(res["audio_silence_gate_preflight"][0]["gated_frames"], 0)
+            self.assertIsNone(res["audio_silence_gate_preflight"][0]["warning"])
+
+            # Loud room-tone WAV (> -35 dBFS) reports gated_frames == 0 with warning
+            in_loud = td / "in_loud"
+            in_loud.mkdir()
+            _write_test_wav(in_loud / "AV_01.wav", [(0.4, 0.35), (0.25, 0.08), (0.4, 0.35)], sr=16000)
+            res_loud = pack_avatar_bundle(ok_plan, td / "out_loud", inputs_dir=in_loud, master_nb_frames=250)
+            self.assertEqual(res_loud["audio_silence_gate_preflight"][0]["gated_frames"], 0)
+            self.assertIsNotNone(res_loud["audio_silence_gate_preflight"][0]["warning"])
+
     def test_it720_87f_padding_math(self) -> None:
         short = prepare_padded_speech_for_it720(2.5, fps=25)
         self.assertTrue(short["needs_pad"])
