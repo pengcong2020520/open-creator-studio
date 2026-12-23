@@ -26,3 +26,5 @@ jobs:
           python3 -m unittest discover -s tests -p "test_*.py" -v
           ./engines/profile_coach/coach.sh test
           ./engines/clone_mentor/mentor.sh test
+          ./engines/growth_retro/retro.sh security-check
+          ./engines/growth_retro/retro.sh test

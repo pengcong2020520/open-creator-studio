@@ -520,9 +520,11 @@ class TestCloneMentorEngine(unittest.TestCase):
                 '"audio_shift_frames": -1',
                 '"allow_pingpong": False',
                 '"it720_pad_to_frames": 87',
+                'float(stats["mouth_lap_med"]) < 6.4',
             ):
                 self.assertIn(required, all_code, f"Missing in notebook: {required}")
 
+            self.assertNotIn("150.0", all_code)
             self.assertNotIn("files.download(", all_code)
             self.assertNotIn("cv2.addWeighted", all_code)
 
@@ -532,6 +534,24 @@ class TestCloneMentorEngine(unittest.TestCase):
                 for c in n["cells"]:
                     if c["cell_type"] == "code":
                         ast.parse(strip_ipython_magics("".join(c["source"])))
+
+    def test_media_audit_ultrashort_wav_fft_window_guard(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            # 300 samples (< 512) at 48 kHz containing a 6 kHz tone must NOT return 0.0 Hz
+            short_wav = Path(tmp) / "short_300.wav"
+            sr = 48000
+            raw = bytearray()
+            for i in range(300):
+                s = 0.6 * math.sin(2.0 * math.pi * 6000.0 * (i / sr))
+                raw.extend(struct.pack("<h", int(s * 32767)))
+            with wave.open(str(short_wav), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(sr)
+                wf.writeframes(bytes(raw))
+            res = audit_file(short_wav)
+            bw = res["media_probe"]["bandwidth_hz"]
+            self.assertGreater(bw, 3000.0, f"Expected real FFT bandwidth on 300-sample WAV, got {bw}")
 
     def test_eval_report_requires_full_core_metrics(self) -> None:
         partial = build_eval_report({"digital_human": {"holdout_mouth_psnr_raw_db": 25.0}})
