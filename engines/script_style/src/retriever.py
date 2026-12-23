@@ -41,10 +41,17 @@ def _load_corpus_chunks(profile_dir: Path) -> Tuple[List[Dict[str, Any]], str]:
             item = json.loads(s)
             text = str(item.get("text") or "").strip()
             if text:
+                raw_tags = item.get("pattern_tags") if item.get("pattern_tags") is not None else item.get("tags")
+                tags = [str(t).strip() for t in (raw_tags or []) if str(t).strip()]
+                category = str(item.get("category") or "").strip()
+                usage_note = str(item.get("usage_note") or "").strip()
                 chunks.append({
-                    "chunk_id": str(item.get("chunk_id") or f"chunk_{idx:04d}"),
+                    "chunk_id": str(item.get("chunk_id") or item.get("snippet_id") or item.get("id") or f"chunk_{idx:04d}"),
                     "text": text,
                     "source": "private_rag",
+                    "category": category,
+                    "tags": tags,
+                    "usage_note": usage_note,
                 })
         if chunks:
             return chunks, "private_rag"
@@ -83,7 +90,10 @@ def retrieve_style_anchors(
         return {"ok": True, "source_mode": source_mode, "query": query, "results": []}
 
     q_tokens = _tokenize(query)
-    doc_tokens = [_tokenize(c["text"]) for c in chunks]
+    doc_tokens = [
+        _tokenize(" ".join([c["text"], c.get("category", ""), " ".join(c.get("tags") or [])]))
+        for c in chunks
+    ]
     n_docs = len(chunks)
     avgdl = sum(len(dt) for dt in doc_tokens) / float(max(1, n_docs))
 
@@ -109,10 +119,21 @@ def retrieve_style_anchors(
         scored.append((round(score, 4), c))
 
     scored.sort(key=lambda pair: (-pair[0], pair[1]["chunk_id"]))
-    results = [
-        {"chunk_id": c["chunk_id"], "score": sc, "source": c["source"], "text": c["text"]}
-        for sc, c in scored[:max(1, top_k)]
-    ]
+    results = []
+    for sc, c in scored[:max(1, top_k)]:
+        entry: Dict[str, Any] = {
+            "chunk_id": c["chunk_id"],
+            "score": sc,
+            "source": c["source"],
+            "text": c["text"],
+        }
+        if c.get("category"):
+            entry["category"] = c["category"]
+        if c.get("tags"):
+            entry["tags"] = c["tags"]
+        if c.get("usage_note"):
+            entry["usage_note"] = c["usage_note"]
+        results.append(entry)
     return {
         "ok": True,
         "source_mode": source_mode,

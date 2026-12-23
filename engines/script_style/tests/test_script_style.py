@@ -37,6 +37,22 @@ class TestScriptStyle(unittest.TestCase):
             self.assertEqual(res_priv["source_mode"], "private_rag")
             self.assertEqual(res_priv["results"][0]["chunk_id"], "c1")
 
+            # Also accept snippet_id / pattern_tags / category / usage_note schema
+            (prof / "private" / "corpus" / "rag_chunks.jsonl").write_text(
+                json.dumps({
+                    "snippet_id": "SNP_001",
+                    "category": "opening",
+                    "pattern_tags": ["低门槛开场"],
+                    "usage_note": "借鉴干脆起手式",
+                    "text": "只需要五分钟就能搭好。",
+                }, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+            res_snip = retrieve_style_anchors(prof, "低门槛开场", top_k=1)
+            self.assertEqual(res_snip["results"][0]["chunk_id"], "SNP_001")
+            self.assertEqual(res_snip["results"][0]["category"], "opening")
+            self.assertEqual(res_snip["results"][0]["usage_note"], "借鉴干脆起手式")
+
     def test_lint_catches_cliches_extreme_url_and_circuit_breaker(self) -> None:
         bad_script = (
             "之前我录过一期视频，今天不仅讲方法更讲底层赋能。\n"

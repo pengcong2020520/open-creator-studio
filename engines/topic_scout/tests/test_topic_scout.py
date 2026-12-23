@@ -77,6 +77,28 @@ class TestTopicScout(unittest.TestCase):
             self.assertTrue(br["ok"])
             self.assertEqual(br["brief"]["downstream"], "creator-script-style")
 
+    def test_score_accepts_topic_id_tags_and_heat_aliases(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            cands = td / "alias_cands.json"
+            cands.write_text(json.dumps({
+                "candidates": [
+                    {
+                        "topic_id": "T01",
+                        "title": "AI 开源工作流实测",
+                        "tags": ["AI", "开源", "工作流"],
+                        "heat": 90,
+                        "outlier_ratio": 2.5,
+                    }
+                ]
+            }, ensure_ascii=False), encoding="utf-8")
+            res = score_candidates(REPO_ROOT / "community-profiles" / "tech-warm-paper", cands)
+            self.assertTrue(res["ok"])
+            item = res["pool"]["topics"][0]
+            self.assertEqual(item["topic_id"], "T01")
+            self.assertGreater(item["score_breakdown"]["heat_timeliness"], 60.0)
+            self.assertIn("AI", item["matched_keywords"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -47,6 +47,16 @@ def build_render_command(
         ref_audio = str(voice_cfg.get("ref_audio_path") or "<PATH_TO_PRIVATE_REF_AUDIO_WAV>")
         mode_desc = f"{tier_up} Fine-tuned single-session Qwen3-TTS"
 
+    wrapper_cli = str(voice_cfg.get("wrapper_cli") or "").strip() or None
+    wrapper_cmd = None
+    if wrapper_cli:
+        wrapper_cmd = [
+            wrapper_cli,
+            "--script", "<CLEAN_SCRIPT_PATH>",
+            "--out_dir", str(out_dir.resolve()),
+            "--lufs", str(voice_cfg.get("target_lufs_video", voice_cfg.get("target_lufs_narration", -14.0))),
+        ]
+
     cmd = [
         "python3", "-m", "qwen_tts.cli",
         "--model", model_id,
@@ -78,6 +88,8 @@ def build_render_command(
         "tier": tier_up,
         "mode_description": mode_desc,
         "voice_config_loaded": str(cfg_path) if cfg_path else None,
+        "wrapper_cli": wrapper_cli,
+        "wrapper_command": wrapper_cmd,
         "adapter_note": (
             "Map this deterministic command plan to your local Qwen3-TTS entrypoint "
             "(for example Qwen3TTSModel.from_pretrained / custom batch wrapper reading tts_plan.json)."
