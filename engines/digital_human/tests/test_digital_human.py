@@ -138,6 +138,38 @@ class TestDigitalHuman(unittest.TestCase):
             self.assertIn("NEED_IT720 = false", all_code)
             self.assertIn("NEED_MT15 = true", all_code)
 
+    def test_pack_with_inputs_tar_drive_candidates_and_weight_rejection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            pf = td / "circle_plan.json"
+            plan_avatar(REPO_ROOT / "community-profiles" / "tech-warm-paper", 340.0, open_mode="circle_only", out_path=pf)
+            in_dir = td / "inputs"
+            in_dir.mkdir()
+            (in_dir / "note.txt").write_text("synthetic input", encoding="utf-8")
+
+            res = pack_avatar_bundle(
+                pf,
+                td / "bundle",
+                inputs_dir=in_dir,
+                drive_weight_candidates=["/content/drive/MyDrive/cand_a/unet.pth", "/content/drive/MyDrive/cand_b/unet.pth"],
+                expected_unet_sha256="a" * 64,
+                drive_out_subdir="my_avatar_out",
+            )
+            self.assertTrue(res["ok"])
+            self.assertTrue(Path(res["inputs_tar_path"]).exists())
+            self.assertTrue((td / "bundle" / "inputs.sha256").exists())
+            nb_src = "\n".join("".join(c["source"]) for c in json.loads(Path(res["notebook_path"]).read_text(encoding="utf-8"))["cells"])
+            self.assertIn(res["inputs_tar_sha256"], nb_src)
+            self.assertIn("/content/drive/MyDrive/cand_a/unet.pth", nb_src)
+            self.assertIn("my_avatar_out", nb_src)
+
+            # Forbidden weight file in inputs_dir must raise E_FORBIDDEN_WEIGHT_IN_TAR
+            bad_in = td / "bad_inputs"
+            bad_in.mkdir()
+            (bad_in / "weight.pth").write_bytes(b"fake")
+            with self.assertRaisesRegex(ValueError, "E_FORBIDDEN_WEIGHT_IN_TAR"):
+                pack_avatar_bundle(pf, td / "bad_bundle", inputs_dir=bad_in)
+
     def test_it720_87f_padding_math(self) -> None:
         short = prepare_padded_speech_for_it720(2.5, fps=25)
         self.assertTrue(short["needs_pad"])

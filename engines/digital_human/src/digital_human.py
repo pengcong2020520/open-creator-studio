@@ -2,10 +2,16 @@
 from __future__ import annotations
 
 import ast
+import hashlib
+import io
 import json
 import math
+import tarfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+FORBIDDEN_TAR_SUFFIXES = (".pth", ".safetensors", ".ckpt", ".pt", ".onnx", ".gguf", ".bin")
+MAX_INPUTS_TAR_BYTES = 25 * 1024 * 1024
 
 PIPELINE_VERSION = "v2.3_silence_gated"
 FPS = 25
@@ -295,7 +301,22 @@ def _load_remote_scripts() -> Dict[str, str]:
     return scripts
 
 
-def pack_avatar_bundle(plan_path: Path, out_dir: Path) -> Dict[str, Any]:
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fp:
+        for chunk in iter(lambda: fp.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def pack_avatar_bundle(
+    plan_path: Path,
+    out_dir: Path,
+    inputs_dir: Optional[Path] = None,
+    drive_weight_candidates: Optional[List[str]] = None,
+    expected_unet_sha256: str = "",
+    drive_out_subdir: str = "",
+) -> Dict[str, Any]:
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
     out_dir = out_dir.resolve()
     remote_dir = out_dir / "remote"
@@ -306,7 +327,61 @@ def pack_avatar_bundle(plan_path: Path, out_dir: Path) -> Dict[str, Any]:
         (remote_dir / fname).write_text(src, encoding="utf-8")
 
     # Persist snapshot of avatar_plan.json inside the bundle so Colab cells consume real segments
-    (out_dir / "avatar_plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    plan_snapshot = out_dir / "avatar_plan.json"
+    plan_snapshot.write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    # Optionally build a deterministic 0-weight ultra-light inputs.tar (< 25 MB)
+    tar_path: Optional[Path] = None
+    tar_sha: str = ""
+    tar_bytes: int = 0
+    if inputs_dir is not None:
+        in_dir = inputs_dir.resolve()
+        if not in_dir.is_dir():
+            raise FileNotFoundError(f"inputs_dir does not exist: {in_dir}")
+        items: List[tuple[str, Path]] = []
+        for fname in sorted(scripts.keys()):
+            items.append((f"remote/{fname}", remote_dir / fname))
+        items.append(("avatar_plan.json", plan_snapshot))
+        for fp in sorted(in_dir.rglob("*")):
+            if not fp.is_file():
+                continue
+            rel = fp.relative_to(in_dir).as_posix()
+            if rel.lower().endswith(FORBIDDEN_TAR_SUFFIXES):
+                raise ValueError(f"[E_FORBIDDEN_WEIGHT_IN_TAR] Weight files must stay on Drive, not in inputs.tar: {rel}")
+            items.append((rel, fp))
+
+        manifest_bytes = json.dumps({
+            "schema_version": "1.0",
+            "profile_id": plan["profile_id"],
+            "pipeline_version": PIPELINE_VERSION,
+            "files": [{"arcname": a, "bytes": s.stat().st_size, "sha256": _sha256_file(s)} for a, s in items],
+        }, ensure_ascii=False, indent=2).encode("utf-8")
+
+        tar_path = out_dir / "inputs.tar"
+        tmp_tar = out_dir / "inputs.tar.tmp"
+        with tarfile.open(tmp_tar, "w", format=tarfile.USTAR_FORMAT) as tf:
+            for arcname, src in items:
+                ti = tf.gettarinfo(str(src), arcname=arcname)
+                ti.uid = 0
+                ti.gid = 0
+                ti.uname = ""
+                ti.gname = ""
+                ti.mtime = 0
+                with src.open("rb") as fh:
+                    tf.addfile(ti, fh)
+            mti = tarfile.TarInfo(name="manifest.json")
+            mti.size = len(manifest_bytes)
+            mti.mode = 0o644
+            mti.mtime = 0
+            tf.addfile(mti, io.BytesIO(manifest_bytes))
+
+        tar_bytes = tmp_tar.stat().st_size
+        if tar_bytes > MAX_INPUTS_TAR_BYTES:
+            tmp_tar.unlink(missing_ok=True)
+            raise ValueError(f"[E_INPUTS_TAR_TOO_LARGE] inputs.tar is {tar_bytes / (1024**2):.2f} MB (> 25 MB limit)")
+        tmp_tar.replace(tar_path)
+        tar_sha = _sha256_file(tar_path)
+        (out_dir / "inputs.sha256").write_text(f"{tar_sha}  inputs.tar\n", encoding="utf-8")
 
     def _lines(t: str) -> List[str]:
         ls = t.strip("\n").splitlines()
@@ -314,6 +389,10 @@ def pack_avatar_bundle(plan_path: Path, out_dir: Path) -> Dict[str, Any]:
 
     profile_id_json = json.dumps(plan["profile_id"])
     avatar_mode_json = json.dumps(plan["avatar_mode"])
+    expected_tar_sha_json = json.dumps(tar_sha)
+    weight_candidates_json = json.dumps(list(drive_weight_candidates or []))
+    expected_unet_sha_json = json.dumps(str(expected_unet_sha256 or "").strip())
+    drive_subdir_json = json.dumps(str(drive_out_subdir or f"open_creator_studio/avatar/outputs/{plan['profile_id']}"))
     has_full_open = any(s.get("role") == "full_open" for s in (plan.get("segments") or []))
     has_circle = any(s.get("role") == "round_corner" for s in (plan.get("segments") or []))
 
@@ -325,10 +404,14 @@ def pack_avatar_bundle(plan_path: Path, out_dir: Path) -> Dict[str, Any]:
         "drive.mount('/content/drive')\n\n"
         f"PLAN_PROFILE = {profile_id_json}\n"
         f"AVATAR_MODE = {avatar_mode_json}\n"
+        f"DRIVE_OUT_SUBDIR = {drive_subdir_json}\n"
+        f"DRIVE_WEIGHT_CANDIDATES = {weight_candidates_json}\n"
+        f"EXPECTED_UNET_SHA256 = {expected_unet_sha_json}\n"
+        f"EXPECTED_TAR_SHA256 = os.environ.get('EXPECTED_TAR_SHA256', '').strip() or {expected_tar_sha_json}\n"
         "DRIVE_ROOT = Path('/content/drive/MyDrive/open_creator_studio/avatar')\n"
+        "OUT_DRIVE = Path('/content/drive/MyDrive') / DRIVE_OUT_SUBDIR\n"
         "WORK_DIR = Path('/content/ocs_avatar_work')\n"
-        "INPUT_TAR = DRIVE_ROOT / f'{PLAN_PROFILE}_inputs.tar'\n"
-        "EXPECTED_TAR_SHA256 = os.environ.get('EXPECTED_TAR_SHA256', '').strip()\n"
+        "INPUT_TAR_CANDIDATES = [OUT_DRIVE / 'inputs.tar', DRIVE_ROOT / f'{PLAN_PROFILE}_inputs.tar', Path('/content/drive/MyDrive/inputs.tar')]\n"
         "AUTO_UNASSIGN_AFTER_DONE = True\n"
         "WORK_DIR.mkdir(parents=True, exist_ok=True)\n\n"
         "def sha256_file(path: Path) -> str:\n"
@@ -347,17 +430,20 @@ def pack_avatar_bundle(plan_path: Path, out_dir: Path) -> Dict[str, Any]:
         "            if os.path.commonpath([str(dest_resolved), str(target)]) != str(dest_resolved):\n"
         "                raise ValueError(f'Path traversal blocked: {member.name}')\n"
         "        tf.extractall(dest_resolved)\n\n"
-        "if not INPUT_TAR.exists():\n"
-        "    raise FileNotFoundError(f'Upload bundle archive to {INPUT_TAR}')\n"
+        "INPUT_TAR = next((c for c in INPUT_TAR_CANDIDATES if c.exists()), None)\n"
+        "if INPUT_TAR is None:\n"
+        "    raise FileNotFoundError(f'Upload inputs.tar to one of: {[str(c) for c in INPUT_TAR_CANDIDATES]}')\n"
         "actual_sha = sha256_file(INPUT_TAR)\n"
         "if EXPECTED_TAR_SHA256 and actual_sha != EXPECTED_TAR_SHA256:\n"
         "    raise ValueError(f'SHA mismatch: {actual_sha} != {EXPECTED_TAR_SHA256}')\n"
         "safe_extract_tar(INPUT_TAR, WORK_DIR)\n"
-        "REGISTRY_PATH = WORK_DIR / 'avatar_registry.json'\n"
-        "REGISTRY = json.loads(REGISTRY_PATH.read_text(encoding='utf-8')) if REGISTRY_PATH.exists() else {}\n"
-        "unet_rel = REGISTRY.get('unet_weight_path', '')\n"
-        "unet_exists = bool(unet_rel and Path(unet_rel).exists())\n"
-        "print(json.dumps({'status': 'ready', 'profile': PLAN_PROFILE, 'mode': AVATAR_MODE, 'tar_sha256': actual_sha, 'unet_exists': unet_exists}))\n"
+        "RESOLVED_UNET_PATH = next((c for c in DRIVE_WEIGHT_CANDIDATES if Path(c).exists()), '')\n"
+        "unet_sha_ok = True\n"
+        "if RESOLVED_UNET_PATH and EXPECTED_UNET_SHA256:\n"
+        "    got_w = sha256_file(Path(RESOLVED_UNET_PATH))\n"
+        "    if got_w != EXPECTED_UNET_SHA256:\n"
+        "        raise ValueError(f'UNet weight SHA mismatch: {got_w} != {EXPECTED_UNET_SHA256}')\n"
+        "print(json.dumps({'status': 'ready', 'profile': PLAN_PROFILE, 'mode': AVATAR_MODE, 'tar_sha256': actual_sha, 'resolved_unet_path': RESOLVED_UNET_PATH, 'unet_sha_ok': unet_sha_ok}))\n"
     )
 
     cell_2 = (
@@ -474,6 +560,9 @@ def pack_avatar_bundle(plan_path: Path, out_dir: Path) -> Dict[str, Any]:
         "out_dir": str(out_dir),
         "remote_scripts": sorted(scripts.keys()),
         "notebook_path": str(nb_path),
+        "inputs_tar_path": str(tar_path) if tar_path else None,
+        "inputs_tar_sha256": tar_sha or None,
+        "inputs_tar_bytes": tar_bytes,
         "code_cells_ast_verified": len(cells),
     }
 
