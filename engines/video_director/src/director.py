@@ -131,9 +131,12 @@ def build_plan(
     ap["mode"] = avatar_mode
     target_cps = float(sd["pacing"]["target_chars_per_sec"])
 
+    raw_script = script_path.read_text(encoding="utf-8")
+    # Strip leading YAML frontmatter (--- ... ---) so Obsidian Markdown scripts align cleanly with audio_manifest beats
+    raw_script = re.sub(r"\A---[ \t]*\r?\n.*?\r?\n---[ \t]*(?:\r?\n|\Z)", "", raw_script, flags=re.S)
     raw_lines = [
         ln.strip()
-        for ln in script_path.read_text(encoding="utf-8").splitlines()
+        for ln in raw_script.splitlines()
         if ln.strip() and not ln.strip().startswith("#") and _CUE_RE.sub("", ln).strip()
     ]
     if not raw_lines:

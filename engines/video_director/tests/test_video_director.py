@@ -130,6 +130,42 @@ class TestVideoDirector(unittest.TestCase):
         ):
             self.assertIn(exp, codes, f"Missing {exp} in {codes}")
 
+    def test_plan_strips_yaml_frontmatter(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sc = Path(tmp) / "obsidian_script.md"
+            sc.write_text(
+                "---\n"
+                "title: 测试稿件\n"
+                "status: locked\n"
+                "tags:\n"
+                "  - demo\n"
+                "---\n"
+                "# 正文标题\n\n"
+                "直接看结果，这段没有被 frontmatter 偏移。\n"
+                "第二句对比步骤和实操效果。\n",
+                encoding="utf-8",
+            )
+            mf = Path(tmp) / "audio_manifest.json"
+            mf.write_text(
+                json.dumps(
+                    {
+                        "beats": [
+                            {"start_s": 0.0, "end_s": 3.5},
+                            {"start_s": 3.5, "end_s": 8.0},
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            warm = REPO_ROOT / "community-profiles" / "tech-warm-paper"
+            res = build_plan(warm, sc, audio_manifest_path=mf, mode="auto")
+            self.assertTrue(res["ok"])
+            shots = res["shotlist"]["shots"]
+            self.assertEqual(len(shots), 2)
+            self.assertTrue(shots[0]["narration_excerpt"].startswith("直接看结果"))
+            self.assertEqual(shots[0]["duration_sec"], 3.5)
+            self.assertEqual(shots[1]["duration_sec"], 4.5)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -300,6 +300,30 @@ class TestPhase3TenSkillDNAE2E(unittest.TestCase):
             self.assertEqual((pub_dir / "style_dna.json").read_bytes(), orig_bytes["style_dna.json"])
             self.assertEqual((pub_dir / "edit_grammar.json").read_bytes(), orig_bytes["edit_grammar.json"])
 
+    def test_distill_warns_on_unstructured_recurring_feedback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            prof_dir = td / "prof"
+            shutil.copytree(self.warm, prof_dir)
+            rec = record_feedback(
+                prof_dir,
+                stage="script",
+                category="tone",
+                scope="recurring",
+                note="多用平实汇报语气，少用主持人报幕词",
+            )
+            self.assertIsNone(rec["record"]["proposed_value"])
+            dist = distill_preferences(prof_dir, td / "unstructured_patch.json")
+            self.assertTrue(dist["ok"])
+            self.assertEqual(dist["changes_count"], 0)
+            self.assertEqual(len(dist["unstructured_recurring_notes"]), 1)
+            self.assertEqual(
+                dist["unstructured_recurring_notes"][0]["feedback_id"],
+                rec["record"]["feedback_id"],
+            )
+            self.assertIn("proposed_value", dist["warning"])
+            self.assertIn("warning", dist["patch"])
+
     def test_pr13_round1_security_idempotency_and_bounds(self) -> None:
         """Regression tests for PR #13 Neon Round 1 findings (P0-1, P0-2, P1-2, P1-3, P2-1)."""
         with tempfile.TemporaryDirectory() as tmp:
