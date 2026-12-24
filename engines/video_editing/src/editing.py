@@ -477,11 +477,17 @@ def package_delivery(
     copy_fp.write_text("\n".join(copy_lines), encoding="utf-8")
 
     manifest = {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "profile_id": ctx["profile"]["profile_id"],
         "title": safe_default_title,
         "platforms": platforms,
         "chapters": chapters,
+        "motion_fx_summary": {
+            "fx_family": motion_fx["fx_family"],
+            "fx_density_ratio": motion_fx["fx_density_ratio"],
+            "highlight_style": motion_fx["highlight_style"],
+            "bgm_energy": motion_fx["bgm_energy"],
+        },
         "artifacts": artifacts or [],
         "compliance_warnings": sorted(set(all_warnings)),
         "publish_copy_path": str(copy_fp),

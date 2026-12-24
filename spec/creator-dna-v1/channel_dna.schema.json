@@ -92,6 +92,7 @@
       ],
       "properties": {
         "generation": { "type": "integer", "minimum": 1, "maximum": 10000 },
+        "last_capture_id": { "type": "string", "maxLength": 120 },
         "winning_hook_patterns": {
           "type": "array",
           "maxItems": 20,

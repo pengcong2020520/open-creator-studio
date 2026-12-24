@@ -208,6 +208,13 @@ def validate_cross_fields(docs: Dict[str, Dict[str, Any]]) -> List[str]:
                 total = sum(vals)
                 if not (0.95 <= total <= 1.05):
                     errors.append(f"channel_dna.json: topic_weights sum {total:.4f} outside [0.95, 1.05]")
+        vg = ch.get("viral_genes")
+        if isinstance(vg, dict):
+            for field in ("optimal_duration_sec", "effective_fx_density_range", "effective_avatar_ratio_range"):
+                arr = vg.get(field)
+                if isinstance(arr, list) and len(arr) == 2 and _is_number(arr[0]) and _is_number(arr[1]):
+                    if arr[0] > arr[1]:
+                        errors.append(f"channel_dna.json: viral_genes.{field}[0] > [1]")
 
     return errors
 

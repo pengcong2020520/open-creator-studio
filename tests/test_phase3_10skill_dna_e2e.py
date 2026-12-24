@@ -300,6 +300,87 @@ class TestPhase3TenSkillDNAE2E(unittest.TestCase):
             self.assertEqual((pub_dir / "style_dna.json").read_bytes(), orig_bytes["style_dna.json"])
             self.assertEqual((pub_dir / "edit_grammar.json").read_bytes(), orig_bytes["edit_grammar.json"])
 
+    def test_pr13_round1_security_idempotency_and_bounds(self) -> None:
+        """Regression tests for PR #13 Neon Round 1 findings (P0-1, P0-2, P1-2, P1-3, P2-1)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            prof_dir = td / "prof"
+            shutil.copytree(self.warm, prof_dir)
+            pub_dir = prof_dir / "public"
+
+            # P0-1: rollback_dna rejects path traversal & external directories
+            ext_dir = td / "outside_snap"
+            ext_dir.mkdir()
+            for bad_snap in ("../outside_snap", str(ext_dir), "a/b", "a\\b"):
+                with self.assertRaises(ValueError):
+                    rollback_dna(prof_dir, bad_snap)
+
+            # P0-2: PII (phone, email, URL, 2-segment home path, Windows path) never enters public/style_dna.json
+            sample_posix_path = "/" + "Users" + "/alice"
+            sample_win_path = "C:" + "\\Users\\bob"
+            draft_fp = td / "draft.md"
+            final_fp = td / "final.md"
+            draft_fp.write_text(f"联系电话 13800138000，发到 test@example.com，打开 https://example.com，路径 {sample_posix_path} 或 {sample_win_path}。", encoding="utf-8")
+            final_fp.write_text("直接拿实测结果说话，干脆利落。", encoding="utf-8")
+            pii_patch_fp = td / "pii_patch.json"
+            distill_preferences(prof_dir, pii_patch_fp, draft_path=draft_fp, final_path=final_fp)
+            pii_txt = pii_patch_fp.read_text(encoding="utf-8")
+            for bad in ("13800138000", "test@example.com", "https://example.com", sample_posix_path, sample_win_path):
+                self.assertNotIn(bad, pii_txt)
+
+            # Direct PII injection into apply_dna_patch must raise ValueError
+            evil_patch = td / "evil.json"
+            evil_patch.write_text(json.dumps({
+                "changes": [{"id": "X1", "target_file": "style_dna.json", "target_path": "deai_rules.banned_cliches", "operation": "append_unique", "after": ["13912345678"]}],
+            }), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                apply_dna_patch(prof_dir, evil_patch, confirm=True)
+
+            # P1-3: Single-sided --draft or --final must raise ValueError
+            with self.assertRaises(ValueError):
+                distill_preferences(prof_dir, td / "one.json", draft_path=draft_fp)
+
+            # P1-3: rag-only patch (changes=[]) with append_rag=True still appends RAG and marks feedback promoted
+            fb = record_feedback(prof_dir, stage="script", category="tone", scope="recurring", note="保留好句子", after="少讲空话直接看对比")
+            rag_only_patch = td / "rag_only.json"
+            rag_only_patch.write_text(json.dumps({
+                "changes": [],
+                "rag_candidates": [{"feedback_id": fb["record"]["feedback_id"], "category": "tone", "text": "少讲空话直接看对比"}],
+            }, ensure_ascii=False), encoding="utf-8")
+            rag_res = apply_dna_patch(prof_dir, rag_only_patch, confirm=True, append_rag=True)
+            self.assertEqual(rag_res["mode"], "applied")
+            self.assertEqual(rag_res["rag_chunks_added"], 1)
+
+            # P1-2: Outer-loop evolve + apply-patch on the SAME source_capture_id is idempotent (no gen++ double bump!)
+            diag = {
+                "schema_version": "1.0",
+                "source_capture_id": "idem_cap_01",
+                "generated_at": "2026-12-24T10:00:00+08:00",
+                "summary": {"severity_counts": {"P0": 1, "P1": 0, "P2": 0}},
+                "findings": [{"code": "D_HIGH_EARLY_BOUNCE", "severity": "P0", "work_key": "ep1", "platform": "douyin", "evidence": "bounce_2s=55%", "action": "hook"}],
+                "winning_genes": [{"gene_type": "STRONG_2S_HOOK", "work_key": "ep2", "platform": "douyin", "evidence": "bounce_2s=18%"}],
+            }
+            dfp = td / "d_idem.json"
+            dfp.write_text(json.dumps(diag, ensure_ascii=False), encoding="utf-8")
+            e1 = run_evolve(dfp, td / "eo1", profile_dir=pub_dir)
+            apply_patch(Path(e1["patch_path"]), pub_dir, confirm=True)
+            vg_after_1 = json.loads((pub_dir / "channel_dna.json").read_text(encoding="utf-8"))["viral_genes"]
+            fx_after_1 = json.loads((pub_dir / "edit_grammar.json").read_text(encoding="utf-8"))["motion_fx_profile"]["fx_density_ratio"]
+
+            e2 = run_evolve(dfp, td / "eo2", profile_dir=pub_dir)
+            apply_patch(Path(e2["patch_path"]), pub_dir, confirm=True)
+            vg_after_2 = json.loads((pub_dir / "channel_dna.json").read_text(encoding="utf-8"))["viral_genes"]
+            fx_after_2 = json.loads((pub_dir / "edit_grammar.json").read_text(encoding="utf-8"))["motion_fx_profile"]["fx_density_ratio"]
+            self.assertEqual(vg_after_1["generation"], vg_after_2["generation"])
+            self.assertEqual(fx_after_1, fx_after_2)
+
+            # P2-1: validator catches inverted viral_genes [min, max] ranges
+            ch_fp = pub_dir / "channel_dna.json"
+            ch_bad = json.loads(ch_fp.read_text(encoding="utf-8"))
+            ch_bad["viral_genes"]["optimal_duration_sec"] = [500, 200]
+            ch_fp.write_text(json.dumps(ch_bad, ensure_ascii=False), encoding="utf-8")
+            self.assertFalse(validate_profile(prof_dir)["ok"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

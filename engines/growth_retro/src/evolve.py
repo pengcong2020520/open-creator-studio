@@ -353,6 +353,11 @@ def generate_profile_patch(
                 "低 CTR 封面须升级为高反差视觉主体并强制通过 160px 缩略图清晰度检查",
             )
 
+    # Detect repeated source_capture_id for full idempotency across re-runs of the same snapshot
+    cap_id_str = str(diag.get("source_capture_id") or "").strip()
+    existing_vg_top = dict(channel_dna.get("viral_genes") or {})
+    already_applied_capture = bool(cap_id_str and existing_vg_top.get("last_capture_id") == cap_id_str)
+
     # 4. High early bounce / slow hook -> edit_grammar.json + style_dna.json narrative_logic
     hook_findings = (grouped.get("D_HIGH_EARLY_BOUNCE") or []) + (grouped.get("D_SLOW_HOOK_PATTERN") or [])
     if hook_findings:
@@ -382,7 +387,7 @@ def generate_profile_patch(
             cur_nl = dict(style_dna.get("narrative_logic") or {})
             cur_hook_style = cur_nl.get("hook_style")
             next_hook_style = "provocative_stat_punch" if cur_hook_style != "provocative_stat_punch" else "pain_point_question"
-            if isinstance(style_dna.get("narrative_logic"), dict):
+            if isinstance(style_dna.get("narrative_logic"), dict) and not already_applied_capture:
                 add_change(
                     "style_dna.json",
                     "narrative_logic.hook_style",
@@ -417,7 +422,7 @@ def generate_profile_patch(
         + (grouped.get("D_WEAK_MID_RETENTION") or [])
         + hook_findings
     )
-    if v1_mode and retention_findings:
+    if v1_mode and retention_findings and not already_applied_capture:
         cur_fx = _get_by_path(edit_grammar, "motion_fx_profile")
         if isinstance(cur_fx, dict):
             old_ratio = float(cur_fx.get("fx_density_ratio", 0.4))
@@ -471,60 +476,63 @@ def generate_profile_patch(
     if genes:
         if v1_mode:
             existing_vg = dict(channel_dna.get("viral_genes") or {})
-            prev_gen = int(existing_vg.get("generation", 0))
-            next_gen = prev_gen + 1
+            if not already_applied_capture:
+                prev_gen = int(existing_vg.get("generation", 0))
+                next_gen = prev_gen + 1
 
-            new_hooks = list(existing_vg.get("winning_hook_patterns") or [])
-            new_titles = list(existing_vg.get("winning_title_formulas") or [])
-            new_angles = list(existing_vg.get("proven_topic_angles") or [])
+                new_hooks = list(existing_vg.get("winning_hook_patterns") or [])
+                new_titles = list(existing_vg.get("winning_title_formulas") or [])
+                new_angles = list(existing_vg.get("proven_topic_angles") or [])
 
-            for g in genes[:8]:
-                gt = str(g.get("gene_type") or "")
-                wk = str(g.get("work_key") or "").strip()
-                ev = str(g.get("evidence") or "")
-                if "HOOK" in gt:
-                    hook_pat = f"复盘验证高留存开场：{wk}"[:120]
-                    if hook_pat not in new_hooks:
-                        new_hooks.append(hook_pat)
-                if "FAVORITE" in gt or "CTR" in gt:
-                    angle = wk[:80] if wk else "高转化实操"
-                    if angle not in new_angles:
-                        new_angles.append(angle)
-                if "CTR" in gt:
-                    tf = f"高点击标题结构（参考 {wk}）"[:120]
-                    if tf not in new_titles:
-                        new_titles.append(tf)
-                if "hook_type=" in ev:
-                    ht = ev.split("hook_type=", 1)[1].split(",", 1)[0].strip()[:80]
-                    if ht and ht not in new_hooks:
-                        new_hooks.append(ht)
+                for g in genes[:8]:
+                    gt = str(g.get("gene_type") or "")
+                    wk = str(g.get("work_key") or "").strip()
+                    ev = str(g.get("evidence") or "")
+                    if "HOOK" in gt:
+                        hook_pat = f"复盘验证高留存开场：{wk}"[:120]
+                        if hook_pat not in new_hooks:
+                            new_hooks.append(hook_pat)
+                    if "FAVORITE" in gt or "CTR" in gt:
+                        angle = wk[:80] if wk else "高转化实操"
+                        if angle not in new_angles:
+                            new_angles.append(angle)
+                    if "CTR" in gt:
+                        tf = f"高点击标题结构（参考 {wk}）"[:120]
+                        if tf not in new_titles:
+                            new_titles.append(tf)
+                    if "hook_type=" in ev:
+                        ht = ev.split("hook_type=", 1)[1].split(",", 1)[0].strip()[:80]
+                        if ht and ht not in new_hooks:
+                            new_hooks.append(ht)
 
-            # Expand effective fx range slightly upward when retention/hook fixes fired
-            cur_fx_ratio = float(_get_by_path(edit_grammar, "motion_fx_profile.fx_density_ratio") or 0.4)
-            target_fx = min(0.92, cur_fx_ratio + (0.18 if retention_findings else 0.0))
-            fx_range = [round(max(0.05, target_fx - 0.1), 2), round(min(0.95, target_fx + 0.1), 2)]
-            opt_dur = list(existing_vg.get("optimal_duration_sec") or [180, 420])
-            av_range = list(existing_vg.get("effective_avatar_ratio_range") or [0.0, 0.12])
+                # Expand effective fx range slightly upward when retention/hook fixes fired
+                raw_fx_ratio = _get_by_path(edit_grammar, "motion_fx_profile.fx_density_ratio")
+                cur_fx_ratio = 0.4 if raw_fx_ratio is None else float(raw_fx_ratio)
+                target_fx = min(0.92, cur_fx_ratio + (0.18 if retention_findings else 0.0))
+                fx_range = [round(max(0.05, target_fx - 0.1), 2), round(min(0.95, target_fx + 0.1), 2)]
+                opt_dur = list(existing_vg.get("optimal_duration_sec") or [180, 420])
+                av_range = list(existing_vg.get("effective_avatar_ratio_range") or [0.0, 0.12])
 
-            updated_vg = {
-                "generation": next_gen,
-                "winning_hook_patterns": new_hooks[:20],
-                "winning_title_formulas": new_titles[:20],
-                "proven_topic_angles": new_angles[:20],
-                "optimal_duration_sec": opt_dur,
-                "effective_fx_density_range": fx_range,
-                "effective_avatar_ratio_range": av_range,
-            }
-            add_change(
-                "channel_dna.json",
-                "viral_genes",
-                "set",
-                existing_vg or None,
-                updated_vg,
-                "high",
-                [f"{g['gene_type']}:{g['platform']}:{g['work_key']} ({g['evidence']})" for g in genes[:6]],
-                f"从高表现样本提炼个人爆款基因并进化至 generation={next_gen}，供下游选题/写稿/导演/质检消费",
-            )
+                updated_vg = {
+                    "generation": next_gen,
+                    "last_capture_id": cap_id_str or "latest",
+                    "winning_hook_patterns": new_hooks[:20],
+                    "winning_title_formulas": new_titles[:20],
+                    "proven_topic_angles": new_angles[:20],
+                    "optimal_duration_sec": opt_dur,
+                    "effective_fx_density_range": fx_range,
+                    "effective_avatar_ratio_range": av_range,
+                }
+                add_change(
+                    "channel_dna.json",
+                    "viral_genes",
+                    "set",
+                    existing_vg or None,
+                    updated_vg,
+                    "high",
+                    [f"{g['gene_type']}:{g['platform']}:{g['work_key']} ({g['evidence']})" for g in genes[:6]],
+                    f"从高表现样本提炼个人爆款基因并进化至 generation={next_gen}，供下游选题/写稿/导演/质检消费",
+                )
 
             existing_insights = list(style_dna.get("benchmark_insights") or [])
             if len(existing_insights) < 20:

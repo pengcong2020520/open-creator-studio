@@ -36,7 +36,7 @@
 
 | # | Skill | 类型 | CLI 入口 | 核心能力 |
 | --- | --- | --- | --- | --- |
-| 1 | [`creator-profile-coach`](./skills/creator-profile-coach/SKILL.md) | 教练 | `./engines/profile_coach/coach.sh` | 初始化档案、文稿提取语言特征、拆解吸收标杆方法论、安全导出/导入 `.zip` 风格包 |
+| 1 | [`creator-profile-coach`](./skills/creator-profile-coach/SKILL.md) | 教练 | `./engines/profile_coach/coach.sh` | 初始化档案、语言特征提取、内循环对话纠偏固化/回滚（`record-feedback` / `distill-preferences` / `apply-dna-patch` / `rollback-dna`）与公开包导入导出 |
 | 2 | [`creator-clone-mentor`](./skills/creator-clone-mentor/SKILL.md) | 教练 | `./engines/clone_mentor/mentor.sh` | L0/L1/L2 开拍检查单、行业专词提词卡、FFT 真实音频体检与 Drive 持久化 Colab 训练包 |
 | 3 | [`creator-growth-retro`](./skills/creator-growth-retro/SKILL.md) | 教练 | `./engines/growth_retro/retro.sh` | 0 爬虫 BYOD 数据入库、5 环节定量归因、迭代路谱与 Schema 校验安全回写 `public/` |
 | 4 | [`creator-topic-scout`](./skills/creator-topic-scout/SKILL.md) | 生产 | `./engines/topic_scout/scout.sh` | 多维可解释选题评分、重复饱和扣分、标题草案净化与 `topic_brief.json` 锁定 |

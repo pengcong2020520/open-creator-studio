@@ -174,49 +174,86 @@ def audit_dna_alignment(
     if shotlist is not None:
         checks_run.append("shotlist")
         sl_theme = shotlist.get("theme") or {}
-        if sl_theme.get("polarity") and sl_theme.get("polarity") != bv.get("polarity"):
+        if not sl_theme.get("polarity"):
+            add_drift("director", "theme.polarity", bv.get("polarity"), None, "待审 shotlist 缺失主题明暗极性字段")
+        elif sl_theme.get("polarity") != bv.get("polarity"):
             add_drift("director", "theme.polarity", bv.get("polarity"), sl_theme.get("polarity"), "主题明暗极性与作者 DNA 不符")
         sl_bg = (sl_theme.get("palette") or {}).get("bg")
         exp_bg = (bv.get("palette") or {}).get("bg")
-        if sl_bg and exp_bg and str(sl_bg).lower() != str(exp_bg).lower():
+        if exp_bg and not sl_bg:
+            add_drift("director", "theme.palette.bg", exp_bg, None, "待审 shotlist 缺失主背景色字段")
+        elif sl_bg and exp_bg and str(sl_bg).lower() != str(exp_bg).lower():
             add_drift("director", "theme.palette.bg", exp_bg, sl_bg, "主背景色与作者 DNA 不符")
         sl_fx = shotlist.get("motion_fx_profile") or {}
-        if expected_fx.get("fx_family") and sl_fx.get("fx_family") and sl_fx.get("fx_family") != expected_fx.get("fx_family"):
-            add_drift("director", "motion_fx_profile.fx_family", expected_fx.get("fx_family"), sl_fx.get("fx_family"), "动效风格家族发生串台漂移")
-        if expected_fx.get("transition_style") and sl_fx.get("transition_style") and sl_fx.get("transition_style") != expected_fx.get("transition_style"):
-            add_drift("director", "motion_fx_profile.transition_style", expected_fx.get("transition_style"), sl_fx.get("transition_style"), "转场语法与作者 DNA 不符")
-        if expected_fx.get("bgm_energy") and sl_fx.get("bgm_energy") and sl_fx.get("bgm_energy") != expected_fx.get("bgm_energy"):
-            add_drift("director", "motion_fx_profile.bgm_energy", expected_fx.get("bgm_energy"), sl_fx.get("bgm_energy"), "BGM 能量曲线与作者 DNA 不符")
-        if expected_fx.get("fx_density_ratio") is not None and shotlist.get("fx_ratio") is not None:
+        if expected_fx.get("fx_family"):
+            if not sl_fx.get("fx_family"):
+                add_drift("director", "motion_fx_profile.fx_family", expected_fx.get("fx_family"), None, "待审 shotlist 缺失 motion_fx_profile.fx_family")
+            elif sl_fx.get("fx_family") != expected_fx.get("fx_family"):
+                add_drift("director", "motion_fx_profile.fx_family", expected_fx.get("fx_family"), sl_fx.get("fx_family"), "动效风格家族发生串台漂移")
+        if expected_fx.get("transition_style"):
+            if not sl_fx.get("transition_style"):
+                add_drift("director", "motion_fx_profile.transition_style", expected_fx.get("transition_style"), None, "待审 shotlist 缺失转场语法")
+            elif sl_fx.get("transition_style") != expected_fx.get("transition_style"):
+                add_drift("director", "motion_fx_profile.transition_style", expected_fx.get("transition_style"), sl_fx.get("transition_style"), "转场语法与作者 DNA 不符")
+        if expected_fx.get("bgm_energy"):
+            if not sl_fx.get("bgm_energy"):
+                add_drift("director", "motion_fx_profile.bgm_energy", expected_fx.get("bgm_energy"), None, "待审 shotlist 缺失 BGM 能量字段")
+            elif sl_fx.get("bgm_energy") != expected_fx.get("bgm_energy"):
+                add_drift("director", "motion_fx_profile.bgm_energy", expected_fx.get("bgm_energy"), sl_fx.get("bgm_energy"), "BGM 能量曲线与作者 DNA 不符")
+        if expected_fx.get("fx_density_ratio") is not None:
             exp_r = float(expected_fx["fx_density_ratio"])
-            act_r = float(shotlist["fx_ratio"])
-            if abs(act_r - exp_r) > max_fx_ratio_drift:
-                add_drift("director", "fx_ratio", exp_r, act_r, f"实配动效比例 {act_r:.3f} 偏离 DNA 目标 {exp_r:.3f} 超过 ±{max_fx_ratio_drift:.2f}")
+            if shotlist.get("fx_ratio") is None:
+                add_drift("director", "fx_ratio", exp_r, None, "待审 shotlist 缺失实配动效比例 fx_ratio")
+            else:
+                act_r = float(shotlist["fx_ratio"])
+                if abs(act_r - exp_r) > max_fx_ratio_drift:
+                    add_drift("director", "fx_ratio", exp_r, act_r, f"实配动效比例 {act_r:.3f} 偏离 DNA 目标 {exp_r:.3f} 超过 ±{max_fx_ratio_drift:.2f}")
         sl_nl = shotlist.get("narrative_logic") or {}
-        if expected_nl.get("reasoning_pattern") and sl_nl.get("reasoning_pattern") and sl_nl.get("reasoning_pattern") != expected_nl.get("reasoning_pattern"):
-            add_drift("director", "narrative_logic.reasoning_pattern", expected_nl.get("reasoning_pattern"), sl_nl.get("reasoning_pattern"), "叙事推理模式与作者 DNA 不符")
-        if expected_ap.get("mode") == "none":
-            for s in (shotlist.get("shots") or []):
-                if s.get("avatar_role") not in (None, "none") or float(s.get("avatar_sec", 0.0)) > 0:
-                    add_drift("director", f"shots.{s.get('shot_id')}.avatar_role", "none", s.get("avatar_role"), "无出镜 DNA 档案误入出镜镜头")
-                    break
+        if expected_nl.get("reasoning_pattern"):
+            if not sl_nl.get("reasoning_pattern"):
+                add_drift("director", "narrative_logic.reasoning_pattern", expected_nl.get("reasoning_pattern"), None, "待审 shotlist 缺失叙事推理模式")
+            elif sl_nl.get("reasoning_pattern") != expected_nl.get("reasoning_pattern"):
+                add_drift("director", "narrative_logic.reasoning_pattern", expected_nl.get("reasoning_pattern"), sl_nl.get("reasoning_pattern"), "叙事推理模式与作者 DNA 不符")
+        for s in (shotlist.get("shots") or []):
+            s_role = s.get("avatar_role") or "none"
+            if expected_ap.get("mode") == "none" and (s_role != "none" or float(s.get("avatar_sec", 0.0)) > 0):
+                add_drift("director", f"shots.{s.get('shot_id')}.avatar_role", "none", s_role, "无出镜 DNA 档案误入出镜镜头")
+                break
+            if expected_ap.get("mode") == "circle_only" and s_role == "full_open":
+                add_drift("director", f"shots.{s.get('shot_id')}.avatar_role", "round_corner|none", s_role, "circle_only 模式严禁出现全屏开场 full_open")
+                break
+            if not expected_ap.get("silent_listen_enabled", False) and s_role == "silent_listen":
+                add_drift("director", f"shots.{s.get('shot_id')}.avatar_role", "none", s_role, "silent_listen_enabled=false 严禁出现静听出镜")
+                break
 
     if fx_plan is not None:
         checks_run.append("fx_plan")
         for key in ("fx_family", "highlight_style", "transition_style", "subtitle_motion", "bgm_energy"):
-            if expected_fx.get(key) and fx_plan.get(key) and fx_plan.get(key) != expected_fx.get(key):
-                add_drift("editing", f"fx_plan.{key}", expected_fx.get(key), fx_plan.get(key), f"动效清单 {key} 与作者 DNA 串台")
-        if expected_fx.get("fx_density_ratio") is not None and fx_plan.get("actual_fx_ratio") is not None:
+            if expected_fx.get(key):
+                if not fx_plan.get(key):
+                    add_drift("editing", f"fx_plan.{key}", expected_fx.get(key), None, f"动效清单缺失必填 DNA 字段 {key}")
+                elif fx_plan.get(key) != expected_fx.get(key):
+                    add_drift("editing", f"fx_plan.{key}", expected_fx.get(key), fx_plan.get(key), f"动效清单 {key} 与作者 DNA 串台")
+        if expected_fx.get("fx_density_ratio") is not None:
             exp_r = float(expected_fx["fx_density_ratio"])
-            act_r = float(fx_plan["actual_fx_ratio"])
-            if abs(act_r - exp_r) > max_fx_ratio_drift:
-                add_drift("editing", "fx_plan.actual_fx_ratio", exp_r, act_r, f"特效比例 {act_r:.3f} 偏离 DNA 目标 {exp_r:.3f}")
+            if fx_plan.get("actual_fx_ratio") is None:
+                add_drift("editing", "fx_plan.actual_fx_ratio", exp_r, None, "动效清单缺失 actual_fx_ratio")
+            else:
+                act_r = float(fx_plan["actual_fx_ratio"])
+                if abs(act_r - exp_r) > max_fx_ratio_drift:
+                    add_drift("editing", "fx_plan.actual_fx_ratio", exp_r, act_r, f"特效比例 {act_r:.3f} 偏离 DNA 目标 {exp_r:.3f}")
 
     if avatar_plan is not None:
         checks_run.append("avatar_plan")
         segs = list(avatar_plan.get("segments") or [])
         if expected_ap.get("mode") == "none" and segs:
             add_drift("avatar", "segments", 0, len(segs), "avatar_policy.mode == 'none' 禁止出现出镜片段")
+        for seg in segs:
+            s_role = str(seg.get("role") or "")
+            if expected_ap.get("mode") == "circle_only" and s_role == "full_open":
+                add_drift("avatar", f"segments.{seg.get('id', '?')}.role", "round_corner", s_role, "circle_only 模式严禁包含 full_open 片段")
+            if not expected_ap.get("silent_listen_enabled", False) and s_role == "silent_listen":
+                add_drift("avatar", f"segments.{seg.get('id', '?')}.role", "none", s_role, "silent_listen_enabled=false 严禁包含 silent_listen 片段")
         bs = avatar_plan.get("budget_summary") or {}
         if expected_ap.get("mode") != "none" and bs.get("actual_ratio") is not None:
             max_r = float(expected_ap.get("max_ratio", 0.15))
@@ -238,6 +275,16 @@ def audit_dna_alignment(
         checks_run.append("cover_spec")
         if expected_ap.get("mode") == "none" and bool(cover_spec.get("has_face", False)):
             add_drift("editing", "cover_spec.has_face", False, True, "无出镜 DNA 档案封面不得出现真人/人像")
+
+    if not checks_run:
+        drifts.append({
+            "code": "E_NO_ARTIFACTS_PROVIDED",
+            "stage": "audit",
+            "field": "artifacts",
+            "expected": ">=1 artifact JSON",
+            "actual": 0,
+            "detail": "至少传入一份待审产物（shotlist/fx-plan/avatar-plan/subtitle-qa/cover-spec）",
+        })
 
     report = {
         "ok": len(drifts) == 0,

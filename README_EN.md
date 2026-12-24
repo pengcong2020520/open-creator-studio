@@ -36,7 +36,7 @@ An open-source, **host-Agent-native, public/private-layered, zero-external-API-k
 
 | # | Skill | Group | CLI Entrypoint | Key Capabilities |
 | --- | --- | --- | --- | --- |
-| 1 | [`creator-profile-coach`](./skills/creator-profile-coach/SKILL.md) | Coach | `./engines/profile_coach/coach.sh` | Profile init, style extraction, structured methodology adoption, safe `.zip` export/import |
+| 1 | [`creator-profile-coach`](./skills/creator-profile-coach/SKILL.md) | Coach | `./engines/profile_coach/coach.sh` | Profile init, style extraction, inner-loop conversational preference evolution & rollback (`record-feedback` / `distill-preferences` / `apply-dna-patch` / `rollback-dna`), safe `.zip` packs |
 | 2 | [`creator-clone-mentor`](./skills/creator-clone-mentor/SKILL.md) | Coach | `./engines/clone_mentor/mentor.sh` | L0/L1/L2 preflight checklists, domain cue cards, real FFT audio audit & Drive-persistent Colab notebooks |
 | 3 | [`creator-growth-retro`](./skills/creator-growth-retro/SKILL.md) | Coach | `./engines/growth_retro/retro.sh` | Zero-crawler BYOD ingest, 5-funnel diagnosis, roadmap evolution & schema-validated `public/` patching |
 | 4 | [`creator-topic-scout`](./skills/creator-topic-scout/SKILL.md) | Production | `./engines/topic_scout/scout.sh` | Explainable topic scoring, saturation penalty, clean title drafts & `topic_brief.json` handoff |
@@ -84,8 +84,8 @@ Two anonymized benchmark public packs are included out of the box: `tech-warm-pa
 
 This runs:
 1. `python3 scripts/privacy_release_gate.py --root . --strict --json` (zero media/weights, zero crawlers via AST, image face check when images exist, and optional `--extra-blocklist-file`)
-2. All root unit & full 9-Skill end-to-end integration tests
-3. All 9 individual engine test suites plus `retro.sh security-check`
+2. All root unit & full 10-Skill end-to-end integration tests (including dual-engine DNA evolution)
+3. All 10 individual engine test suites plus `retro.sh security-check` (13 stages total)
 
 ## Roadmap & Baseline Reviews
 

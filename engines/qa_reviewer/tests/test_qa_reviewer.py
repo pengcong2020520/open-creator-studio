@@ -79,6 +79,38 @@ class TestQAReviewer(unittest.TestCase):
         self.assertIn("subtitle_qa.single_track_only", fields)
         self.assertIn("cover_spec.has_face", fields)
 
+    def test_audit_dna_blocks_empty_artifacts_missing_fields_and_circle_only_violations(self) -> None:
+        # Empty artifact call must fail loudly with E_NO_ARTIFACTS_PROVIDED
+        empty_rep = audit_dna_alignment(self.warm)
+        self.assertFalse(empty_rep["ok"])
+        self.assertEqual(empty_rep["drifts"][0]["code"], "E_NO_ARTIFACTS_PROVIDED")
+
+        # Missing DNA fields inside shotlist / fx_plan must raise E_DNA_DRIFT instead of passing silently
+        miss_rep = audit_dna_alignment(
+            self.warm,
+            shotlist={"shots": [{"shot_id": "S01", "avatar_role": "silent_listen"}]},
+            fx_plan={"shot_count": 1},
+        )
+        self.assertFalse(miss_rep["ok"])
+        miss_fields = {d["field"] for d in miss_rep["drifts"]}
+        self.assertIn("theme.polarity", miss_fields)
+        self.assertIn("motion_fx_profile.fx_family", miss_fields)
+        self.assertIn("fx_plan.fx_family", miss_fields)
+        self.assertIn("shots.S01.avatar_role", miss_fields)
+
+        # circle_only mode rejects full_open in avatar_plan
+        with tempfile.TemporaryDirectory() as tmp:
+            import json, shutil
+            cp = Path(tmp) / "p"
+            shutil.copytree(self.warm, cp)
+            eg_p = cp / "public/edit_grammar.json"
+            eg = json.loads(eg_p.read_text(encoding="utf-8"))
+            eg["avatar_policy"]["mode"] = "circle_only"
+            eg_p.write_text(json.dumps(eg, ensure_ascii=False, indent=2), encoding="utf-8")
+            co_rep = audit_dna_alignment(cp, avatar_plan={"segments": [{"id": "AV_01", "role": "full_open"}]})
+            self.assertFalse(co_rep["ok"])
+            self.assertTrue(any("full_open" in d["detail"] for d in co_rep["drifts"]))
+
     def test_verdict_pass_repair_and_circuit_breaker(self) -> None:
         v_pass = evaluate_verdict(
             {"reviews": [{"reviewer": "r1", "total_score": 94, "p0_count": 0}, {"reviewer": "r2", "total_score": 92, "p0_count": 0}]},

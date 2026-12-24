@@ -33,7 +33,20 @@ SCHEMA_BY_FILE = dict(PUBLIC_FILES)
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _PHONE_RE = re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)")
-_ABS_PATH_RE = re.compile(r"(?:/[A-Za-z0-9._-]+){3,}")
+# Cover 2-segment macOS/Linux user dirs (including Unicode/CJK usernames) & Windows drive paths
+_ABS_PATH_RE = re.compile(
+    r"(?:(?<![A-Za-z0-9_])/(?:Users|home|root|var/folders|tmp)/[^\s\"'<>|,，。；;]+)"
+    r"|(?:(?<![A-Za-z0-9_])/[A-Za-z0-9._\u4e00-\u9fff-]+(?:/[A-Za-z0-9._\u4e00-\u9fff-]+){2,})"
+    r"|(?:[A-Za-z]:[\\/][^\s\"'<>|,，。；;]+)",
+    re.IGNORECASE,
+)
+_REDACTED_PLACEHOLDER_RE = re.compile(r"<(?:PHONE|EMAIL|URL|PATH|REDACTED)>", re.IGNORECASE)
+_MEDIA_OR_WEIGHT_EXTS = (
+    ".mp4", ".mov", ".mkv", ".avi", ".webm",
+    ".wav", ".mp3", ".m4a", ".flac", ".aac",
+    ".pth", ".pt", ".ckpt", ".safetensors", ".onnx", ".npy", ".bin",
+)
+_SNAPSHOT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{2,80}$")
 
 DEFAULT_TARGETS: Dict[str, Tuple[str, str, str]] = {
     "avoid_phrase": ("style_dna.json", "deai_rules.banned_cliches", "append_unique"),
@@ -71,7 +84,56 @@ def _sanitize_text(text: str) -> str:
     out = _EMAIL_RE.sub("", out)
     out = _PHONE_RE.sub("", out)
     out = _ABS_PATH_RE.sub("", out)
+    out = _REDACTED_PLACEHOLDER_RE.sub("", out)
     return re.sub(r"\s{2,}", " ", out).strip()
+
+
+def _sanitize_value(val: Any) -> Any:
+    if isinstance(val, str):
+        return _sanitize_text(val)
+    if isinstance(val, list):
+        cleaned_list = []
+        for item in val:
+            c = _sanitize_value(item)
+            if isinstance(c, str) and not c:
+                continue
+            cleaned_list.append(c)
+        return cleaned_list
+    if isinstance(val, dict):
+        return {k: _sanitize_value(v) for k, v in val.items()}
+    return val
+
+
+def _assert_no_privacy_leak(obj: Any, path_label: str = "$") -> None:
+    """Hard guard matching growth_retro/patcher.py before writing anything into public/."""
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            kl = str(k).strip().lower()
+            if kl in {"private", "raw_audio", "face_embedding", "voice_weights", "api_key", "token", "secret"}:
+                raise ValueError(f"Forbidden privacy key {k!r} at {path_label}")
+            _assert_no_privacy_leak(v, f"{path_label}.{k}")
+    elif isinstance(obj, list):
+        for i, item in enumerate(obj):
+            _assert_no_privacy_leak(item, f"{path_label}[{i}]")
+    elif isinstance(obj, str):
+        s = obj.strip()
+        if not s:
+            return
+        if _PHONE_RE.search(s):
+            raise ValueError(f"Phone number detected in public DNA patch at {path_label}")
+        if _EMAIL_RE.search(s):
+            raise ValueError(f"Email address detected in public DNA patch at {path_label}")
+        if _URL_RE.search(s):
+            raise ValueError(f"URL detected in public DNA patch at {path_label}")
+        if _ABS_PATH_RE.search(s):
+            raise ValueError(f"Local absolute path detected in public DNA patch at {path_label}: {s!r}")
+        low = s.replace("\\", "/").lower()
+        base_no_q = low.split("?", 1)[0].split("#", 1)[0]
+        if "/private/" in base_no_q or base_no_q.startswith("private/"):
+            raise ValueError(f"private/ reference forbidden in public DNA patch at {path_label}: {s!r}")
+        for ext in _MEDIA_OR_WEIGHT_EXTS:
+            if base_no_q.endswith(ext):
+                raise ValueError(f"Media/weight reference ({ext}) forbidden in public DNA patch at {path_label}: {s!r}")
 
 
 def _atomic_write_text(path: Path, text: str) -> None:
@@ -203,6 +265,11 @@ def record_feedback(
         val = before.strip()
     if val is None and category == "prefer_phrase" and after:
         val = after.strip()
+    val = _sanitize_value(val)
+    if isinstance(val, list) and not val:
+        val = None
+    if isinstance(val, str) and not val:
+        val = None
 
     _, priv = _resolve_profile_roots(profile_dir)
     log_path = _feedback_log_path(priv)
@@ -233,18 +300,32 @@ def _extract_draft_diff_phrases(draft_text: str, final_text: str) -> Tuple[List[
     def split_clauses(t: str) -> List[str]:
         return [c.strip() for c in re.split(r"[。！？!?；;，,\n]+", re.sub(r"【[^】]*】", "", t)) if len(c.strip()) >= 2]
 
+    def _clean_phrase(raw: str) -> str:
+        # Reject phrases containing raw PII/URLs/paths or redaction placeholders entirely
+        if (
+            _PHONE_RE.search(raw)
+            or _EMAIL_RE.search(raw)
+            or _URL_RE.search(raw)
+            or _ABS_PATH_RE.search(raw)
+            or _REDACTED_PLACEHOLDER_RE.search(raw)
+        ):
+            return ""
+        return _sanitize_text(raw)
+
     d_seg = split_clauses(draft_text)
     f_seg = split_clauses(final_text)
     removed, added = [], []
     for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, d_seg, f_seg).get_opcodes():
         if tag in ("delete", "replace"):
             for s in d_seg[i1:i2]:
-                if 2 <= len(s) <= 16 and s not in f_seg and s not in removed:
-                    removed.append(s)
+                cs = _clean_phrase(s)
+                if cs and 2 <= len(cs) <= 16 and s not in f_seg and cs not in removed:
+                    removed.append(cs)
         if tag in ("insert", "replace"):
             for s in f_seg[j1:j2]:
-                if 2 <= len(s) <= 16 and s not in d_seg and s not in added:
-                    added.append(s)
+                cs = _clean_phrase(s)
+                if cs and 2 <= len(cs) <= 16 and s not in d_seg and cs not in added:
+                    added.append(cs)
     return removed[:8], added[:8]
 
 
@@ -323,7 +404,9 @@ def distill_preferences(
                     "text": _sanitize_text(aft_txt),
                 })
 
-    # Optional draft vs final rewrite diff
+    # Optional draft vs final rewrite diff (both sides required!)
+    if bool(draft_path) != bool(final_path):
+        raise ValueError("Provide both --draft and --final together for rewrite diff distillation.")
     if draft_path and final_path:
         removed, added = _extract_draft_diff_phrases(
             draft_path.read_text(encoding="utf-8"),
@@ -382,8 +465,9 @@ def apply_dna_patch(
     pub, priv = _resolve_profile_roots(profile_dir)
     patch = json.loads(patch_path.read_text(encoding="utf-8"))
     changes = list(patch.get("changes") or [])
-    if not changes:
-        return {"ok": True, "mode": "no_op", "changes_count": 0, "snapshot_id": None}
+    rag_cands = list(patch.get("rag_candidates") or [])
+    if not changes and not (append_rag and rag_cands):
+        return {"ok": True, "mode": "no_op", "changes_count": 0, "rag_chunks_added": 0, "snapshot_id": None}
 
     # Stage candidate public documents in memory FIRST (zero disk writes on validation failure!)
     staged: Dict[str, Dict[str, Any]] = {}
@@ -402,13 +486,17 @@ def apply_dna_patch(
         t_file = str(ch.get("target_file") or "")
         t_path = str(ch.get("target_path") or "")
         op = str(ch.get("operation") or "")
-        if t_file not in ALLOWED_PUBLIC_JSON or ".." in t_file or "/" in t_file:
+        if t_file not in ALLOWED_PUBLIC_JSON or ".." in t_file or "/" in t_file or "\\" in t_file:
             raise ValueError(f"Disallowed target_file in DNA patch: {t_file!r}")
         if t_file not in staged:
             raise FileNotFoundError(f"Missing public file for patch: {t_file}")
+        _assert_no_privacy_leak(ch.get("after"), f"{ch.get('id', '?')}.after")
         staged[t_file] = _apply_op_in_memory(staged[t_file], t_path, op, ch.get("after"))
         for fid in (ch.get("feedback_ids") or []):
             promoted_fb_ids.add(str(fid))
+    for rc in rag_cands:
+        if rc.get("feedback_id") and rc.get("feedback_id") != "script_diff":
+            promoted_fb_ids.add(str(rc["feedback_id"]))
 
     # Full schema + cross-field validation on staged candidate profile
     schema_errors: List[str] = []
@@ -447,30 +535,33 @@ def apply_dna_patch(
             "note": "Preview only; pass --confirm to snapshot and write.",
         }
 
-    # Snapshot public/ into private/dna_history/<snapshot_id>/
-    snap_id = f"snap_{dt.datetime.now().strftime('%Y%m%d_%H%M%S_%f')[:19]}"
-    snap_dir = _history_dir(priv) / snap_id
-    snap_dir.mkdir(parents=True, exist_ok=True)
-    for fname, raw in original_texts.items():
-        (snap_dir / fname).write_text(raw, encoding="utf-8")
-    (snap_dir / "snapshot_manifest.json").write_text(
-        json.dumps(
-            {
-                "snapshot_id": snap_id,
-                "created_at": dt.datetime.now(dt.timezone.utc).astimezone().isoformat(timespec="seconds"),
-                "files": sorted(original_texts.keys()),
-                "promoted_feedback_ids": sorted(promoted_fb_ids),
-            },
-            ensure_ascii=False,
-            indent=2,
+    # Snapshot public/ into private/dna_history/<snapshot_id>/ (collision-proof random suffix!)
+    snap_id = None
+    snap_dir = None
+    if modified_files:
+        snap_id = f"snap_{dt.datetime.now().strftime('%Y%m%d_%H%M%S_%f')}_{uuid.uuid4().hex[:6]}"
+        snap_dir = _history_dir(priv) / snap_id
+        snap_dir.mkdir(parents=True, exist_ok=False)
+        for fname, raw in original_texts.items():
+            (snap_dir / fname).write_text(raw, encoding="utf-8")
+        (snap_dir / "snapshot_manifest.json").write_text(
+            json.dumps(
+                {
+                    "snapshot_id": snap_id,
+                    "created_at": dt.datetime.now(dt.timezone.utc).astimezone().isoformat(timespec="seconds"),
+                    "files": sorted(original_texts.keys()),
+                    "promoted_feedback_ids": sorted(promoted_fb_ids),
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
         )
-        + "\n",
-        encoding="utf-8",
-    )
 
-    # Atomically commit modified public/*.json files
-    for fname in modified_files:
-        _atomic_write_text(pub / fname, json.dumps(staged[fname], ensure_ascii=False, indent=2) + "\n")
+        # Atomically commit modified public/*.json files
+        for fname in modified_files:
+            _atomic_write_text(pub / fname, json.dumps(staged[fname], ensure_ascii=False, indent=2) + "\n")
 
     # Mark promoted records in private/feedback/feedback_log.jsonl
     log_path = _feedback_log_path(priv)
@@ -479,46 +570,46 @@ def apply_dna_patch(
         for e in all_entries:
             if str(e.get("feedback_id")) in promoted_fb_ids:
                 e["status"] = "promoted"
-                e["promoted_snapshot_id"] = snap_id
+                if snap_id is not None:
+                    e["promoted_snapshot_id"] = snap_id
         _write_feedback_entries(log_path, all_entries)
 
     # Optionally append sanitized user-approved `after` sentences to private/corpus/rag_chunks.jsonl
     rag_added = 0
-    if append_rag:
-        rag_cands = list(patch.get("rag_candidates") or [])
-        if rag_cands:
-            rag_fp = _rag_chunks_path(priv)
-            existing_lines = rag_fp.read_text(encoding="utf-8").splitlines() if rag_fp.exists() else []
-            existing_texts = set()
-            for ln in existing_lines:
-                if ln.strip():
-                    try:
-                        existing_texts.add(str(json.loads(ln).get("text") or "").strip())
-                    except Exception:
-                        pass
-            new_lines = list(existing_lines)
-            for idx, cand in enumerate(rag_cands, start=1):
-                txt = _sanitize_text(str(cand.get("text") or ""))
-                if not txt or txt in existing_texts:
-                    continue
-                chunk = {
-                    "chunk_id": f"fb_rag_{snap_id}_{idx:02d}",
-                    "text": txt,
-                    "category": str(cand.get("category") or "prefer_phrase"),
-                    "tags": ["conversational_feedback", "promoted_dna"],
-                    "source_feedback_id": str(cand.get("feedback_id") or ""),
-                }
-                new_lines.append(json.dumps(chunk, ensure_ascii=False))
-                existing_texts.add(txt)
-                rag_added += 1
-            if rag_added > 0:
-                _atomic_write_text(rag_fp, "\n".join(new_lines) + "\n")
+    if append_rag and rag_cands:
+        rag_fp = _rag_chunks_path(priv)
+        existing_lines = rag_fp.read_text(encoding="utf-8").splitlines() if rag_fp.exists() else []
+        existing_texts = set()
+        for ln in existing_lines:
+            if ln.strip():
+                try:
+                    existing_texts.add(str(json.loads(ln).get("text") or "").strip())
+                except Exception:
+                    pass
+        new_lines = list(existing_lines)
+        rag_tag = snap_id or f"rag_{uuid.uuid4().hex[:6]}"
+        for idx, cand in enumerate(rag_cands, start=1):
+            txt = _sanitize_text(str(cand.get("text") or ""))
+            if not txt or txt in existing_texts:
+                continue
+            chunk = {
+                "chunk_id": f"fb_rag_{rag_tag}_{idx:02d}",
+                "text": txt,
+                "category": str(cand.get("category") or "prefer_phrase"),
+                "tags": ["conversational_feedback", "promoted_dna"],
+                "source_feedback_id": str(cand.get("feedback_id") or ""),
+            }
+            new_lines.append(json.dumps(chunk, ensure_ascii=False))
+            existing_texts.add(txt)
+            rag_added += 1
+        if rag_added > 0:
+            _atomic_write_text(rag_fp, "\n".join(new_lines) + "\n")
 
     return {
         "ok": True,
         "mode": "applied",
         "snapshot_id": snap_id,
-        "snapshot_dir": str(snap_dir),
+        "snapshot_dir": str(snap_dir) if snap_dir is not None else None,
         "modified_files": modified_files,
         "promoted_feedback_count": len(promoted_fb_ids),
         "rag_chunks_added": rag_added,
@@ -527,39 +618,60 @@ def apply_dna_patch(
 
 
 def rollback_dna(profile_dir: Path, snapshot: str) -> Dict[str, Any]:
-    """Atomically restore public/*.json from a snapshot in private/dna_history/ and re-validate."""
+    """Atomically restore public/*.json strictly from a snapshot ID inside private/dna_history/."""
     pub, priv = _resolve_profile_roots(profile_dir)
-    cand = Path(snapshot)
-    if not cand.is_dir():
-        cand = _history_dir(priv) / snapshot
-    if cand.is_symlink() or not cand.is_dir():
-        raise FileNotFoundError(f"Snapshot directory not found: {snapshot}")
+    if (
+        not snapshot
+        or "/" in snapshot
+        or "\\" in snapshot
+        or ".." in snapshot
+        or Path(snapshot).is_absolute()
+        or not _SNAPSHOT_ID_RE.match(snapshot)
+    ):
+        raise ValueError(f"Invalid snapshot ID (must be a plain ID inside private/dna_history/): {snapshot!r}")
 
-    restored: List[str] = []
-    # Validate snapshot files first before overwriting public/
-    staged_docs: Dict[str, Dict[str, Any]] = {}
-    raw_by_name: Dict[str, str] = {}
+    hist_root = _history_dir(priv).resolve()
+    raw_cand = _history_dir(priv) / snapshot
+    if raw_cand.is_symlink():
+        raise ValueError(f"Symlink snapshot forbidden: {snapshot!r}")
+    cand = raw_cand.resolve()
+    if cand.parent != hist_root or not cand.is_dir():
+        raise FileNotFoundError(f"Snapshot directory not found inside private/dna_history/: {snapshot!r}")
+
+    # Load all existing public/ JSON docs + overlay snapshot JSONs IN MEMORY FIRST (zero partial writes!)
+    merged_docs: Dict[str, Dict[str, Any]] = {}
+    restore_raw: Dict[str, str] = {}
     for fname in sorted(ALLOWED_PUBLIC_JSON):
+        pub_fp = pub / fname
+        if pub_fp.is_symlink():
+            raise ValueError(f"Symlink target forbidden in public/: {pub_fp.name}")
         sf = cand / fname
         if sf.exists():
             if sf.is_symlink():
-                raise ValueError(f"Symlink forbidden in snapshot: {sf}")
+                raise ValueError(f"Symlink forbidden in snapshot: {sf.name}")
             raw = sf.read_text(encoding="utf-8")
-            raw_by_name[fname] = raw
-            staged_docs[fname] = json.loads(raw)
+            restore_raw[fname] = raw
+            merged_docs[fname] = json.loads(raw)
+        elif pub_fp.exists():
+            merged_docs[fname] = json.loads(pub_fp.read_text(encoding="utf-8"))
 
-    if not raw_by_name:
-        raise ValueError(f"Snapshot contains no creator-dna/v1 JSON files: {cand}")
+    if not restore_raw:
+        raise ValueError(f"Snapshot contains no creator-dna/v1 JSON files: {cand.name}")
 
+    # Full 6-file schema + cross-field validation BEFORE writing a single byte!
     errs: List[str] = []
-    for fname, doc in staged_docs.items():
-        for e in validate_document(doc, SCHEMA_BY_FILE[fname]):
+    for fname, _ in PUBLIC_FILES:
+        if fname not in merged_docs:
+            errs.append(f"{fname}: missing required public file after rollback merge")
+            continue
+        for e in validate_document(merged_docs[fname], SCHEMA_BY_FILE[fname]):
             errs.append(f"{fname}: {e}")
-    errs.extend(validate_cross_fields(staged_docs))
+    errs.extend(validate_cross_fields(merged_docs))
     if errs:
-        raise ValueError(f"Snapshot failed schema validation: {errs}")
+        raise ValueError(f"Rollback aborted (no files written): {errs}")
 
-    for fname, raw in raw_by_name.items():
+    restored: List[str] = []
+    for fname, raw in restore_raw.items():
         _atomic_write_text(pub / fname, raw)
         restored.append(fname)
 
