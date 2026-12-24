@@ -1,0 +1,245 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 724" width="1120" height="724">
+  <defs>
+    <style>
+      .hdr-title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-weight: 700; font-size: 18px; fill: #292524; }
+      .hdr-sub { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-weight: 500; font-size: 12.5px; fill: #78716C; }
+      .tier-title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-weight: 700; font-size: 14px; }
+      .tier-tag { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-weight: 600; font-size: 11px; }
+      .sub-title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-weight: 700; font-size: 13px; }
+      .sub-desc { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-weight: 500; font-size: 11.5px; fill: #57534E; }
+      .sub-list { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-weight: 400; font-size: 11.5px; fill: #44403C; }
+      .item-title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-weight: 700; font-size: 13px; }
+      .item-sub { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-weight: 500; font-size: 11.2px; }
+      .item-sub-muted { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-weight: 400; font-size: 10.6px; }
+      .badge-num { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-weight: 700; font-size: 12px; }
+      .qa-pill-text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-weight: 600; font-size: 12px; }
+      .loop-title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-weight: 700; font-size: 12.5px; }
+      .loop-desc { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-weight: 500; font-size: 11.2px; fill: #44403C; }
+      .rail-label { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-weight: 700; font-size: 11px; }
+      .gap-label { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-weight: 600; font-size: 10.8px; fill: #78716C; }
+    </style>
+    <filter id="card-shadow" x="-3%" y="-5%" width="106%" height="114%" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="2.5" flood-color="#292524" flood-opacity="0.06"/>
+    </filter>
+    <filter id="band-shadow" x="-2%" y="-3%" width="104%" height="108%" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#292524" flood-opacity="0.045"/>
+    </filter>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 8.5 5 L 0 8.8 z" fill="#A8A29E"/>
+    </marker>
+    <marker id="arr-orange" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 8.5 5 L 0 8.8 z" fill="#C25E28"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 8.5 5 L 0 8.8 z" fill="#1D4ED8"/>
+    </marker>
+    <marker id="arr-emerald" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 8.5 5 L 0 8.8 z" fill="#047857"/>
+    </marker>
+  </defs>
+
+  <!-- Explicit warm-paper canvas base for both GitHub Light and Dark modes -->
+  <rect x="1" y="1" width="1118" height="722" rx="16" fill="#FAF8F4" stroke="#E5DDD0" stroke-width="1.5"/>
+
+  <!-- Top Header Bar -->
+  <g transform="translate(0, 0)">
+    <rect x="1" y="1" width="1118" height="62" rx="16" fill="#FFFFFF"/>
+    <rect x="1" y="42" width="1118" height="21" fill="#FFFFFF"/>
+    <line x1="1" y1="62" x2="1119" y2="62" stroke="#E5DDD0" stroke-width="1"/>
+    <rect x="28" y="20" width="6" height="22" rx="3" fill="#C25E28"/>
+    <text x="44" y="37" class="hdr-title">Open Creator Studio · Self-Evolving Architecture</text>
+    <text x="1092" y="36" text-anchor="end" class="hdr-sub">One Creator Style Profile · 10 Coordinated Skills · Strict Privacy Split</text>
+  </g>
+
+  <!-- TIER 1: Personal Style Archive Base -->
+  <g transform="translate(76, 76)">
+    <rect x="0" y="0" width="968" height="148" rx="14" fill="#FFF7ED" stroke="#F0C7A1" stroke-width="1.5" filter="url(#band-shadow)"/>
+    <text x="20" y="29" class="tier-title" fill="#9A3412">Personal Style Profile Base (Shared by Every Module)</text>
+    <rect x="760" y="12" width="188" height="24" rx="12" fill="#FFEDD5" stroke="#FDBA74" stroke-width="1"/>
+    <text x="854" y="28" text-anchor="middle" class="tier-tag" fill="#C25E28">Public / Private Split</text>
+
+    <!-- Left Split Box: Public Style Config -->
+    <g transform="translate(18, 48)">
+      <rect x="0" y="0" width="456" height="84" rx="10" fill="#FFFFFF" stroke="#FDBA74" stroke-width="1.2" filter="url(#card-shadow)"/>
+      <g transform="translate(24, 26)"><circle cx="0" cy="0" r="8.5" fill="none" stroke="#C25E28" stroke-width="1.6"/><ellipse cx="0" cy="0" rx="4.1" ry="8.5" fill="none" stroke="#C25E28" stroke-width="1.3"/><line x1="-8.5" y1="0" x2="8.5" y2="0" stroke="#C25E28" stroke-width="1.3"/></g>
+      <text x="40" y="30" class="sub-title" fill="#9A3412">Public Style Config</text>
+      <text x="442" y="29" text-anchor="end" class="tier-tag" fill="#C25E28">Shareable · Exportable</text>
+      <line x1="14" y1="43" x2="442" y2="43" stroke="#F5EFE6" stroke-width="1"/>
+      <text x="16" y="65" class="sub-list">Voice habits · Visual theme · Edit &amp; motion rules · Viral patterns</text>
+    </g>
+
+    <!-- Right Split Box: Private Local Assets -->
+    <g transform="translate(494, 48)">
+      <rect x="0" y="0" width="456" height="84" rx="10" fill="#FFFFFF" stroke="#D6D3D1" stroke-width="1.2" filter="url(#card-shadow)"/>
+      <g transform="translate(24, 24)"><rect x="-6.5" y="-1" width="13" height="9.5" rx="2.2" fill="none" stroke="#57534E" stroke-width="1.6"/><path d="M -4 -1 V -4.5 A 4 4 0 0 1 4 -4.5 V -1" fill="none" stroke="#57534E" stroke-width="1.6"/><circle cx="0" cy="3.8" r="1.3" fill="#57534E"/></g>
+      <text x="40" y="30" class="sub-title" fill="#292524">Private Local Assets</text>
+      <text x="442" y="29" text-anchor="end" class="tier-tag" fill="#57534E">Local only · Never uploaded</text>
+      <line x1="14" y1="43" x2="442" y2="43" stroke="#EFECE7" stroke-width="1"/>
+      <text x="16" y="65" class="sub-list">Raw voice clips · Avatar footage · Past scripts · Analytics data</text>
+    </g>
+  </g>
+
+  <!-- Downward connectors from Tier 1 to Tier 2 -->
+  <line x1="236.0" y1="226" x2="236.0" y2="251" stroke="#1D4ED8" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+  <line x1="734.0" y1="226" x2="734.0" y2="251" stroke="#C25E28" stroke-width="1.8" marker-end="url(#arr-orange)"/>
+  <text x="248.0" y="244" class="gap-label">Reads profile &amp; boundaries</text>
+  <text x="746.0" y="244" class="gap-label">Adapts every step to creator style</text>
+
+  <!-- TIER 2 LEFT: 3 Coaches -->
+  <g transform="translate(76, 256)">
+    <rect x="0" y="0" width="320" height="254" rx="14" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1.5" filter="url(#band-shadow)"/>
+    <text x="18" y="30" class="tier-title" fill="#1E40AF">3 Coaches &amp; Growth Loop</text>
+    <text x="304" y="29" text-anchor="end" class="tier-tag" fill="#2563EB">Setup · Retro</text>
+    
+      <g transform="translate(16, 48)">
+        <rect x="0" y="0" width="288" height="56" rx="9" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.2" filter="url(#card-shadow)"/>
+        <rect x="12" y="15" width="26" height="26" rx="7" fill="#DBEAFE"/>
+        <text x="25" y="33" text-anchor="middle" class="badge-num" fill="#1D4ED8">1</text>
+        <text x="48" y="26" class="item-title" fill="#1E3A8A">Profile Coach</text>
+        <text x="48" y="45" class="item-sub" fill="#475569">Extract habits · Switch packs</text>
+      </g>
+      <g transform="translate(16, 116)">
+        <rect x="0" y="0" width="288" height="56" rx="9" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.2" filter="url(#card-shadow)"/>
+        <rect x="12" y="15" width="26" height="26" rx="7" fill="#DBEAFE"/>
+        <text x="25" y="33" text-anchor="middle" class="badge-num" fill="#1D4ED8">2</text>
+        <text x="48" y="26" class="item-title" fill="#1E3A8A">Clone Mentor</text>
+        <text x="48" y="45" class="item-sub" fill="#475569">Checklists · Audio health · Pack</text>
+      </g>
+      <g transform="translate(16, 184)">
+        <rect x="0" y="0" width="288" height="56" rx="9" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.2" filter="url(#card-shadow)"/>
+        <rect x="12" y="15" width="26" height="26" rx="7" fill="#DBEAFE"/>
+        <text x="25" y="33" text-anchor="middle" class="badge-num" fill="#1D4ED8">3</text>
+        <text x="48" y="26" class="item-title" fill="#1E3A8A">Growth Retro</text>
+        <text x="48" y="45" class="item-sub" fill="#475569">Ingest stats · Funnel · Learn</text>
+      </g>
+  </g>
+
+  <!-- Horizontal handoff arrow from Coaches to Pipeline -->
+  <line x1="399" y1="383.0" x2="419" y2="383.0" stroke="#A8A29E" stroke-width="1.8" marker-end="url(#arr-slate)"/>
+
+  <!-- TIER 2 RIGHT: 6-Step Daily Production Pipeline -->
+  <g transform="translate(424, 256)">
+    <rect x="0" y="0" width="620" height="254" rx="14" fill="#FFF7ED" stroke="#FED7AA" stroke-width="1.5" filter="url(#band-shadow)"/>
+    <text x="20" y="30" class="tier-title" fill="#9A3412">6-Step Daily Production Pipeline</text>
+    <text x="602" y="29" text-anchor="end" class="tier-tag" fill="#C25E28">Topic to Dual Masters</text>
+    
+      <g transform="translate(18, 54)">
+        <rect x="0" y="0" width="180" height="78" rx="10" fill="#FFFFFF" stroke="#FED7AA" stroke-width="1.2" filter="url(#card-shadow)"/>
+        <rect x="12" y="12" width="24" height="22" rx="6" fill="#FFEDD5"/>
+        <text x="24" y="27" text-anchor="middle" class="badge-num" fill="#C25E28">4</text>
+        <text x="43" y="28" class="item-title" fill="#7C2D12">Topic Scout</text>
+        <text x="12" y="51" class="item-sub" fill="#57534E">Scores timely ideas</text>
+        <text x="12" y="67" class="item-sub-muted" fill="#78716C">Avoids repeat topics</text>
+      </g>
+      <g transform="translate(220, 54)">
+        <rect x="0" y="0" width="180" height="78" rx="10" fill="#FFFFFF" stroke="#FED7AA" stroke-width="1.2" filter="url(#card-shadow)"/>
+        <rect x="12" y="12" width="24" height="22" rx="6" fill="#FFEDD5"/>
+        <text x="24" y="27" text-anchor="middle" class="badge-num" fill="#C25E28">5</text>
+        <text x="43" y="28" class="item-title" fill="#7C2D12">Script Style</text>
+        <text x="12" y="51" class="item-sub" fill="#57534E">Recalls your phrasing</text>
+        <text x="12" y="67" class="item-sub-muted" fill="#78716C">Removes stiff phrasing</text>
+      </g>
+      <g transform="translate(422, 54)">
+        <rect x="0" y="0" width="180" height="78" rx="10" fill="#FFFFFF" stroke="#FED7AA" stroke-width="1.2" filter="url(#card-shadow)"/>
+        <rect x="12" y="12" width="24" height="22" rx="6" fill="#FFEDD5"/>
+        <text x="24" y="27" text-anchor="middle" class="badge-num" fill="#C25E28">6</text>
+        <text x="43" y="28" class="item-title" fill="#7C2D12">Voice Synthesis</text>
+        <text x="12" y="51" class="item-sub" fill="#57534E">Checks names &amp; pacing</text>
+        <text x="12" y="67" class="item-sub-muted" fill="#78716C">Natural breath stitching</text>
+      </g>
+      <g transform="translate(18, 160)">
+        <rect x="0" y="0" width="180" height="78" rx="10" fill="#FFFFFF" stroke="#FED7AA" stroke-width="1.2" filter="url(#card-shadow)"/>
+        <rect x="12" y="12" width="24" height="22" rx="6" fill="#FFEDD5"/>
+        <text x="24" y="27" text-anchor="middle" class="badge-num" fill="#C25E28">7</text>
+        <text x="43" y="28" class="item-title" fill="#7C2D12">Video Director</text>
+        <text x="12" y="51" class="item-sub" fill="#57534E">Plans shots &amp; motion</text>
+        <text x="12" y="67" class="item-sub-muted" fill="#78716C">Offline visual storyboard</text>
+      </g>
+      <g transform="translate(220, 160)">
+        <rect x="0" y="0" width="180" height="78" rx="10" fill="#FFFFFF" stroke="#FED7AA" stroke-width="1.2" filter="url(#card-shadow)"/>
+        <rect x="12" y="12" width="24" height="22" rx="6" fill="#FFEDD5"/>
+        <text x="24" y="27" text-anchor="middle" class="badge-num" fill="#C25E28">8</text>
+        <text x="43" y="28" class="item-title" fill="#7C2D12">Digital Avatar</text>
+        <text x="12" y="51" class="item-sub" fill="#57534E">Subtle cameo planning</text>
+        <text x="12" y="67" class="item-sub-muted" fill="#78716C">Lip-sync &amp; quality checks</text>
+      </g>
+      <g transform="translate(422, 160)">
+        <rect x="0" y="0" width="180" height="78" rx="10" fill="#FFFFFF" stroke="#FED7AA" stroke-width="1.2" filter="url(#card-shadow)"/>
+        <rect x="12" y="12" width="24" height="22" rx="6" fill="#FFEDD5"/>
+        <text x="24" y="27" text-anchor="middle" class="badge-num" fill="#C25E28">9</text>
+        <text x="43" y="28" class="item-title" fill="#7C2D12">Video Editing</text>
+        <text x="12" y="51" class="item-sub" fill="#57534E">Motion, captions &amp; covers</text>
+        <text x="12" y="67" class="item-sub-muted" fill="#78716C">Clean &amp; scored masters</text>
+      </g>
+    <line x1="201" y1="93.0" x2="217" y2="93.0" stroke="#C25E28" stroke-width="1.8" marker-end="url(#arr-orange)"/><line x1="403" y1="93.0" x2="419" y2="93.0" stroke="#C25E28" stroke-width="1.8" marker-end="url(#arr-orange)"/><line x1="201" y1="199.0" x2="217" y2="199.0" stroke="#C25E28" stroke-width="1.8" marker-end="url(#arr-orange)"/><line x1="403" y1="199.0" x2="419" y2="199.0" stroke="#C25E28" stroke-width="1.8" marker-end="url(#arr-orange)"/>
+    <path d="M 512.0 134 V 140.0 Q 512.0 146.0 506.0 146.0 H 114.0 Q 108.0 146.0 108.0 152.0 V 156" fill="none" stroke="#C25E28" stroke-width="1.7" stroke-dasharray="5 3" marker-end="url(#arr-orange)"/>
+  </g>
+
+  <!-- Bidirectional QA connectors between Tier 2 and Tier 3 -->
+  <line x1="236.0" y1="515" x2="236.0" y2="533" stroke="#047857" stroke-width="1.8" marker-start="url(#arr-emerald)" marker-end="url(#arr-emerald)"/>
+  <line x1="734.0" y1="515" x2="734.0" y2="533" stroke="#047857" stroke-width="1.8" marker-start="url(#arr-emerald)" marker-end="url(#arr-emerald)"/>
+  <text x="248.0" y="528" class="gap-label">Audit &amp; targeted repair</text>
+  <text x="746.0" y="528" class="gap-label">Audit &amp; targeted repair</text>
+
+  <!-- TIER 3: Cross-Stage Independent QA Reviewer -->
+  <g transform="translate(76, 538)">
+    <rect x="0" y="0" width="968" height="86" rx="14" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1.5" filter="url(#band-shadow)"/>
+    <g transform="translate(28, 22)"><path d="M 0 -10 L 8.5 -6.5 V 1.5 C 8.5 6.5 4.5 9.5 0 11 C -4.5 9.5 -8.5 6.5 -8.5 1.5 V -6.5 Z" fill="#D1FAE5" stroke="#047857" stroke-width="1.7" stroke-linejoin="round"/><path d="M -3.5 0.5 L -1 3 L 4 -2.5" fill="none" stroke="#047857" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></g>
+    <text x="46" y="27" class="tier-title" fill="#065F46">Skill #10 · Cross-Stage Independent QA Reviewer</text>
+    <text x="950" y="26" text-anchor="end" class="tier-tag" fill="#047857">Author-Specific Rubric · 3-Round Breaker</text>
+    
+      <g transform="translate(18, 40)">
+        <rect x="0" y="0" width="300" height="32" rx="7" fill="#FFFFFF" stroke="#A7F3D0" stroke-width="1.1"/>
+        <circle cx="16" cy="16" r="4" fill="#059669"/>
+        <text x="28" y="20.5" class="qa-pill-text" fill="#065F46">Keeps tone &amp; style on-brand</text>
+      </g>
+      <g transform="translate(334, 40)">
+        <rect x="0" y="0" width="300" height="32" rx="7" fill="#FFFFFF" stroke="#A7F3D0" stroke-width="1.1"/>
+        <circle cx="16" cy="16" r="4" fill="#059669"/>
+        <text x="28" y="20.5" class="qa-pill-text" fill="#065F46">Checks audio, captions &amp; motion</text>
+      </g>
+      <g transform="translate(650, 40)">
+        <rect x="0" y="0" width="300" height="32" rx="7" fill="#FFFFFF" stroke="#A7F3D0" stroke-width="1.1"/>
+        <circle cx="16" cy="16" r="4" fill="#059669"/>
+        <text x="28" y="20.5" class="qa-pill-text" fill="#065F46">Auto-flags issues for repair</text>
+      </g>
+  </g>
+
+  <!-- Downward ticks into Flywheel Strip -->
+  <line x1="313.0" y1="626" x2="313.0" y2="640" stroke="#1D4ED8" stroke-width="1.5" stroke-dasharray="3 2" marker-end="url(#arr-blue)"/>
+  <line x1="807.0" y1="626" x2="807.0" y2="640" stroke="#C25E28" stroke-width="1.5" stroke-dasharray="3 2" marker-end="url(#arr-orange)"/>
+
+  <!-- TIER 4: Dual-Engine Self-Evolution Flywheel Cards -->
+  <g transform="translate(76, 644)">
+    <!-- Inner Loop Card -->
+    <rect x="0" y="0" width="474" height="58" rx="12" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.4" filter="url(#card-shadow)"/>
+    <g transform="translate(24, 29)"><path d="M -6.5 -2 A 7 7 0 0 1 5.5 -4.5" fill="none" stroke="#1D4ED8" stroke-width="1.7" stroke-linecap="round"/><path d="M 3.2 -7.2 L 6.3 -4.2 L 2.9 -2.3" fill="none" stroke="#1D4ED8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M 6.5 2 A 7 7 0 0 1 -5.5 4.5" fill="none" stroke="#1D4ED8" stroke-width="1.7" stroke-linecap="round"/><path d="M -3.2 7.2 L -6.3 4.2 L -2.9 2.3" fill="none" stroke="#1D4ED8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></g>
+    <text x="42" y="24" class="loop-title" fill="#1E40AF">Inner Loop · Chat Feedback</text>
+    <text x="42" y="44" class="loop-desc">Edits &amp; preferences from daily chat → Saved to profile so it sounds like you</text>
+
+    <!-- Outer Loop Card -->
+    <g transform="translate(494, 0)">
+      <rect x="0" y="0" width="474" height="58" rx="12" fill="#FFF7ED" stroke="#FDBA74" stroke-width="1.4" filter="url(#card-shadow)"/>
+      <g transform="translate(24, 29)"><path d="M -6.5 -2 A 7 7 0 0 1 5.5 -4.5" fill="none" stroke="#C25E28" stroke-width="1.7" stroke-linecap="round"/><path d="M 3.2 -7.2 L 6.3 -4.2 L 2.9 -2.3" fill="none" stroke="#C25E28" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M 6.5 2 A 7 7 0 0 1 -5.5 4.5" fill="none" stroke="#C25E28" stroke-width="1.7" stroke-linecap="round"/><path d="M -3.2 7.2 L -6.3 4.2 L -2.9 2.3" fill="none" stroke="#C25E28" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></g>
+      <text x="42" y="24" class="loop-title" fill="#9A3412">Outer Loop · Live Retro</text>
+      <text x="42" y="44" class="loop-desc">Winning patterns from real stats → Guides next topics, scripts &amp; pacing</text>
+    </g>
+  </g>
+
+  <!-- Outer Flywheel Return Rails (no crossing lines, clean rounded elbows) -->
+  <!-- Left Rail: Inner Loop -> back to Tier 1 Public Style Profile -->
+  <path d="M 74 673.0 H 48 Q 34 673.0 34 659.0 V 164.0 Q 34 150.0 48 150.0 H 70"
+        fill="none" stroke="#1D4ED8" stroke-width="2.2" marker-end="url(#arr-blue)"/>
+  <g transform="translate(8, 366)">
+    <rect x="0" y="0" width="52" height="28" rx="14" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.2"/>
+    <text x="26" y="18" text-anchor="middle" class="rail-label" fill="#1D4ED8">Inner</text>
+  </g>
+
+  <!-- Right Rail: Outer Loop -> back to Tier 1 Archive -->
+  <path d="M 1046 673.0 H 1072 Q 1086 673.0 1086 659.0 V 164.0 Q 1086 150.0 1072 150.0 H 1050"
+        fill="none" stroke="#C25E28" stroke-width="2.2" marker-end="url(#arr-orange)"/>
+  <g transform="translate(1060, 366)">
+    <rect x="0" y="0" width="52" height="28" rx="14" fill="#FFF7ED" stroke="#FDBA74" stroke-width="1.2"/>
+    <text x="26" y="18" text-anchor="middle" class="rail-label" fill="#C25E28">Outer</text>
+  </g>
+</svg>
