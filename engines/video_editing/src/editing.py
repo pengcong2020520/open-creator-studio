@@ -7,6 +7,14 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from .fx_engine import (
+    compute_safe_zone,
+    load_shotcraft_library,
+    match_shotcraft_card,
+    select_local_recipe,
+    validate_canvas_spec,
+)
+
 FILLER_TOKENS: Tuple[str, ...] = (
     "就是说", "基本来说", "的一个", "进行一个", "然后呢", "在这样的场景", "呃", "呢", "嘛", "啊",
 )
@@ -243,13 +251,21 @@ def build_fx_plan(
     shotlist: Dict[str, Any],
     out_path: Optional[Path] = None,
     max_ratio_drift: float = 0.25,
+    shotcraft_lib: Optional[Path] = None,
+    canvas_width: int = 1920,
+    canvas_height: int = 1080,
 ) -> Dict[str, Any]:
-    """Generate DNA-driven per-shot motion/FX parameters and verify FX density budget."""
+    """Generate DNA-driven per-shot motion/FX recipes, Shotcraft matches, safe zones & density check."""
+    canvas_width, canvas_height = validate_canvas_spec(canvas_width, canvas_height)
     ctx = _load_profile(profile_dir)
     eg = ctx["edit_grammar"]
+    bv = ctx["brand_visual"]
+    polarity = str(bv.get("polarity") or "light")
     motion_fx = _resolve_motion_fx(eg)
     target_ratio = float(motion_fx["fx_density_ratio"])
     tag_map = dict(motion_fx.get("cue_tag_map") or {})
+    shotcraft_cards = load_shotcraft_library(shotcraft_lib) if shotcraft_lib is not None else []
+    used_sc_names: set = set()
 
     shots = list(shotlist.get("shots") or [])
     if not shots:
@@ -261,9 +277,35 @@ def build_fx_plan(
         sid = str(s.get("shot_id") or "")
         fx_tag = str(s.get("fx_tag") or "step")
         fx_enabled = bool(s.get("fx_enabled", False))
+        avatar_role = str(s.get("avatar_role") or "none")
+        has_avatar_circle = bool(s.get("has_avatar_circle", avatar_role == "round_corner"))
         if fx_enabled:
             fx_on_count += 1
-        recipe = str(s.get("fx_recipe") or (tag_map.get(fx_tag, "clean_hold") if fx_enabled else "none"))
+        recipe_hint = str(s.get("fx_recipe") or (tag_map.get(fx_tag, "clean_hold") if fx_enabled else "none"))
+        if fx_enabled:
+            local_rec = select_local_recipe(fx_tag, recipe_hint, motion_fx["fx_family"], polarity=polarity)
+            recipe_card_id = local_rec["recipe_card_id"]
+            sfx_cue = str(s.get("sfx_cue") or local_rec["sfx_cue"])
+            safe_zone = compute_safe_zone(
+                local_rec["box_norm"],
+                width=canvas_width,
+                height=canvas_height,
+                has_avatar_circle=has_avatar_circle,
+            )
+            sc_match = (
+                match_shotcraft_card(
+                    shotcraft_cards, fx_tag, recipe_card_id, motion_fx["fx_family"],
+                    polarity=polarity, used_names=used_sc_names,
+                )
+                if shotcraft_cards
+                else None
+            )
+        else:
+            recipe_card_id = "none"
+            sfx_cue = "none"
+            safe_zone = None
+            sc_match = None
+
         items.append({
             "shot_id": sid,
             "t_start": s.get("t_start", 0.0),
@@ -271,7 +313,12 @@ def build_fx_plan(
             "fx_tag": fx_tag,
             "fx_enabled": fx_enabled,
             "fx_family": motion_fx["fx_family"],
-            "fx_recipe": recipe if fx_enabled else "none",
+            "fx_recipe": recipe_hint if fx_enabled else "none",
+            "recipe_card_id": recipe_card_id,
+            "shotcraft_match": sc_match,
+            "sfx_cue": sfx_cue,
+            "has_avatar_circle": has_avatar_circle,
+            "safe_zone": safe_zone,
             "highlight_style": motion_fx["highlight_style"] if fx_enabled else "none",
             "transition": str(s.get("transition") or motion_fx["transition_style"]),
             "subtitle_motion": motion_fx["subtitle_motion"],
@@ -287,9 +334,11 @@ def build_fx_plan(
         )
 
     plan = {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "profile_id": ctx["profile"]["profile_id"],
         "fx_family": motion_fx["fx_family"],
+        "shotcraft_library_loaded": bool(shotcraft_cards),
+        "shotcraft_card_count": len(shotcraft_cards),
         "target_fx_density_ratio": target_ratio,
         "actual_fx_ratio": actual_ratio,
         "fx_ratio_drift": drift,

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -143,6 +144,7 @@ def audit_dna_alignment(
     avatar_plan: Optional[Dict[str, Any]] = None,
     subtitle_qa: Optional[Dict[str, Any]] = None,
     cover_spec: Optional[Dict[str, Any]] = None,
+    fx_insert_report: Optional[Dict[str, Any]] = None,
     max_fx_ratio_drift: float = 0.25,
     out_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
@@ -276,6 +278,107 @@ def audit_dna_alignment(
         if expected_ap.get("mode") == "none" and bool(cover_spec.get("has_face", False)):
             add_drift("editing", "cover_spec.has_face", False, True, "无出镜 DNA 档案封面不得出现真人/人像")
 
+    if fx_insert_report is not None:
+        checks_run.append("fx_insert_report")
+
+        def add_fx_err(code: str, field: str, expected: Any, actual: Any, detail: str) -> None:
+            drifts.append({
+                "code": code,
+                "stage": "editing",
+                "field": field,
+                "expected": expected,
+                "actual": actual,
+                "detail": detail,
+            })
+
+        def is_strict_int(v: Any) -> bool:
+            return isinstance(v, int) and not isinstance(v, bool)
+
+        def is_finite_num(v: Any) -> bool:
+            return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v))
+
+        schema_ok = True
+        if not isinstance(fx_insert_report, dict):
+            add_fx_err("E_FX_REPORT_INVALID", "fx_insert_report", "dict", type(fx_insert_report).__name__, "fx_insert_report 必须是 JSON 对象")
+            schema_ok = False
+        else:
+            req_bools = ("ok", "plan_only", "safe_zone_ok", "video_stream_ok")
+            req_ints = ("planned_count", "inserted_count")
+            req_strs = ("output_sha256", "profile_id")
+            for k in req_bools:
+                if k not in fx_insert_report or not isinstance(fx_insert_report[k], bool):
+                    add_fx_err("E_FX_REPORT_INVALID", f"fx_insert_report.{k}", "bool", repr(fx_insert_report.get(k)), f"必填布尔字段 {k} 缺失或类型错误")
+                    schema_ok = False
+            for k in req_ints:
+                if k not in fx_insert_report or not is_strict_int(fx_insert_report[k]):
+                    add_fx_err("E_FX_REPORT_INVALID", f"fx_insert_report.{k}", "int", repr(fx_insert_report.get(k)), f"必填整数字段 {k} 缺失或类型错误")
+                    schema_ok = False
+            for k in req_strs:
+                if k not in fx_insert_report or not isinstance(fx_insert_report[k], str):
+                    add_fx_err("E_FX_REPORT_INVALID", f"fx_insert_report.{k}", "str", repr(fx_insert_report.get(k)), f"必填字符串字段 {k} 缺失或类型错误")
+                    schema_ok = False
+            if "duration_diff_sec" not in fx_insert_report or not is_finite_num(fx_insert_report["duration_diff_sec"]):
+                add_fx_err("E_FX_REPORT_INVALID", "fx_insert_report.duration_diff_sec", "finite number", repr(fx_insert_report.get("duration_diff_sec")), "必填数值字段 duration_diff_sec 缺失或非有限数")
+                schema_ok = False
+
+        if schema_ok:
+            if fx_insert_report["plan_only"] is True:
+                add_fx_err("E_FX_PLAN_ONLY_NOT_EXECUTED", "fx_insert_report.plan_only", False, True, "仅生成方案未真正执行 ffmpeg 动效合成")
+            if fx_insert_report["ok"] is not True or fx_insert_report["video_stream_ok"] is not True:
+                add_fx_err(
+                    "E_FX_INSERT_FAILED",
+                    "fx_insert_report.ok/video_stream_ok",
+                    {"ok": True, "video_stream_ok": True},
+                    {"ok": fx_insert_report["ok"], "video_stream_ok": fx_insert_report["video_stream_ok"]},
+                    "动效插入合成报告标记失败或缺失合法视频流",
+                )
+            sha_val = fx_insert_report["output_sha256"].strip()
+            dur_diff = float(fx_insert_report["duration_diff_sec"])
+            if not sha_val or not math.isfinite(dur_diff) or dur_diff < 0.0 or dur_diff > 0.2:
+                add_fx_err(
+                    "E_FX_OUTPUT_INVALID",
+                    "fx_insert_report.output_sha256/duration_diff_sec",
+                    "non-empty sha256 & 0<=diff<=0.2",
+                    {"output_sha256": sha_val, "duration_diff_sec": dur_diff},
+                    "输出成片缺失 SHA-256 校验值或时长偏差越界",
+                )
+            if fx_insert_report["safe_zone_ok"] is not True or bool(fx_insert_report.get("safe_zone_violations")):
+                add_fx_err(
+                    "E_FX_SAFE_ZONE_VIOLATION",
+                    "fx_insert_report.safe_zone_ok",
+                    True,
+                    {"safe_zone_ok": fx_insert_report["safe_zone_ok"], "violations": fx_insert_report.get("safe_zone_violations")},
+                    "动效叠层坐标入侵底部单字幕安全带或左下圆窗安全区",
+                )
+            planned_cnt = int(fx_insert_report["planned_count"])
+            inserted_cnt = int(fx_insert_report["inserted_count"])
+            if planned_cnt < 0 or inserted_cnt < 0 or (planned_cnt > 0 and inserted_cnt < planned_cnt):
+                add_fx_err(
+                    "E_FX_NOT_INSERTED",
+                    "fx_insert_report.inserted_count",
+                    f">={planned_cnt} (non-negative)",
+                    {"planned_count": planned_cnt, "inserted_count": inserted_cnt},
+                    "动效已规划但实际插入数量不足或存在非法负数计数",
+                )
+            if fx_insert_report["profile_id"] != prof["profile_id"]:
+                add_fx_err(
+                    "E_FX_PROFILE_MISMATCH",
+                    "fx_insert_report.profile_id",
+                    prof["profile_id"],
+                    fx_insert_report["profile_id"],
+                    "动效合成报告的 profile_id 与当前作者 DNA 不匹配",
+                )
+            if fx_plan is not None:
+                expected_enabled = int(fx_plan.get("fx_enabled_count", 0))
+                if planned_cnt < expected_enabled:
+                    add_fx_err(
+                        "E_FX_PLAN_MISMATCH",
+                        "fx_insert_report.planned_count",
+                        f">={expected_enabled}",
+                        planned_cnt,
+                        "动效合成报告的 planned_count 少于 fx_plan.json 中的 fx_enabled_count",
+                    )
+
     if not checks_run:
         drifts.append({
             "code": "E_NO_ARTIFACTS_PROVIDED",
@@ -283,7 +386,7 @@ def audit_dna_alignment(
             "field": "artifacts",
             "expected": ">=1 artifact JSON",
             "actual": 0,
-            "detail": "至少传入一份待审产物（shotlist/fx-plan/avatar-plan/subtitle-qa/cover-spec）",
+            "detail": "至少传入一份待审产物（shotlist/fx-plan/avatar-plan/subtitle-qa/cover-spec/fx-insert-report）",
         })
 
     report = {

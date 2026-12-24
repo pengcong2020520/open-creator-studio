@@ -44,7 +44,7 @@ An open-source, **host-Agent-native, public/private-layered, zero-external-API-k
 | 6 | [`creator-voice-tts`](./skills/creator-voice-tts/SKILL.md) | Production | `./engines/voice_tts/voice.sh` | Boundary-safe lexicon, mixed ZH/EN pace lock, room-tone tail repair, equal-power stitching & `Qwen3-TTS` commands |
 | 7 | [`creator-video-director`](./skills/creator-video-director/SKILL.md) | Production | `./engines/video_director/director.sh` | Theme-aware treatments, 5 hard gates on `shotlist.json`, zero-CDN offline HTML storyboard |
 | 8 | [`creator-digital-human`](./skills/creator-digital-human/SKILL.md) | Production | `./engines/digital_human/avatar.sh` | ~10% restrained avatar planning, `87f` single-chunk padding, `v2.3` Colab pack, 6 QA gates & `ffmpeg` overlay |
-| 9 | [`creator-video-editing`](./skills/creator-video-editing/SKILL.md) | Production | `./engines/video_editing/edit.sh` | DNA FX planning (`fx-plan`), concise subtitle gate, theme tokens, 160px cover audit & `-11 LUFS` dual masters |
+| 9 | [`creator-video-editing`](./skills/creator-video-editing/SKILL.md) | Production | `./engines/video_editing/edit.sh` | 3-step DNA FX loop (`fx-plan` / `fx-generate` / `fx-insert`), concise subtitle gate, theme tokens, 160px cover audit & `-11 LUFS` dual masters |
 | 10 | [`creator-qa-reviewer`](./skills/creator-qa-reviewer/SKILL.md) | QA | `./engines/qa_reviewer/review.sh` | Per-author DNA rubrics, anti-homogenization `E_DNA_DRIFT` gate & 3-round blind verdict breaker |
 
 ## Switch Community Style Packs in One Command
@@ -93,6 +93,23 @@ This runs:
 - [x] **Phase 2 — 3rd coach Skill (`creator-growth-retro`) + 6 production Skills + bilingual docs** (Independent review `9.6/10`, see [`docs/reviews/phase_2_review.md`](docs/reviews/phase_2_review.md))
 - [ ] **Phase 3 — Full end-to-end production run with local private creator profile & iterative PR refinements**
 - [ ] **Phase 4 — Final video QA delivery & public open-source launch**
+
+## Acknowledgments & References
+
+This project builds on ideas, specifications, and local media tooling from the following open-source projects and public creator methodologies:
+
+- [`video-shotcraft`](https://github.com/Vincentwei1021/video-shotcraft) (Shot recipe cards & gallery: [`library.html`](https://vincentwei1021.github.io/video-shotcraft/library.html))
+- [`HyperFrames`](https://github.com/heygen-com/hyperframes)
+- [`herk-edit-kit`](https://github.com/nateherkai/herk-edit-kit)
+- [`Remotion`](https://github.com/remotion-dev/remotion)
+- [`Agent Skills`](https://github.com/agentskills/agentskills)
+- [`AIHOT`](https://aihot.news)
+- [`Qwen3-TTS`](https://github.com/QwenLM/Qwen3-TTS)
+- [`MuseTalk 1.5`](https://github.com/TMElyralab/MuseTalk)
+- [`InfiniteTalk`](https://github.com/MeiGen-AI/InfiniteTalk)
+- [`FunASR`](https://github.com/modelscope/FunASR)
+
+We also thank the open-source community and knowledge-creator channels whose public storytelling structure, pacing, and visual craft inspired parts of this workflow (zero private or restricted data is included in this repository).
 
 ## License
 

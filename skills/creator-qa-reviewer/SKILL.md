@@ -38,13 +38,15 @@ description: Cross-stage DNA-aligned independent QA reviewer for open-creator-st
   --avatar-plan work/avatar_plan.json \
   --subtitle-qa work/subtitle_qa.json \
   --cover-spec work/cover_spec.json \
+  --fx-insert-report work/fx_insert_report.json \
   --out work/dna_audit.json
 ```
 检查每份产物是否严格匹配当前作者 DNA：
 - 视觉主题极性（暖白 vs 深炭）、主背景色与 `motion_fx_profile.fx_family` / `highlight_style` / `transition_style` / `bgm_energy` 是否串台；
 - 实配 `fx_ratio` 与 DNA 目标 `fx_density_ratio` 偏差是否越界（触发 `E_DNA_DRIFT`）；
 - `avatar_policy.mode == "none"` 时是否误入出镜片段；
-- `subtitle_qa` 与 `cover_spec` 是否符合当前作者的字幕字数区间与封面规范。
+- `subtitle_qa` 与 `cover_spec` 是否符合当前作者的字幕字数区间与封面规范；
+- 可选 `--fx-insert-report`：拦截已规划却未真实插片（`E_FX_NOT_INSERTED`）或叠层入侵字幕带/左下圆窗安全区（`E_FX_SAFE_ZONE_VIOLATION`）。
 
 ### 3. 多视角盲评聚合裁决（`verdict`）
 ```bash
