@@ -16,6 +16,7 @@ from .editing import (
     package_delivery,
     subtitle_lint_and_emit,
 )
+from .fx_engine import generate_fx_assets, insert_fx_into_video
 
 ENGINE_ROOT = Path(__file__).resolve().parents[1]
 
@@ -47,7 +48,31 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_fx = sub.add_parser("fx-plan", help="Emit DNA-driven per-shot motion/FX recipes & density budget check")
     p_fx.add_argument("--profile", required=True, help="Creator profile directory")
     p_fx.add_argument("--shotlist", required=True, help="Input shotlist.json path")
+    p_fx.add_argument("--shotcraft-lib", default=None, help="Optional video-shotcraft gallery/api/library.json path")
+    p_fx.add_argument("--width", type=int, default=1920)
+    p_fx.add_argument("--height", type=int, default=1080)
     p_fx.add_argument("--out", default=None, help="Output fx_plan.json path")
+
+    p_fxg = sub.add_parser("fx-generate", help="Generate transparent RGBA FX overlay clips (native or remotion-shotcraft adapter)")
+    p_fxg.add_argument("--profile", required=True, help="Creator profile directory")
+    p_fxg.add_argument("--fx-plan", required=True, help="Input fx_plan.json path")
+    p_fxg.add_argument("--out-dir", required=True, help="Output directory for FX clips, SFX & fx_manifest.json")
+    p_fxg.add_argument("--backend", default="native", choices=["native", "remotion-shotcraft"])
+    p_fxg.add_argument("--shotcraft-dir", default=None, help="Read-only video-shotcraft directory for remotion-shotcraft backend")
+    p_fxg.add_argument("--fallback-native", action="store_true", help="Fallback to native renderer if Shotcraft node_modules missing")
+    p_fxg.add_argument("--width", type=int, default=1920)
+    p_fxg.add_argument("--height", type=int, default=1080)
+    p_fxg.add_argument("--fps", type=int, default=25)
+    p_fxg.add_argument("--render-sfx", action="store_true", help="Synthesize gentle local SFX WAV assets")
+
+    p_fxi = sub.add_parser("fx-insert", help="Composite rendered FX overlays & optional SFX onto base video timeline")
+    p_fxi.add_argument("--base-video", required=True, help="Input base video MP4")
+    p_fxi.add_argument("--fx-manifest", required=True, help="Input fx_manifest.json path")
+    p_fxi.add_argument("--out-video", required=True, help="Output composited MP4 path")
+    p_fxi.add_argument("--out-report", required=True, help="Output fx_insert_report.json path")
+    p_fxi.add_argument("--mix-sfx", action="store_true", help="Mix synthesized SFX WAVs at FX timestamps")
+    p_fxi.add_argument("--plan-only", action="store_true", help="Validate & emit ffmpeg command without executing")
+    p_fxi.add_argument("--profile", default=None, help="Optional creator profile directory")
 
     p_cov = sub.add_parser("cover-audit", help="Validate cover spec against contrast/face/keyword/compliance gates")
     p_cov.add_argument("--spec", required=True, help="Cover spec JSON path")
@@ -101,9 +126,43 @@ def main(argv: Optional[List[str]] = None) -> int:
                 Path(args.profile),
                 sl,
                 out_path=Path(args.out) if args.out else None,
+                shotcraft_lib=Path(args.shotcraft_lib) if args.shotcraft_lib else None,
+                canvas_width=args.width,
+                canvas_height=args.height,
             )
             _print_json(res["plan"])
             return 0
+
+        if args.command == "fx-generate":
+            fp = json.loads(Path(args.fx_plan).read_text(encoding="utf-8"))
+            res = generate_fx_assets(
+                Path(args.profile),
+                fp,
+                Path(args.out_dir),
+                backend=args.backend,
+                shotcraft_dir=Path(args.shotcraft_dir) if args.shotcraft_dir else None,
+                width=args.width,
+                height=args.height,
+                fps=args.fps,
+                render_sfx=args.render_sfx,
+                fallback_native=args.fallback_native,
+            )
+            _print_json(res["manifest"])
+            return 0
+
+        if args.command == "fx-insert":
+            mf = json.loads(Path(args.fx_manifest).read_text(encoding="utf-8"))
+            res = insert_fx_into_video(
+                Path(args.base_video),
+                mf,
+                Path(args.out_video),
+                Path(args.out_report),
+                mix_sfx=args.mix_sfx,
+                plan_only=args.plan_only,
+                profile_dir=Path(args.profile) if args.profile else None,
+            )
+            _print_json(res["report"])
+            return 0 if res["ok"] else 1
 
         if args.command == "cover-audit":
             spec = json.loads(Path(args.spec).read_text(encoding="utf-8"))

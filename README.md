@@ -44,7 +44,7 @@
 | 6 | [`creator-voice-tts`](./skills/creator-voice-tts/SKILL.md) | 生产 | `./engines/voice_tts/voice.sh` | 边界保护词库、中英混速锁、真实房声尾气口修补、等功率交叉淡化与 `Qwen3-TTS` 命令生成 |
 | 7 | [`creator-video-director`](./skills/creator-video-director/SKILL.md) | 生产 | `./engines/video_director/director.sh` | 动态换肤策划案、`shotlist.json` 5 大硬门禁与零外链离线 HTML 审稿分镜板 |
 | 8 | [`creator-digital-human`](./skills/creator-digital-human/SKILL.md) | 生产 | `./engines/digital_human/avatar.sh` | ~10% 克制出镜规划、`87f` 单段补零、Colab `v2.3` 打包、6 道硬门禁与 `ffmpeg` 叠层命令 |
-| 9 | [`creator-video-editing`](./skills/creator-video-editing/SKILL.md) | 生产 | `./engines/video_editing/edit.sh` | DNA 特效规划（`fx-plan`）、精简字幕硬门禁、双主题令牌、封面 160px 校验与 `-11 LUFS` 同源双版 |
+| 9 | [`creator-video-editing`](./skills/creator-video-editing/SKILL.md) | 生产 | `./engines/video_editing/edit.sh` | DNA 动效三步闭环（`fx-plan` / `fx-generate` / `fx-insert`）、精简字幕硬门禁、双主题令牌、封面 160px 校验与 `-11 LUFS` 同源双版 |
 | 10 | [`creator-qa-reviewer`](./skills/creator-qa-reviewer/SKILL.md) | 质检 | `./engines/qa_reviewer/review.sh` | 围绕个人 DNA 动态生成标尺、反标准化漂移拦截（`E_DNA_DRIFT`）与 3 轮盲评熔断 |
 
 ## 1 条命令切换风格包演示
@@ -93,6 +93,23 @@
 - [x] **Phase 2 — 集成第 3 位教练 Skill + 6 大生产 Skill 解耦迁移 + 双语门面文档**（已获独立 Review `9.6/10`，详见 [`docs/reviews/phase_2_review.md`](docs/reviews/phase_2_review.md)）
 - [ ] **Phase 3 — 本机挂载独立私有档案全链路实战出片 + 持续 PR 迭代打磨**
 - [ ] **Phase 4 — 成片终审交付与开源首发收官**
+
+## 致谢与参考出处
+
+本项目在架构设计、镜头动效语法与本地音视频工程上，受益于以下开源项目、开放规范与公开方法论：
+
+- [`video-shotcraft`](https://github.com/Vincentwei1021/video-shotcraft)（镜头配方卡库与动效画廊：[`library.html`](https://vincentwei1021.github.io/video-shotcraft/library.html)）
+- [`HyperFrames`](https://github.com/heygen-com/hyperframes)
+- [`herk-edit-kit`](https://github.com/nateherkai/herk-edit-kit)
+- [`Remotion`](https://github.com/remotion-dev/remotion)
+- [`Agent Skills`](https://github.com/agentskills/agentskills)
+- [`AIHOT`](https://aihot.news)
+- [`Qwen3-TTS`](https://github.com/QwenLM/Qwen3-TTS)
+- [`MuseTalk 1.5`](https://github.com/TMElyralab/MuseTalk)
+- [`InfiniteTalk`](https://github.com/MeiGen-AI/InfiniteTalk)
+- [`FunASR`](https://github.com/modelscope/FunASR)
+
+同时致谢广大开源创作者与知识讲解创作者（如公开教学频道在叙事结构、镜头节奏与画面编排上的启发；本仓库仅沉淀公开方法论，不包含任何个人隐私或受限数据）。
 
 ## 许可证
 

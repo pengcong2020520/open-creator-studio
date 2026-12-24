@@ -13,7 +13,9 @@ description: profile 驱动的自动化视频剪辑总装规划 Skill：永久�
 | --- | --- |
 | `subtitle-lint` | 精简字幕硬门禁（6–14 字/单行、口水垫话提醒、0 单字孤条、0 跨条断词、0 底部双字幕），产出 `.srt` 与 `subtitle_qa.json` |
 | `theme-tokens` | 导出动态双主题 CSS/JSON 动效 Token、三画幅安全区与下划线像素规则（`bottom + 5..8px`） |
-| `fx-plan` | 按作者 DNA 的 `motion_fx_profile` 与 `shotlist.json` 生成逐镜特效配方、比例预算核验与 BGM 能量档位 |
+| `fx-plan` | 按作者 DNA 的 `motion_fx_profile` 与 `shotlist.json` 生成逐镜特效配方、比例预算核验、安全区坐标盒与可选 `--shotcraft-lib` 外部配方卡匹配 |
+| `fx-generate` | 真实生成带透明通道的 RGBA `.mov` 动效叠层片段与可选本地合成音效 WAV（支持 `native` 默认后端与 `remotion-shotcraft` 只读适配器） |
+| `fx-insert` | 使用 `ffmpeg` `filter_complex` 将已渲染透明动效片段与可选音效按时间戳真实叠入底片时间轴，并校验安全区与时长偏差 |
 | `cover-audit` | 封面主体占比（`>=45%`）、零出镜约束、极简字数、160px 对比度与热词合规校验 |
 | `master-plan` | 生成同源视频流（`-c:v copy`）带/无配乐 `-11 LUFS` 双版 `ffmpeg` 母带方案与 24MB 防卡死压缩拼图计划 |
 | `package-delivery` | 输出 `delivery_manifest.json` 与分平台洁净发布文案 `publish_copy.md` |
@@ -36,11 +38,29 @@ description: profile 驱动的自动化视频剪辑总装规划 Skill：永久�
   --out-json ./edit_out/theme_tokens.json \
   --out-css ./edit_out/theme_tokens.css
 
-# 2.5 按作者 DNA 生成逐镜动效/特效清单与比例预算校验
+# 2.5 按作者 DNA 生成逐镜动效/特效清单（支持可选 --shotcraft-lib 兼容 video-shotcraft 镜头配方库）
 ./engines/video_editing/edit.sh fx-plan \
   --profile ./my-profile \
   --shotlist ./director_out/shotlist.json \
+  --shotcraft-lib /path/to/video-shotcraft/gallery/api/library.json \
   --out ./edit_out/fx_plan.json
+
+# 2.6 真实生成透明 RGBA 动效片段与可选轻柔音效（默认 native 纯标准库+ffmpeg；或 --backend remotion-shotcraft 只读适配）
+./engines/video_editing/edit.sh fx-generate \
+  --profile ./my-profile \
+  --fx-plan ./edit_out/fx_plan.json \
+  --out-dir ./edit_out/fx_assets \
+  --backend native \
+  --render-sfx
+
+# 2.7 将透明动效与音效按时间戳真实插进底片时间轴
+./engines/video_editing/edit.sh fx-insert \
+  --base-video ./main_16x9.mp4 \
+  --fx-manifest ./edit_out/fx_assets/fx_manifest.json \
+  --out-video ./edit_out/main_with_fx.mp4 \
+  --out-report ./edit_out/fx_insert_report.json \
+  --mix-sfx \
+  --profile ./my-profile
 
 # 3. 封面合规与 160px 盲测门禁
 ./engines/video_editing/edit.sh cover-audit \

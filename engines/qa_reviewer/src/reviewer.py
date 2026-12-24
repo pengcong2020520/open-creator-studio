@@ -143,6 +143,7 @@ def audit_dna_alignment(
     avatar_plan: Optional[Dict[str, Any]] = None,
     subtitle_qa: Optional[Dict[str, Any]] = None,
     cover_spec: Optional[Dict[str, Any]] = None,
+    fx_insert_report: Optional[Dict[str, Any]] = None,
     max_fx_ratio_drift: float = 0.25,
     out_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
@@ -276,6 +277,29 @@ def audit_dna_alignment(
         if expected_ap.get("mode") == "none" and bool(cover_spec.get("has_face", False)):
             add_drift("editing", "cover_spec.has_face", False, True, "无出镜 DNA 档案封面不得出现真人/人像")
 
+    if fx_insert_report is not None:
+        checks_run.append("fx_insert_report")
+        planned_cnt = int(fx_insert_report.get("planned_count", 0))
+        inserted_cnt = int(fx_insert_report.get("inserted_count", 0))
+        if planned_cnt > 0 and inserted_cnt == 0:
+            drifts.append({
+                "code": "E_FX_NOT_INSERTED",
+                "stage": "editing",
+                "field": "fx_insert_report.inserted_count",
+                "expected": f">0 (planned={planned_cnt})",
+                "actual": inserted_cnt,
+                "detail": "动效已规划但实际插入数量为 0，严禁空转假装已叠加动效",
+            })
+        if fx_insert_report.get("safe_zone_ok") is False:
+            drifts.append({
+                "code": "E_FX_SAFE_ZONE_VIOLATION",
+                "stage": "editing",
+                "field": "fx_insert_report.safe_zone_ok",
+                "expected": True,
+                "actual": False,
+                "detail": "动效叠层坐标入侵底部单字幕安全带或左下圆窗安全区",
+            })
+
     if not checks_run:
         drifts.append({
             "code": "E_NO_ARTIFACTS_PROVIDED",
@@ -283,7 +307,7 @@ def audit_dna_alignment(
             "field": "artifacts",
             "expected": ">=1 artifact JSON",
             "actual": 0,
-            "detail": "至少传入一份待审产物（shotlist/fx-plan/avatar-plan/subtitle-qa/cover-spec）",
+            "detail": "至少传入一份待审产物（shotlist/fx-plan/avatar-plan/subtitle-qa/cover-spec/fx-insert-report）",
         })
 
     report = {

@@ -1,0 +1,871 @@
+"""DNA-driven FX tagging, native transparent RGBA generation, Shotcraft adapter & ffmpeg timeline insertion."""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+import struct
+import subprocess
+import wave
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+SUBTITLE_SAFE_Y_RATIO = 920.0 / 1080.0
+AVATAR_SAFE_X_RATIO = 310.0 / 1920.0
+AVATAR_SAFE_Y_RATIO = 760.0 / 1080.0
+TRANSPARENT_PIX_FMTS = {"argb", "rgba", "bgra", "yuva420p", "gbrap", "yuva444p", "yuva422p"}
+
+LOCAL_RECIPE_CATALOG: List[Dict[str, Any]] = [
+    {
+        "recipe_card_id": "yellow_highlighter",
+        "fx_tag": "highlight",
+        "styles": ["editorial_paper_glide", "editorial_clean", "light"],
+        "summary": "暖黄半透明荧光笔从左到右动态手绘扫过，适配暖白编辑风要点强调",
+        "sfx_cue": "soft_highlighter",
+        "box_norm": [0.18, 0.36, 0.64, 0.085],
+    },
+    {
+        "recipe_card_id": "editorial_callout",
+        "fx_tag": "callout",
+        "styles": ["editorial_paper_glide", "editorial_clean", "light"],
+        "summary": "平滑滑入的左竖强调线与柔白注释条，搭配动态下划线",
+        "sfx_cue": "clean_click",
+        "box_norm": [0.22, 0.24, 0.56, 0.14],
+    },
+    {
+        "recipe_card_id": "metric_digit_roll",
+        "fx_tag": "data_callout",
+        "styles": ["editorial_paper_glide", "editorial_clean", "light"],
+        "summary": "关键数字聚焦高亮底衬与递增进度横线",
+        "sfx_cue": "subtle_chime",
+        "box_norm": [0.26, 0.28, 0.48, 0.15],
+    },
+    {
+        "recipe_card_id": "before_after_split",
+        "fx_tag": "comparison",
+        "styles": ["editorial_paper_glide", "editorial_clean", "light"],
+        "summary": "前后对比双框滑入与暖橙箭头分隔线",
+        "sfx_cue": "clean_click",
+        "box_norm": [0.18, 0.24, 0.64, 0.36],
+    },
+    {
+        "recipe_card_id": "cursor_focus_zoom",
+        "fx_tag": "focus_zoom",
+        "styles": ["editorial_paper_glide", "editorial_clean", "light"],
+        "summary": "带缓动缩放脉冲的圆角聚焦线框",
+        "sfx_cue": "clean_click",
+        "box_norm": [0.24, 0.26, 0.52, 0.28],
+    },
+    {
+        "recipe_card_id": "kinetic_typography_pop",
+        "fx_tag": "highlight",
+        "styles": ["kinetic_cyber", "geek_dark", "dark"],
+        "summary": "高反差赛博高亮边框脉冲与冲击角标弹入",
+        "sfx_cue": "kinetic_whoosh",
+        "box_norm": [0.20, 0.30, 0.60, 0.16],
+    },
+    {
+        "recipe_card_id": "terminal_glitch_accent",
+        "fx_tag": "code_terminal",
+        "styles": ["kinetic_cyber", "geek_dark", "dark"],
+        "summary": "终端扫描高亮条与霓虹脉冲边缘角标",
+        "sfx_cue": "kinetic_whoosh",
+        "box_norm": [0.18, 0.24, 0.64, 0.28],
+    },
+    {
+        "recipe_card_id": "chapter_wipe",
+        "fx_tag": "chapter_break",
+        "styles": ["kinetic_cyber", "geek_dark", "dark"],
+        "summary": "利落水平擦除条与高对比章节强调框",
+        "sfx_cue": "kinetic_whoosh",
+        "box_norm": [0.16, 0.40, 0.68, 0.10],
+    },
+    {
+        "recipe_card_id": "neon_progress_bar",
+        "fx_tag": "step",
+        "styles": ["kinetic_cyber", "geek_dark", "dark"],
+        "summary": "顶部纤细霓虹推进进度条与节点闪标",
+        "sfx_cue": "clean_click",
+        "box_norm": [0.20, 0.10, 0.60, 0.04],
+    },
+    {
+        "recipe_card_id": "pulse_border_focus",
+        "fx_tag": "focus_zoom",
+        "styles": ["kinetic_cyber", "geek_dark", "dark"],
+        "summary": "高反差科技蓝脉冲瞄准框与四角折线",
+        "sfx_cue": "subtle_chime",
+        "box_norm": [0.24, 0.26, 0.52, 0.28],
+    },
+]
+
+RECIPE_BY_ID: Dict[str, Dict[str, Any]] = {c["recipe_card_id"]: c for c in LOCAL_RECIPE_CATALOG}
+SFX_CUE_TO_FILE: Dict[str, str] = {
+    "soft_highlighter": "soft_highlighter.wav",
+    "clean_click": "soft_click.wav",
+    "kinetic_whoosh": "gentle_whoosh.wav",
+    "subtle_chime": "warm_chime.wav",
+}
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _parse_hex_rgb(color: str, default: Tuple[int, int, int] = (253, 224, 71)) -> Tuple[int, int, int]:
+    s = str(color or "").strip().lstrip("#")
+    if len(s) == 3:
+        s = "".join(ch * 2 for ch in s)
+    if len(s) == 6 and re.fullmatch(r"[0-9a-fA-F]{6}", s):
+        return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+    return default
+
+
+def _ease_out_cubic(t: float) -> float:
+    t = max(0.0, min(1.0, t))
+    return 1.0 - (1.0 - t) ** 3
+
+
+def _resolve_public_dir(profile_dir: Path) -> Path:
+    p = profile_dir.resolve()
+    if p.name == "public" and p.is_dir():
+        return p
+    return p / "public"
+
+
+def _load_profile_fx_context(profile_dir: Path) -> Dict[str, Any]:
+    pub = _resolve_public_dir(profile_dir)
+    bv = json.loads((pub / "brand_visual.json").read_text(encoding="utf-8"))
+    eg = json.loads((pub / "edit_grammar.json").read_text(encoding="utf-8"))
+    prof = json.loads((pub / "profile.json").read_text(encoding="utf-8"))
+    mf = dict(eg.get("motion_fx_profile") or {})
+    pal = dict(bv.get("palette") or {})
+    return {
+        "profile_id": str(prof.get("profile_id") or "default"),
+        "polarity": str(bv.get("polarity") or "light"),
+        "accent_hex": str(pal.get("accent") or "#B4531A"),
+        "accent_soft_hex": str(pal.get("accent_soft") or "#FDE047"),
+        "fx_family": str(mf.get("fx_family") or "editorial_paper_glide"),
+        "highlight_style": str(mf.get("highlight_style") or "yellow_marker_underline"),
+        "transition_style": str(mf.get("transition_style") or "soft_cross_dissolve"),
+        "subtitle_motion": str(mf.get("subtitle_motion") or "steady_fade"),
+        "bgm_energy": str(mf.get("bgm_energy") or "warm_lo_fi"),
+        "cue_tag_map": dict(mf.get("cue_tag_map") or {}),
+    }
+
+
+def _is_dark_family(fx_family: str, polarity: str) -> bool:
+    fam = fx_family.lower()
+    return polarity == "dark" or any(k in fam for k in ("cyber", "kinetic", "dark", "neon", "glitch"))
+
+
+def select_local_recipe(
+    fx_tag: str,
+    fx_recipe_hint: str,
+    fx_family: str,
+    polarity: str = "light",
+) -> Dict[str, Any]:
+    hint = str(fx_recipe_hint or "").strip()
+    if hint in RECIPE_BY_ID:
+        return RECIPE_BY_ID[hint]
+    dark = _is_dark_family(fx_family, polarity)
+    want_style = "kinetic_cyber" if dark else "editorial_clean"
+
+    candidates = [c for c in LOCAL_RECIPE_CATALOG if want_style in c["styles"]]
+    tag_l = str(fx_tag or "").lower()
+    for c in candidates:
+        if c["fx_tag"] == tag_l:
+            return c
+    if any(k in hint.lower() for k in ("highlight", "marker", "yellow", "underline")):
+        return RECIPE_BY_ID["kinetic_typography_pop" if dark else "yellow_highlighter"]
+    if any(k in hint.lower() for k in ("glitch", "terminal", "code", "scan")):
+        return RECIPE_BY_ID["terminal_glitch_accent" if dark else "editorial_callout"]
+    if any(k in hint.lower() for k in ("focus", "zoom", "cursor", "redbox")):
+        return RECIPE_BY_ID["pulse_border_focus" if dark else "cursor_focus_zoom"]
+    if any(k in hint.lower() for k in ("digit", "metric", "stat", "number")):
+        return RECIPE_BY_ID["metric_digit_roll"]
+    if any(k in hint.lower() for k in ("split", "compare", "before")):
+        return RECIPE_BY_ID["before_after_split"]
+    if any(k in hint.lower() for k in ("wipe", "chapter", "title")):
+        return RECIPE_BY_ID["chapter_wipe"]
+    return candidates[0] if candidates else LOCAL_RECIPE_CATALOG[0]
+
+
+def load_shotcraft_library(lib_path: Path) -> List[Dict[str, Any]]:
+    fp = Path(lib_path).resolve()
+    if not fp.is_file():
+        raise FileNotFoundError(f"Shotcraft library JSON not found: {fp}")
+    payload = json.loads(fp.read_text(encoding="utf-8"))
+    if isinstance(payload, list):
+        raw_cards = payload
+    elif isinstance(payload, dict) and isinstance(payload.get("cards"), list):
+        raw_cards = payload["cards"]
+    else:
+        raise ValueError("Shotcraft library JSON must contain a 'cards' list.")
+
+    cards: List[Dict[str, Any]] = []
+    for c in raw_cards:
+        if not isinstance(c, dict) or not c.get("name"):
+            continue
+        styles = c.get("styles") if isinstance(c.get("styles"), list) else []
+        cards.append({
+            "name": str(c["name"]),
+            "category": str(c.get("category") or ""),
+            "summary": str(c.get("summary") or ""),
+            "duration": str(c.get("duration") or ""),
+            "energy": str(c.get("energy") or ""),
+            "styles": [str(s.get("key") if isinstance(s, dict) else s) for s in styles],
+            "source": str(c.get("source") or ""),
+        })
+    return cards
+
+
+def match_shotcraft_card(
+    cards: List[Dict[str, Any]],
+    fx_tag: str,
+    fx_recipe: str,
+    fx_family: str,
+    polarity: str = "light",
+) -> Optional[Dict[str, Any]]:
+    if not cards:
+        return None
+    dark = _is_dark_family(fx_family, polarity)
+    want_tokens = set(re.findall(r"[a-z0-9]+", f"{fx_tag} {fx_recipe} {fx_family}".lower()))
+    if dark:
+        want_tokens.update({"cyber", "dark", "neon", "glitch", "kinetic", "fast", "pop"})
+        pos_zh = ("暗", "快", "高", "冲", "切", "弹", "酷", "霓虹", "赛博")
+    else:
+        want_tokens.update({"paper", "light", "editorial", "highlight", "underline", "clean", "soft"})
+        pos_zh = ("暖", "白", "柔", "缓", "标", "框", "对", "纸", "线", "展")
+
+    best_score = -1
+    best_card: Optional[Dict[str, Any]] = None
+    for c in cards:
+        hay_en = f"{c['name']} {c['category']} {' '.join(c['styles'])}".lower()
+        hay_zh = f"{c['summary']} {c['energy']}"
+        score = 0
+        for tok in want_tokens:
+            if len(tok) >= 3 and tok in hay_en:
+                score += 4
+        for kw in pos_zh:
+            if kw in hay_zh:
+                score += 1
+        if score > best_score:
+            best_score = score
+            best_card = c
+    if best_card is None:
+        return None
+    return {
+        "name": best_card["name"],
+        "category": best_card["category"],
+        "summary": best_card["summary"][:120],
+        "duration": best_card["duration"],
+        "energy": best_card["energy"][:60],
+        "source": best_card["source"],
+        "match_score": best_score,
+    }
+
+
+def compute_safe_zone(
+    box_norm: List[float],
+    width: int = 1920,
+    height: int = 1080,
+    has_avatar_circle: bool = False,
+) -> Dict[str, Any]:
+    nx, ny, nw, nh = (list(box_norm) + [0.2, 0.3, 0.5, 0.12])[:4]
+    x = max(24, int(round(nx * width)))
+    y = max(24, int(round(ny * height)))
+    w = max(80, min(width - x - 24, int(round(nw * width))))
+    h = max(24, min(height - y - 24, int(round(nh * height))))
+
+    bottom_limit = int(math.floor(height * SUBTITLE_SAFE_Y_RATIO))
+    avatar_x_limit = int(math.ceil(width * AVATAR_SAFE_X_RATIO))
+    avatar_y_limit = int(math.floor(height * AVATAR_SAFE_Y_RATIO))
+
+    if y + h > bottom_limit:
+        if h < bottom_limit - 24:
+            y = max(24, bottom_limit - h - 8)
+        else:
+            h = max(24, bottom_limit - y - 8)
+
+    if has_avatar_circle and x < avatar_x_limit and (y + h) > avatar_y_limit:
+        # Shift right out of the bottom-left d=252px avatar circle corner
+        shift_x = avatar_x_limit + 12
+        if shift_x + 80 < width - 24:
+            w = min(w, width - shift_x - 24)
+            x = shift_x
+
+    return {
+        "x": x,
+        "y": y,
+        "w": w,
+        "h": h,
+        "canvas_width": width,
+        "canvas_height": height,
+        "avoids_bottom_caption": (y + h) <= bottom_limit,
+        "avoids_avatar_circle": (not has_avatar_circle) or not (x < avatar_x_limit and (y + h) > avatar_y_limit),
+    }
+
+
+def check_safe_zone_box(
+    box: Dict[str, Any],
+    width: int = 1920,
+    height: int = 1080,
+    has_avatar_circle: bool = False,
+) -> Tuple[bool, List[str]]:
+    x = int(box.get("x", 0))
+    y = int(box.get("y", 0))
+    w = int(box.get("w", 0))
+    h = int(box.get("h", 0))
+    violations: List[str] = []
+    bottom_limit = int(math.floor(height * SUBTITLE_SAFE_Y_RATIO))
+    avatar_x_limit = int(math.ceil(width * AVATAR_SAFE_X_RATIO))
+    avatar_y_limit = int(math.floor(height * AVATAR_SAFE_Y_RATIO))
+
+    if y + h > bottom_limit:
+        violations.append(f"bottom_caption_overlap:y2={y+h}>{bottom_limit}")
+    if has_avatar_circle and x < avatar_x_limit and (y + h) > avatar_y_limit:
+        violations.append(f"avatar_circle_overlap:x={x}<{avatar_x_limit},y2={y+h}>{avatar_y_limit}")
+    return (len(violations) == 0, violations)
+
+
+def _probe_media(path: Path) -> Dict[str, Any]:
+    cmd = [
+        "ffprobe", "-v", "error", "-print_format", "json",
+        "-show_format", "-show_streams", str(path),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        raise RuntimeError(f"ffprobe failed on {path}: {proc.stderr.strip()}")
+    data = json.loads(proc.stdout)
+    streams = list(data.get("streams") or [])
+    v_stream = next((s for s in streams if s.get("codec_type") == "video"), None)
+    a_stream = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    fmt = data.get("format") or {}
+    return {
+        "duration": float(fmt.get("duration") or (v_stream or {}).get("duration") or 0.0),
+        "has_video": v_stream is not None,
+        "has_audio": a_stream is not None,
+        "width": int((v_stream or {}).get("width") or 0),
+        "height": int((v_stream or {}).get("height") or 0),
+        "pix_fmt": str((v_stream or {}).get("pix_fmt") or ""),
+        "codec_name": str((v_stream or {}).get("codec_name") or ""),
+    }
+
+
+def _fill_rect_rgba(
+    buf: bytearray,
+    width: int,
+    height: int,
+    x0: int,
+    y0: int,
+    x1: int,
+    y1: int,
+    rgba: Tuple[int, int, int, int],
+) -> None:
+    x0 = max(0, min(width, x0))
+    x1 = max(0, min(width, x1))
+    y0 = max(0, min(height, y0))
+    y1 = max(0, min(height, y1))
+    if x1 <= x0 or y1 <= y0:
+        return
+    span = bytes(rgba) * (x1 - x0)
+    stride = width * 4
+    off0 = x0 * 4
+    off1 = x1 * 4
+    for y in range(y0, y1):
+        base = y * stride
+        buf[base + off0 : base + off1] = span
+
+
+def _stroke_rect_rgba(
+    buf: bytearray,
+    width: int,
+    height: int,
+    x0: int,
+    y0: int,
+    x1: int,
+    y1: int,
+    thickness: int,
+    rgba: Tuple[int, int, int, int],
+) -> None:
+    t = max(1, thickness)
+    _fill_rect_rgba(buf, width, height, x0, y0, x1, y0 + t, rgba)
+    _fill_rect_rgba(buf, width, height, x0, y1 - t, x1, y1, rgba)
+    _fill_rect_rgba(buf, width, height, x0, y0, x0 + t, y1, rgba)
+    _fill_rect_rgba(buf, width, height, x1 - t, y0, x1, y1, rgba)
+
+
+def _render_fx_frame(
+    recipe_id: str,
+    width: int,
+    height: int,
+    box: Dict[str, Any],
+    progress: float,
+    accent_rgb: Tuple[int, int, int],
+) -> bytearray:
+    buf = bytearray(width * height * 4)
+    x = int(box["x"])
+    y = int(box["y"])
+    w = int(box["w"])
+    h = int(box["h"])
+    e = _ease_out_cubic(min(1.0, progress / 0.55))
+    fade_out = 1.0 if progress < 0.85 else max(0.0, (1.0 - progress) / 0.15)
+    alpha_scale = max(0.0, min(1.0, fade_out))
+
+    rid = str(recipe_id or "yellow_highlighter")
+    if rid == "yellow_highlighter":
+        # Warm yellow translucent highlighter sweeping left-to-right with organic wave edge
+        cur_w = int(round(w * e))
+        a_main = int(round(190 * alpha_scale))
+        a_edge = int(round(125 * alpha_scale))
+        band_h = max(12, h)
+        strips = 6
+        sh = max(2, band_h // strips)
+        for s_idx in range(strips):
+            sy = y + s_idx * sh
+            sy_end = min(y + band_h, sy + sh)
+            wave_off = int(round(math.sin((progress * 6.0) + s_idx * 0.9) * max(2, width * 0.002)))
+            col = (253, 224, 71, a_main if 0 < s_idx < strips - 1 else a_edge)
+            _fill_rect_rgba(buf, width, height, x, sy + wave_off, x + cur_w, sy_end + wave_off, col)
+        # Crisp amber nib indicator while sweeping
+        if 0.05 < e < 0.99:
+            nib_w = max(4, width // 240)
+            _fill_rect_rgba(buf, width, height, x + cur_w - nib_w, y - 2, x + cur_w + nib_w, y + band_h + 2, (245, 158, 11, int(round(220 * alpha_scale))))
+    elif rid in ("kinetic_typography_pop", "terminal_glitch_accent", "neon_progress_bar", "pulse_border_focus"):
+        # High-contrast cyber accent border pulse + pop-in progress/corner accents
+        ar, ag, ab = accent_rgb
+        pulse = 0.8 + 0.2 * math.sin(progress * math.pi * 6.0)
+        border_t = max(3, int(round(min(width, height) * 0.0055)))
+        fill_a = int(round(58 * alpha_scale * pulse))
+        border_a = int(round(240 * alpha_scale))
+        cur_w = max(16, int(round(w * (0.35 + 0.65 * e))))
+        cx = x + (w - cur_w) // 2
+        _fill_rect_rgba(buf, width, height, cx, y, cx + cur_w, y + h, (ar, ag, ab, fill_a))
+        _stroke_rect_rgba(buf, width, height, cx, y, cx + cur_w, y + h, border_t, (ar, ag, ab, border_a))
+        # Sweeping bottom energy bar inside the frame
+        bar_h = max(4, border_t)
+        _fill_rect_rgba(buf, width, height, cx, y + h - bar_h, cx + int(round(cur_w * e)), y + h, (255, 255, 255, int(round(225 * alpha_scale))))
+        if rid == "terminal_glitch_accent":
+            shift = int(round(math.sin(progress * 28.0) * max(4, width * 0.006)))
+            strip_y = y + int(h * 0.35)
+            _fill_rect_rgba(buf, width, height, cx + shift, strip_y, cx + shift + int(cur_w * 0.45), strip_y + max(3, h // 18), (56, 189, 248, int(round(190 * alpha_scale))))
+    elif rid in ("cursor_focus_zoom", "chapter_wipe"):
+        # Smooth easing zoom focus ring or crisp wipe bar
+        ar, ag, ab = accent_rgb
+        pad = int(round((1.0 - e) * max(12, width * 0.02)))
+        t = max(3, min(width, height) // 160)
+        if rid == "chapter_wipe":
+            cur_w = int(round(w * e))
+            _fill_rect_rgba(buf, width, height, x, y, x + cur_w, y + h, (ar, ag, ab, int(round(215 * alpha_scale))))
+            _fill_rect_rgba(buf, width, height, x, y + h - max(3, h // 8), x + cur_w, y + h, (255, 255, 255, int(round(230 * alpha_scale))))
+        else:
+            _stroke_rect_rgba(buf, width, height, x - pad, y - pad, x + w + pad, y + h + pad, t, (220, 68, 38, int(round(235 * alpha_scale))))
+            corner = max(12, min(w, h) // 5)
+            _fill_rect_rgba(buf, width, height, x - pad, y - pad, x - pad + corner, y - pad + t * 2, (ar, ag, ab, int(round(245 * alpha_scale))))
+            _fill_rect_rgba(buf, width, height, x + w + pad - corner, y + h + pad - t * 2, x + w + pad, y + h + pad, (ar, ag, ab, int(round(245 * alpha_scale))))
+    else:
+        # editorial_callout / metric_digit_roll / before_after_split
+        ar, ag, ab = accent_rgb
+        cur_w = max(16, int(round(w * e)))
+        bar_w = max(6, width // 180)
+        _fill_rect_rgba(buf, width, height, x, y, x + cur_w, y + h, (250, 247, 242, int(round(170 * alpha_scale))))
+        _fill_rect_rgba(buf, width, height, x, y, x + bar_w, y + h, (ar, ag, ab, int(round(240 * alpha_scale))))
+        ul_h = max(3, h // 16)
+        _fill_rect_rgba(buf, width, height, x + bar_w, y + h - ul_h, x + cur_w, y + h, (ar, ag, ab, int(round(220 * alpha_scale))))
+        if rid == "before_after_split" and cur_w > w // 2:
+            mid = x + w // 2
+            _fill_rect_rgba(buf, width, height, mid - 2, y + 6, mid + 2, y + h - 6, (ar, ag, ab, int(round(210 * alpha_scale))))
+
+    return buf
+
+
+def _render_native_mov(
+    recipe_id: str,
+    out_mov: Path,
+    width: int,
+    height: int,
+    fps: int,
+    duration_sec: float,
+    box: Dict[str, Any],
+    accent_rgb: Tuple[int, int, int],
+) -> Dict[str, Any]:
+    total_frames = max(3, int(round(max(0.12, duration_sec) * fps)))
+    out_mov.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        "-f", "rawvideo", "-pix_fmt", "rgba",
+        "-s", f"{width}x{height}", "-r", str(fps), "-i", "-",
+        "-c:v", "qtrle", "-pix_fmt", "argb", "-an",
+        str(out_mov),
+    ]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert proc.stdin is not None
+    try:
+        for f_idx in range(total_frames):
+            prog = f_idx / max(1, total_frames - 1)
+            frame = _render_fx_frame(recipe_id, width, height, box, prog, accent_rgb)
+            proc.stdin.write(frame)
+        proc.stdin.close()
+    except BrokenPipeError:
+        pass
+    stderr_bytes = proc.stderr.read() if proc.stderr else b""
+    rc = proc.wait()
+    if rc != 0:
+        raise RuntimeError(f"ffmpeg native FX render failed ({recipe_id}): {stderr_bytes.decode('utf-8', 'replace')}")
+
+    info = _probe_media(out_mov)
+    if not info["has_video"] or info["pix_fmt"] not in TRANSPARENT_PIX_FMTS:
+        raise RuntimeError(f"Rendered FX clip lacks valid alpha video stream: {info}")
+    return {
+        "frame_count": total_frames,
+        "pix_fmt": info["pix_fmt"],
+        "codec_name": info["codec_name"],
+        "duration_sec": round(info["duration"], 3),
+        "bytes": out_mov.stat().st_size,
+        "sha256": _sha256_file(out_mov),
+    }
+
+
+def _synthesize_sfx_wavs(sfx_dir: Path, sample_rate: int = 44100) -> Dict[str, str]:
+    """Synthesize gentle, click-free SFX WAVs (peak <= -14 dBFS ~= 0.199) using pure stdlib."""
+    sfx_dir.mkdir(parents=True, exist_ok=True)
+    peak = 0.18  # -14.9 dBFS
+
+    def write_wav(name: str, samples: List[float]) -> str:
+        fp = sfx_dir / name
+        with wave.open(str(fp), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sample_rate)
+            frames = bytearray()
+            for v in samples:
+                clamped = max(-0.98, min(0.98, v))
+                frames.extend(struct.pack("<h", int(round(clamped * 32767.0))))
+            wf.writeframes(bytes(frames))
+        return str(fp)
+
+    out: Dict[str, str] = {}
+    # soft_click.wav (0.09s)
+    n = int(sample_rate * 0.09)
+    out["clean_click"] = write_wav(
+        "soft_click.wav",
+        [peak * math.exp(-i / (sample_rate * 0.012)) * math.sin(2 * math.pi * 1180 * i / sample_rate) * min(1.0, i / 40.0) for i in range(n)],
+    )
+    # soft_highlighter.wav (0.28s gentle filtered sweep)
+    n = int(sample_rate * 0.28)
+    out["soft_highlighter"] = write_wav(
+        "soft_highlighter.wav",
+        [peak * 0.65 * math.sin(math.pi * i / n) * math.sin(2 * math.pi * (380 + 260 * i / n) * i / sample_rate) for i in range(n)],
+    )
+    # gentle_whoosh.wav (0.30s soft rising-falling harmonic)
+    n = int(sample_rate * 0.30)
+    out["kinetic_whoosh"] = write_wav(
+        "gentle_whoosh.wav",
+        [peak * 0.72 * (math.sin(math.pi * i / n) ** 1.4) * (0.6 * math.sin(2 * math.pi * (240 + 480 * i / n) * i / sample_rate) + 0.4 * math.sin(2 * math.pi * (120 + 240 * i / n) * i / sample_rate)) for i in range(n)],
+    )
+    # warm_chime.wav (0.35s soft bell)
+    n = int(sample_rate * 0.35)
+    out["subtle_chime"] = write_wav(
+        "warm_chime.wav",
+        [peak * 0.7 * math.exp(-i / (sample_rate * 0.12)) * min(1.0, i / 120.0) * (0.7 * math.sin(2 * math.pi * 660 * i / sample_rate) + 0.3 * math.sin(2 * math.pi * 990 * i / sample_rate)) for i in range(n)],
+    )
+    return out
+
+
+def generate_fx_assets(
+    profile_dir: Path,
+    fx_plan: Dict[str, Any],
+    out_dir: Path,
+    backend: str = "native",
+    shotcraft_dir: Optional[Path] = None,
+    width: int = 1920,
+    height: int = 1080,
+    fps: int = 25,
+    render_sfx: bool = False,
+    fallback_native: bool = False,
+) -> Dict[str, Any]:
+    if backend not in ("native", "remotion-shotcraft"):
+        raise ValueError(f"Unsupported FX backend: {backend}")
+    if width < 64 or height < 64 or fps < 1:
+        raise ValueError("Invalid canvas dimensions or FPS for fx-generate.")
+
+    ctx = _load_profile_fx_context(profile_dir)
+    accent_rgb = _parse_hex_rgb(ctx["accent_hex"], default=(56, 189, 248) if _is_dark_family(ctx["fx_family"], ctx["polarity"]) else (180, 83, 26))
+    out_dir = Path(out_dir).resolve()
+    clips_dir = out_dir / "clips"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    enabled_shots = [s for s in (fx_plan.get("shots") or []) if bool(s.get("fx_enabled", False))]
+    sfx_map: Dict[str, str] = {}
+    if render_sfx:
+        sfx_map = _synthesize_sfx_wavs(out_dir / "sfx")
+
+    effective_backend = backend
+    shotcraft_cards: List[Dict[str, Any]] = []
+    sc_root: Optional[Path] = None
+    has_node_modules = False
+    if backend == "remotion-shotcraft":
+        if shotcraft_dir is None:
+            raise ValueError("--shotcraft-dir is required when --backend remotion-shotcraft.")
+        sc_root = Path(shotcraft_dir).resolve()
+        lib_fp = sc_root / "gallery" / "api" / "library.json"
+        if not sc_root.is_dir() or not lib_fp.is_file():
+            raise FileNotFoundError(f"Invalid shotcraft directory (missing gallery/api/library.json): {sc_root}")
+        shotcraft_cards = load_shotcraft_library(lib_fp)
+        has_node_modules = (sc_root / "node_modules").is_dir()
+        if fallback_native and not has_node_modules:
+            effective_backend = "remotion-shotcraft->native-fallback"
+
+    clips: List[Dict[str, Any]] = []
+    remotion_commands: List[Dict[str, Any]] = []
+    rendered_count = 0
+
+    for idx, s in enumerate(enabled_shots, start=1):
+        sid = str(s.get("shot_id") or f"shot_{idx:02d}")
+        safe_sid = re.sub(r"[^A-Za-z0-9_-]", "_", sid)
+        t_start = float(s.get("t_start", 0.0))
+        t_end = float(s.get("t_end", t_start + 1.2))
+        dur = max(0.12, round(t_end - t_start, 3))
+        recipe_id = str(s.get("recipe_card_id") or s.get("fx_recipe") or select_local_recipe(
+            str(s.get("fx_tag") or ""),
+            str(s.get("fx_recipe") or ""),
+            ctx["fx_family"],
+            ctx["polarity"],
+        )["recipe_card_id"])
+        recipe_meta = RECIPE_BY_ID.get(recipe_id) or select_local_recipe(
+            str(s.get("fx_tag") or ""), recipe_id, ctx["fx_family"], ctx["polarity"]
+        )
+        recipe_id = recipe_meta["recipe_card_id"]
+        sfx_cue = str(s.get("sfx_cue") or recipe_meta["sfx_cue"])
+        has_avatar = bool(s.get("has_avatar_circle", False))
+        raw_sz = s.get("safe_zone")
+        if isinstance(raw_sz, dict) and int(raw_sz.get("canvas_width", width)) == width and int(raw_sz.get("canvas_height", height)) == height:
+            box = raw_sz
+        else:
+            box = compute_safe_zone(recipe_meta["box_norm"], width=width, height=height, has_avatar_circle=has_avatar)
+
+        clip_entry: Dict[str, Any] = {
+            "shot_id": sid,
+            "start_sec": round(t_start, 3),
+            "end_sec": round(t_start + dur, 3),
+            "duration_sec": dur,
+            "recipe_card_id": recipe_id,
+            "fx_family": ctx["fx_family"],
+            "has_avatar_circle": has_avatar,
+            "safe_zone": box,
+            "sfx_cue": sfx_cue,
+            "sfx_path": sfx_map.get(sfx_cue) if render_sfx else None,
+        }
+
+        if backend == "remotion-shotcraft" and effective_backend != "remotion-shotcraft->native-fallback":
+            matched = s.get("shotcraft_match") or match_shotcraft_card(
+                shotcraft_cards, str(s.get("fx_tag") or ""), recipe_id, ctx["fx_family"], ctx["polarity"]
+            )
+            src_rel = str((matched or {}).get("source") or "")
+            assert sc_root is not None
+            src_ok = bool(src_rel) and (sc_root / src_rel).is_file()
+            clip_entry["shotcraft_match"] = matched
+            clip_entry["source_exists"] = src_ok
+            clip_entry["status"] = "remotion_plan_ready"
+            clip_entry["path"] = None
+            comp_name = re.sub(r"[^A-Za-z0-9_-]", "", str((matched or {}).get("name") or recipe_id))
+            remotion_commands.append({
+                "shot_id": sid,
+                "composition": comp_name,
+                "source_exists": src_ok,
+                "cmd": [
+                    "npx", "remotion", "render", comp_name,
+                    str(clips_dir / f"{safe_sid}_{recipe_id}.mov"),
+                    f"--props={out_dir / 'remotion_fx_props.json'}",
+                    "--codec=prores", "--prores-profile=4444",
+                ],
+            })
+        else:
+            out_mov = clips_dir / f"{safe_sid}_{recipe_id}.mov"
+            meta = _render_native_mov(recipe_id, out_mov, width, height, fps, dur, box, accent_rgb)
+            clip_entry["status"] = "rendered"
+            clip_entry["path"] = str(out_mov)
+            clip_entry.update(meta)
+            rendered_count += 1
+
+        clips.append(clip_entry)
+
+    props_path: Optional[str] = None
+    if backend == "remotion-shotcraft":
+        props = {
+            "schema_version": "1.0",
+            "profile_id": ctx["profile_id"],
+            "theme_tokens": {
+                "polarity": ctx["polarity"],
+                "accent_hex": ctx["accent_hex"],
+                "fx_family": ctx["fx_family"],
+                "highlight_style": ctx["highlight_style"],
+            },
+            "node_modules_present": has_node_modules,
+            "commands": remotion_commands,
+        }
+        pp = out_dir / "remotion_fx_props.json"
+        pp.write_text(json.dumps(props, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        props_path = str(pp)
+
+    manifest = {
+        "schema_version": "1.0",
+        "profile_id": ctx["profile_id"],
+        "fx_family": ctx["fx_family"],
+        "backend": effective_backend,
+        "width": width,
+        "height": height,
+        "fps": fps,
+        "planned_count": len(enabled_shots),
+        "rendered_count": rendered_count,
+        "sfx_files": sfx_map,
+        "remotion_props_path": props_path,
+        "clips": clips,
+    }
+    mf_path = out_dir / "fx_manifest.json"
+    mf_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return {"ok": True, "manifest_path": str(mf_path), "manifest": manifest}
+
+
+def insert_fx_into_video(
+    base_video: Path,
+    fx_manifest: Dict[str, Any],
+    out_video: Path,
+    out_report: Path,
+    mix_sfx: bool = False,
+    plan_only: bool = False,
+    profile_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    base_fp = Path(base_video).resolve()
+    if not base_fp.is_file():
+        raise FileNotFoundError(f"Base video not found: {base_fp}")
+    out_vid = Path(out_video).resolve()
+    out_rep = Path(out_report).resolve()
+
+    base_info = _probe_media(base_fp)
+    if not base_info["has_video"]:
+        raise RuntimeError(f"Base video has no video stream: {base_fp}")
+    base_dur = base_info["duration"]
+    width = base_info["width"] or int(fx_manifest.get("width") or 1920)
+    height = base_info["height"] or int(fx_manifest.get("height") or 1080)
+
+    all_clips = list(fx_manifest.get("clips") or [])
+    planned_count = int(fx_manifest.get("planned_count", len(all_clips)))
+    rendered_clips = [c for c in all_clips if c.get("status") == "rendered" and c.get("path")]
+
+    safe_zone_violations: List[Dict[str, Any]] = []
+    valid_clips: List[Dict[str, Any]] = []
+    for c in rendered_clips:
+        clip_fp = Path(str(c["path"])).resolve()
+        if not clip_fp.is_file():
+            raise FileNotFoundError(f"Rendered FX clip missing: {clip_fp}")
+        s_t = float(c.get("start_sec", 0.0))
+        e_t = float(c.get("end_sec", 0.0))
+        if s_t < -0.001 or e_t <= s_t or e_t > base_dur + 0.05:
+            raise ValueError(
+                f"FX clip {c.get('shot_id')} interval [{s_t}, {e_t}] outside base video duration [0, {base_dur:.3f}]"
+            )
+        box = c.get("safe_zone") or {}
+        sz_ok, viols = check_safe_zone_box(box, width=width, height=height, has_avatar_circle=bool(c.get("has_avatar_circle", False)))
+        if not sz_ok:
+            safe_zone_violations.append({"shot_id": c.get("shot_id"), "violations": viols})
+        valid_clips.append({**c, "resolved_path": str(clip_fp)})
+
+    inputs: List[str] = ["-i", str(base_fp)]
+    filter_parts: List[str] = []
+    cur_v = "0:v"
+    for idx, c in enumerate(valid_clips, start=1):
+        inputs.extend(["-i", c["resolved_path"]])
+        s_t = float(c["start_sec"])
+        e_t = float(c["end_sec"])
+        fx_lbl = f"fx{idx}"
+        out_lbl = f"v{idx}"
+        filter_parts.append(f"[{idx}:v]setpts=PTS-STARTPTS+{s_t:.3f}/TB[{fx_lbl}]")
+        filter_parts.append(f"[{cur_v}][{fx_lbl}]overlay=0:0:enable='between(t,{s_t:.3f},{e_t:.3f})':eof_action=pass[{out_lbl}]")
+        cur_v = out_lbl
+
+    audio_map: Optional[str] = None
+    sfx_inputs: List[Tuple[int, float]] = []
+    if mix_sfx:
+        next_idx = 1 + len(valid_clips)
+        for c in valid_clips:
+            sp = c.get("sfx_path")
+            if sp and Path(str(sp)).is_file():
+                inputs.extend(["-i", str(Path(str(sp)).resolve())])
+                sfx_inputs.append((next_idx, max(0.0, float(c["start_sec"]))))
+                next_idx += 1
+
+        if sfx_inputs:
+            mix_labels: List[str] = []
+            if base_info["has_audio"]:
+                mix_labels.append("[0:a]")
+            else:
+                filter_parts.append(f"anullsrc=channel_layout=stereo:sample_rate=44100,atrim=0:{base_dur:.3f}[abase]")
+                mix_labels.append("[abase]")
+            for s_i, (inp_idx, s_t) in enumerate(sfx_inputs, start=1):
+                delay_ms = int(round(s_t * 1000.0))
+                lbl = f"sfx{s_i}"
+                filter_parts.append(f"[{inp_idx}:a]adelay={delay_ms}|{delay_ms},volume=0.22[{lbl}]")
+                mix_labels.append(f"[{lbl}]")
+            filter_parts.append(f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:normalize=0[aout]")
+            audio_map = "[aout]"
+        elif base_info["has_audio"]:
+            audio_map = "0:a"
+    elif base_info["has_audio"]:
+        audio_map = "0:a"
+
+    cmd: List[str] = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", *inputs]
+    if filter_parts:
+        cmd.extend(["-filter_complex", ";".join(filter_parts)])
+        cmd.extend(["-map", f"[{cur_v}]" if cur_v != "0:v" else "0:v"])
+    else:
+        cmd.extend(["-map", "0:v"])
+    if audio_map is not None:
+        cmd.extend(["-map", audio_map, "-c:a", "aac", "-b:a", "192k"])
+    cmd.extend(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", "-preset", "veryfast", "-movflags", "+faststart", str(out_vid)])
+
+    video_stream_ok = False
+    duration_diff = 0.0
+    out_sha = None
+    if not plan_only:
+        out_vid.parent.mkdir(parents=True, exist_ok=True)
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        if proc.returncode != 0:
+            raise RuntimeError(f"ffmpeg fx-insert failed: {proc.stderr.strip()}")
+        out_info = _probe_media(out_vid)
+        video_stream_ok = out_info["has_video"] and out_vid.stat().st_size > 0
+        duration_diff = round(abs(out_info["duration"] - base_dur), 3)
+        if not video_stream_ok or duration_diff > 0.2:
+            raise RuntimeError(f"fx-insert verification failed: video_ok={video_stream_ok}, duration_diff={duration_diff}s")
+        out_sha = _sha256_file(out_vid)
+
+    inserted_count = len(valid_clips)
+    safe_zone_ok = len(safe_zone_violations) == 0
+    insert_ratio = round(inserted_count / max(1, planned_count), 3) if planned_count > 0 else 1.0
+    report = {
+        "schema_version": "1.0",
+        "ok": safe_zone_ok and (plan_only or (video_stream_ok and duration_diff <= 0.2)),
+        "profile_id": str(fx_manifest.get("profile_id") or (profile_dir.name if profile_dir else "unknown")),
+        "backend": str(fx_manifest.get("backend") or "native"),
+        "plan_only": plan_only,
+        "base_video": str(base_fp),
+        "out_video": str(out_vid),
+        "planned_count": planned_count,
+        "inserted_count": inserted_count,
+        "sfx_mixed_count": len(sfx_inputs),
+        "insert_ratio": insert_ratio,
+        "safe_zone_ok": safe_zone_ok,
+        "safe_zone_violations": safe_zone_violations,
+        "video_stream_ok": video_stream_ok,
+        "duration_diff_sec": duration_diff,
+        "output_sha256": out_sha,
+        "ffmpeg_cmd": cmd,
+    }
+    out_rep.parent.mkdir(parents=True, exist_ok=True)
+    out_rep.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return {"ok": report["ok"], "report_path": str(out_rep), "report": report}

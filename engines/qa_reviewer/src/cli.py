@@ -42,6 +42,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_aud.add_argument("--avatar-plan", default=None)
     p_aud.add_argument("--subtitle-qa", default=None)
     p_aud.add_argument("--cover-spec", default=None)
+    p_aud.add_argument("--fx-insert-report", default=None, help="Optional fx_insert_report.json to guard against uninserted FX or safe-zone violations")
     p_aud.add_argument("--max-fx-drift", type=float, default=0.25)
     p_aud.add_argument("--out", default=None, help="Optional output audit report JSON path")
 
@@ -72,6 +73,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 avatar_plan=_load_optional_json(args.avatar_plan),
                 subtitle_qa=_load_optional_json(args.subtitle_qa),
                 cover_spec=_load_optional_json(args.cover_spec),
+                fx_insert_report=_load_optional_json(args.fx_insert_report),
                 max_fx_ratio_drift=args.max_fx_drift,
                 out_path=Path(args.out) if args.out else None,
             )
