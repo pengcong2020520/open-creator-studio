@@ -5,7 +5,7 @@
 
 [English](./README_EN.md) · [开放标准 `creator-dna/v1`](./spec/creator-dna-v1/SPEC.md) · [基线方案 `MASTER_PLAN.md`](./docs/MASTER_PLAN.md) · [Phase 1 评审报告](./docs/reviews/phase_1_review.md) · [贡献指南](./CONTRIBUTING.md)
 
-这套**宿主 Agent 原生、公私双分层、零外部付费 API 强绑、零平台爬虫**的开源自媒体创作 Skill 套件。加载到 Claude Code、Codex、Antigravity、Pi 或 OpenCode 后，只需一份 `creator-dna/v1` 风格档案，即可串联 **3 位冷启动与进化教练 + 6 套生产流水线 + 1 位贯穿全程的 DNA 独立质检师（共 10 个 Skill）**，完成从建档、训练体检、爆款基因复盘自进化到选题、口播、配音、导演、克制出镜、动效特效剪辑总装与反标准化审计的全链路闭环。
+这套**宿主 Agent 原生、公私双分层、零外部付费 API 强绑、零平台爬虫**的开源自媒体创作 Skill 套件。加载到 Claude Code、Codex、Antigravity、Pi 或 OpenCode 后，只需一份 `creator-dna/v1` 风格档案，即可串联 **3 位冷启动与进化教练 + 6 套生产流水线 + 1 位贯穿全程的 DNA 独立质检师（共 10 个 Skill）**，并内置**双引擎自进化飞轮**——**外循环**由 `creator-growth-retro` 从线上数据提炼 `viral_genes` 爆款基因迭代 DNA，**内循环**由 `creator-profile-coach` 持续捕获人机对话偏好纠偏与改稿 Diff（严格区分 `one_off` / `recurring`、带快照回滚）固化进 DNA 与本地 RAG，让工作流越跑越像本人。
 
 ## 架构全景图
 

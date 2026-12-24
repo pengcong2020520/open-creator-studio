@@ -57,5 +57,7 @@
    - `edit_grammar.json -> motion_fx_profile`：`fx_family`、`fx_density_ratio`、`highlight_style`、`transition_style`、`subtitle_motion`、`bgm_energy`、`cue_tag_map`；
    - `style_dna.json -> narrative_logic`：`reasoning_pattern`、`hook_style`、`density_level`；
    - `channel_dna.json -> viral_genes`：`generation`、`winning_hook_patterns`、`winning_title_formulas`、`proven_topic_angles`、`optimal_duration_sec`、`effective_fx_density_range`、`effective_avatar_ratio_range`。
-3. **打通两代 DNA 闭环自进化飞轮**：`growth_retro` 诊断高转化与瓶颈后自动提炼/递增 `viral_genes`、演化 `narrative_logic.hook_style` 与 `motion_fx_profile.fx_density_ratio`，经 `apply-patch --confirm` 安全回写 `public/` 后，下游 `topic-scout`、`script-style`、`video-director`、`video-editing fx-plan` 与 `qa-reviewer` 全部真实发生可量化产出变化（由 `tests/test_phase3_10skill_dna_e2e.py` 自动化断言守护）。
+3. **打通双引擎自进化飞轮**：
+   - **外循环（线上数据驱动）**：`growth_retro` 诊断高转化与瓶颈后自动提炼/递增 `viral_genes`、演化 `narrative_logic.hook_style` 与 `motion_fx_profile.fx_density_ratio`，经 `apply-patch --confirm` 安全回写 `public/` 后，下游全部 Skill 真实发生可量化产出变化；
+   - **内循环（人机对话纠偏驱动）**：`profile_coach` 新增 `record-feedback` / `distill-preferences` / `apply-dna-patch` / `rollback-dna`，将对话偏好严格区隔 `one_off` 与 `recurring`、经内存 Schema 校验与 `private/dna_history/` 快照备份后原子写回 `public/` 并支持 `--append-rag` 沉淀本地语料与一键字节级回滚（均由 `tests/test_phase3_10skill_dna_e2e.py` 自动化断言守护）。
 

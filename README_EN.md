@@ -5,7 +5,7 @@
 
 [简体中文](./README.md) · [`creator-dna/v1` Spec](./spec/creator-dna-v1/SPEC.md) · [Baseline `MASTER_PLAN.md`](./docs/MASTER_PLAN.md) · [Phase 1 Review](./docs/reviews/phase_1_review.md) · [Contributing](./CONTRIBUTING.md)
 
-An open-source, **host-Agent-native, public/private-layered, zero-external-API-key, zero-crawler** Skill suite for self-evolving video creators. Load it into Claude Code, Codex, Antigravity, or OpenCode and drive **3 cold-start & growth coaches + 6 production pipelines + 1 cross-stage DNA QA reviewer (10 skills total)** from a single portable `creator-dna/v1` profile—including closed-loop `viral_genes` evolution across every downstream skill.
+An open-source, **host-Agent-native, public/private-layered, zero-external-API-key, zero-crawler** Skill suite for self-evolving video creators. Load it into Claude Code, Codex, Antigravity, or OpenCode and drive **3 cold-start & growth coaches + 6 production pipelines + 1 cross-stage DNA QA reviewer (10 skills total)** powered by a **dual-engine self-evolution flywheel**: the **outer loop** (`creator-growth-retro`) extracts `viral_genes` from online performance data, while the **inner loop** (`creator-profile-coach`) distills recurring human-AI chat corrections (strictly separating `one_off` vs `recurring`, with atomic snapshot rollback) into your DNA and local RAG corpus.
 
 ## Architecture Overview
 

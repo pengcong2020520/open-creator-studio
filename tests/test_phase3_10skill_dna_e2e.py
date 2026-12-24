@@ -14,8 +14,10 @@ if str(REPO_ROOT) not in sys.path:
 
 from engines.growth_retro.src.evolve import run_evolve
 from engines.growth_retro.src.patcher import apply_patch
+from engines.profile_coach.src.feedback_loop import apply_dna_patch, distill_preferences, record_feedback, rollback_dna
 from engines.profile_coach.src.validator import validate_profile
 from engines.qa_reviewer.src.reviewer import audit_dna_alignment, build_rubric
+from engines.script_style.src.linter import lint_script
 from engines.script_style.src.retriever import retrieve_style_anchors
 from engines.script_style.src.review_gate import build_review_rubric
 from engines.topic_scout.src.scoring import score_candidates
@@ -192,6 +194,111 @@ class TestPhase3TenSkillDNAE2E(unittest.TestCase):
                 qa_rub_v2["rubrics"]["director"]["fx_density_ratio"],
                 qa_rub_v1["rubrics"]["director"]["fx_density_ratio"],
             )
+
+    def test_inner_loop_conversational_feedback_and_rollback(self) -> None:
+        """record-feedback (one_off vs recurring) -> distill -> apply-dna-patch --confirm --append-rag -> downstream change -> byte-exact rollback."""
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            prof_dir = td / "my_profile"
+            shutil.copytree(self.dark, prof_dir)  # Start from geek-dark-minimal (neon_glitch_box)
+            pub_dir = prof_dir / "public"
+            orig_bytes = {
+                fn: (pub_dir / fn).read_bytes()
+                for fn in ("style_dna.json", "edit_grammar.json")
+            }
+
+            sp = td / "script.md"
+            sp.write_text(SAMPLE_SCRIPT, encoding="utf-8")
+
+            # Log 1 one_off (MUST be excluded!) + 2 recurring corrections
+            record_feedback(
+                prof_dir,
+                stage="script",
+                category="avoid_phrase",
+                scope="one_off",
+                note="本期临时不用这个词",
+                proposed_value="临时一次性测试词",
+            )
+            record_feedback(
+                prof_dir,
+                stage="script",
+                category="avoid_phrase",
+                scope="recurring",
+                note="长期禁用空洞总结词",
+                before="毋庸置疑",
+                after="直接拿实测结果说话，少绕弯子",
+                proposed_value="毋庸置疑",
+            )
+            record_feedback(
+                prof_dir,
+                stage="editing",
+                category="visual_fx",
+                scope="recurring",
+                note="偏好黄色荧光笔划重点",
+                target_file="edit_grammar.json",
+                target_path="motion_fx_profile.highlight_style",
+                operation="set",
+                proposed_value="yellow_marker_underline",
+            )
+
+            patch_fp = td / "dna_pref_patch.json"
+            dist = distill_preferences(prof_dir, patch_fp)
+            self.assertTrue(dist["ok"])
+            self.assertEqual(dist["ignored_one_off_count"], 1)
+            patch_txt = patch_fp.read_text(encoding="utf-8")
+            self.assertNotIn("临时一次性测试词", patch_txt)
+            self.assertIn("毋庸置疑", patch_txt)
+            self.assertIn("yellow_marker_underline", patch_txt)
+
+            # Dry run leaves public/ untouched
+            dry = apply_dna_patch(prof_dir, patch_fp, dry_run=True)
+            self.assertEqual(dry["mode"], "dry_run")
+            self.assertEqual((pub_dir / "style_dna.json").read_bytes(), orig_bytes["style_dna.json"])
+
+            # Confirm apply with --append-rag
+            applied = apply_dna_patch(prof_dir, patch_fp, confirm=True, append_rag=True)
+            self.assertTrue(applied["ok"])
+            self.assertEqual(applied["mode"], "applied")
+            self.assertEqual(applied["rag_chunks_added"], 1)
+            snap_id = applied["snapshot_id"]
+
+            # 1. New banned phrase is immediately blocked by script_style lint!
+            bad_script = "直接看结果：毋庸置疑这套流程很有用。\n" + SAMPLE_SCRIPT
+            lint_res = lint_script(bad_script, profile_dir=prof_dir)
+            self.assertIn("毋庸置疑", json.dumps(lint_res, ensure_ascii=False))
+            self.assertFalse(lint_res["ok"])
+
+            # 2. Approved `after` sentence is retrieved from local private RAG!
+            ret_res = retrieve_style_anchors(prof_dir, "实测结果 少绕弯子", top_k=3)
+            self.assertEqual(ret_res["source_mode"], "private_rag")
+            self.assertTrue(any("直接拿实测结果说话" in r["text"] for r in ret_res["results"]))
+
+            # 3. Updated highlight_style takes effect immediately in director, editing fx-plan & qa-reviewer!
+            sl = build_plan(prof_dir, sp)["shotlist"]
+            fx = build_fx_plan(prof_dir, sl)["plan"]
+            rub = build_rubric(prof_dir, stage="editing")["rubric"]
+            self.assertEqual(sl["motion_fx_profile"]["highlight_style"], "yellow_marker_underline")
+            self.assertEqual(fx["highlight_style"], "yellow_marker_underline")
+            self.assertEqual(rub["rubrics"]["editing"]["highlight_style"], "yellow_marker_underline")
+
+            # 4. Feedback log marks promoted recurring items as promoted, keeps one_off pending!
+            log_lines = [
+                json.loads(ln)
+                for ln in (prof_dir / "private/feedback/feedback_log.jsonl").read_text(encoding="utf-8").splitlines()
+                if ln.strip()
+            ]
+            by_scope = {e["scope"]: [] for e in log_lines}
+            for e in log_lines:
+                by_scope[e["scope"]].append(e["status"])
+            self.assertEqual(by_scope["one_off"], ["pending"])
+            self.assertEqual(by_scope["recurring"], ["promoted", "promoted"])
+
+            # 5. rollback-dna restores byte-exact original public/ JSON files!
+            rb = rollback_dna(prof_dir, snap_id)
+            self.assertTrue(rb["ok"])
+            self.assertTrue(rb["validation_ok"])
+            self.assertEqual((pub_dir / "style_dna.json").read_bytes(), orig_bytes["style_dna.json"])
+            self.assertEqual((pub_dir / "edit_grammar.json").read_bytes(), orig_bytes["edit_grammar.json"])
 
 
 if __name__ == "__main__":
