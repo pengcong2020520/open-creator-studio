@@ -43,8 +43,29 @@ class TestVideoDirector(unittest.TestCase):
                 html_txt = html_fp.read_text(encoding="utf-8")
                 self.assertIn(expected_bg, html_txt)
                 self.assertIn(expected_accent, html_txt)
-                self.assertNotIn("https://", html_txt)
-                self.assertNotIn("http://", html_txt)
+                self.assertIn("全局时间轴", html_txt)
+                self.assertIn("下游执行清单", html_txt)
+                self.assertIn("节奏稳定", html_txt)
+                self.assertIn("画面强相关", html_txt)
+                self.assertIn("底部单字幕", html_txt)
+                self.assertIn("平台合规", html_txt)
+                for forbidden in (
+                    "https://",
+                    "http://",
+                    "GitHub",
+                    "B站",
+                    "motion_card",
+                    "paper_fold_reveal",
+                    "split_paper_slide",
+                    "warm_counter_card",
+                    "terminal_gate",
+                    "screencast",
+                    "before_after",
+                    "outro_card",
+                    "avatar: none",
+                    "avatar:none",
+                ):
+                    self.assertNotIn(forbidden, html_txt, f"Unexpected token {forbidden!r} in storyboard HTML")
 
     def test_standalone_pause_click_play_and_short_script_avatar_budget(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
