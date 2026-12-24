@@ -5,7 +5,7 @@
 
 [简体中文](./README.md) · [`creator-dna/v1` Spec](./spec/creator-dna-v1/SPEC.md) · [Baseline `MASTER_PLAN.md`](./docs/MASTER_PLAN.md) · [Phase 1 Review](./docs/reviews/phase_1_review.md) · [Contributing](./CONTRIBUTING.md)
 
-An open-source, **host-Agent-native, public/private-layered, zero-external-API-key, zero-crawler** Skill suite for video creators. Load it into Claude Code, Codex, Antigravity, or OpenCode and drive **3 cold-start & growth coaches + 6 production pipelines** from a single portable `creator-dna/v1` profile—covering setup, recording audit, BYOD retro, topic scoring, script styling, TTS engineering, directing, restrained avatar overlay, and editing delivery.
+An open-source, **host-Agent-native, public/private-layered, zero-external-API-key, zero-crawler** Skill suite for self-evolving video creators. Load it into Claude Code, Codex, Antigravity, or OpenCode and drive **3 cold-start & growth coaches + 6 production pipelines + 1 cross-stage DNA QA reviewer (10 skills total)** powered by a **dual-engine self-evolution flywheel**: the **outer loop** (`creator-growth-retro`) extracts `viral_genes` from online performance data, while the **inner loop** (`creator-profile-coach`) distills recurring human-AI chat corrections (strictly separating `one_off` vs `recurring`, with atomic snapshot rollback) into your DNA and local RAG corpus.
 
 ## Architecture Overview
 
@@ -22,19 +22,21 @@ An open-source, **host-Agent-native, public/private-layered, zero-external-API-k
          ┌──────────────────────────────────┴──────────────────────────────────┐
          ▼                                                                     ▼
   [3 Coaches & Growth Loop]                                        [6 Production Pipelines]
-  1. creator-profile-coach  (init / extract / adopt / pack)        4. creator-topic-scout    (score / brief)
+  1. creator-profile-coach  (init / extract / adopt / pack)        4. creator-topic-scout    (score / viral genes)
   2. creator-clone-mentor   (guide / audit / Colab pack)           5. creator-script-style   (RAG / de-AI / gate)
-  3. creator-growth-retro   (BYOD retro / safe patching)           6. creator-voice-tts      (v2.6 voice QA)
-         │                                                         7. creator-video-director (5 gates / HTML board)
-         └────────────────── Metrics & Style Loop ◄──────────────┤ 8. creator-digital-human  (~10% v2.3 avatar)
-                                                                   9. creator-video-editing  (subs / cover / dual)
+  3. creator-growth-retro   (BYOD retro / viral-gene evolution)    6. creator-voice-tts      (v2.6 voice QA)
+         │                                                         7. creator-video-director (5 gates / FX board)
+         └──────────── Viral Genes & DNA Evolution Loop ◄────────┤ 8. creator-digital-human  (~10% v2.3 avatar)
+                                                                   9. creator-video-editing  (FX / subs / dual)
+                                                                   ▼
+                                           [Cross-Stage] 10. creator-qa-reviewer (DNA Rubric / E_DNA_DRIFT / 3-round breaker)
 ```
 
-## 9-Skill Directory
+## 10-Skill Directory
 
 | # | Skill | Group | CLI Entrypoint | Key Capabilities |
 | --- | --- | --- | --- | --- |
-| 1 | [`creator-profile-coach`](./skills/creator-profile-coach/SKILL.md) | Coach | `./engines/profile_coach/coach.sh` | Profile init, style extraction, structured methodology adoption, safe `.zip` export/import |
+| 1 | [`creator-profile-coach`](./skills/creator-profile-coach/SKILL.md) | Coach | `./engines/profile_coach/coach.sh` | Profile init, style extraction, inner-loop conversational preference evolution & rollback (`record-feedback` / `distill-preferences` / `apply-dna-patch` / `rollback-dna`), safe `.zip` packs |
 | 2 | [`creator-clone-mentor`](./skills/creator-clone-mentor/SKILL.md) | Coach | `./engines/clone_mentor/mentor.sh` | L0/L1/L2 preflight checklists, domain cue cards, real FFT audio audit & Drive-persistent Colab notebooks |
 | 3 | [`creator-growth-retro`](./skills/creator-growth-retro/SKILL.md) | Coach | `./engines/growth_retro/retro.sh` | Zero-crawler BYOD ingest, 5-funnel diagnosis, roadmap evolution & schema-validated `public/` patching |
 | 4 | [`creator-topic-scout`](./skills/creator-topic-scout/SKILL.md) | Production | `./engines/topic_scout/scout.sh` | Explainable topic scoring, saturation penalty, clean title drafts & `topic_brief.json` handoff |
@@ -42,7 +44,8 @@ An open-source, **host-Agent-native, public/private-layered, zero-external-API-k
 | 6 | [`creator-voice-tts`](./skills/creator-voice-tts/SKILL.md) | Production | `./engines/voice_tts/voice.sh` | Boundary-safe lexicon, mixed ZH/EN pace lock, room-tone tail repair, equal-power stitching & `Qwen3-TTS` commands |
 | 7 | [`creator-video-director`](./skills/creator-video-director/SKILL.md) | Production | `./engines/video_director/director.sh` | Theme-aware treatments, 5 hard gates on `shotlist.json`, zero-CDN offline HTML storyboard |
 | 8 | [`creator-digital-human`](./skills/creator-digital-human/SKILL.md) | Production | `./engines/digital_human/avatar.sh` | ~10% restrained avatar planning, `87f` single-chunk padding, `v2.3` Colab pack, 6 QA gates & `ffmpeg` overlay |
-| 9 | [`creator-video-editing`](./skills/creator-video-editing/SKILL.md) | Production | `./engines/video_editing/edit.sh` | Concise subtitle gate, theme tokens, 160px cover audit, `-11 LUFS` dual-version master plan & delivery pack |
+| 9 | [`creator-video-editing`](./skills/creator-video-editing/SKILL.md) | Production | `./engines/video_editing/edit.sh` | DNA FX planning (`fx-plan`), concise subtitle gate, theme tokens, 160px cover audit & `-11 LUFS` dual masters |
+| 10 | [`creator-qa-reviewer`](./skills/creator-qa-reviewer/SKILL.md) | QA | `./engines/qa_reviewer/review.sh` | Per-author DNA rubrics, anti-homogenization `E_DNA_DRIFT` gate & 3-round blind verdict breaker |
 
 ## Switch Community Style Packs in One Command
 
@@ -63,7 +66,7 @@ Two anonymized benchmark public packs are included out of the box: `tech-warm-pa
 ## Quick Install into Host Agents
 
 ```bash
-# List all 9 bundled skills
+# List all 10 bundled skills
 ./scripts/install_skills.sh --list
 
 # Symlink into your host Agent (claude | codex | antigravity | agents)
@@ -81,8 +84,8 @@ Two anonymized benchmark public packs are included out of the box: `tech-warm-pa
 
 This runs:
 1. `python3 scripts/privacy_release_gate.py --root . --strict --json` (zero media/weights, zero crawlers via AST, image face check when images exist, and optional `--extra-blocklist-file`)
-2. All root unit & full 9-Skill end-to-end integration tests
-3. All 9 individual engine test suites plus `retro.sh security-check`
+2. All root unit & full 10-Skill end-to-end integration tests (including dual-engine DNA evolution)
+3. All 10 individual engine test suites plus `retro.sh security-check` (13 stages total)
 
 ## Roadmap & Baseline Reviews
 

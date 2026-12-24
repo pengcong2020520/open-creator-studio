@@ -5,7 +5,7 @@
 
 [English](./README_EN.md) · [开放标准 `creator-dna/v1`](./spec/creator-dna-v1/SPEC.md) · [基线方案 `MASTER_PLAN.md`](./docs/MASTER_PLAN.md) · [Phase 1 评审报告](./docs/reviews/phase_1_review.md) · [贡献指南](./CONTRIBUTING.md)
 
-一套**宿主 Agent 原生、公私双分层、零外部付费 API 强绑、零平台爬虫**的开源自媒体创作 Skill 套件。加载到 Claude Code、Codex、Antigravity、Pi 或 OpenCode 后，只需一份 `creator-dna/v1` 风格档案，即可串联 **3 位冷启动与进化教练 + 6 套生产流水线**，完成从建档、训练体检、复盘进化到选题、口播、配音、导演、克制出镜与总装交付的全链路闭环。
+这套**宿主 Agent 原生、公私双分层、零外部付费 API 强绑、零平台爬虫**的开源自媒体创作 Skill 套件。加载到 Claude Code、Codex、Antigravity、Pi 或 OpenCode 后，只需一份 `creator-dna/v1` 风格档案，即可串联 **3 位冷启动与进化教练 + 6 套生产流水线 + 1 位贯穿全程的 DNA 独立质检师（共 10 个 Skill）**，并内置**双引擎自进化飞轮**——**外循环**由 `creator-growth-retro` 从线上数据提炼 `viral_genes` 爆款基因迭代 DNA，**内循环**由 `creator-profile-coach` 持续捕获人机对话偏好纠偏与改稿 Diff（严格区分 `one_off` / `recurring`、带快照回滚）固化进 DNA 与本地 RAG，让工作流越跑越像本人。
 
 ## 架构全景图
 
@@ -22,19 +22,21 @@
          ┌──────────────────────────────────┴──────────────────────────────────┐
          ▼                                                                     ▼
   【3 位冷启动与进化教练】                                               【6 套生产流水线】
-  1. creator-profile-coach  (建档/拆解/导入导出)                         4. creator-topic-scout    (选题打分/Brief)
+  1. creator-profile-coach  (建档/拆解/导入导出)                         4. creator-topic-scout    (选题打分/爆款基因)
   2. creator-clone-mentor   (一鱼两吃/体检/Colab)                        5. creator-script-style   (RAG/去AI/盲评)
-  3. creator-growth-retro   (BYOD 复盘/补丁自进化)                       6. creator-voice-tts      (v2.6 稳态配音)
-         │                                                               7. creator-video-director (5门禁/分镜板)
-         └────────────────────── 数据与风格反哺 ◄───────────────────────┤ 8. creator-digital-human  (~10% v2.3出镜)
-                                                                         9. creator-video-editing  (字幕/封面/双版)
+  3. creator-growth-retro   (BYOD 复盘/爆款基因进化)                     6. creator-voice-tts      (v2.6 稳态配音)
+         │                                                               7. creator-video-director (5门禁/分镜与FX)
+         └────────────────────── 爆款基因 & DNA 演进反哺 ◄───────────────┤ 8. creator-digital-human  (~10% v2.3出镜)
+                                                                         9. creator-video-editing  (特效/字幕/双版)
+                                                                         ▼
+                                              【贯穿全程】10. creator-qa-reviewer (DNA 标尺 / E_DNA_DRIFT / 3 轮熔断)
 ```
 
-## 9-Skill 完整速查表
+## 10-Skill 完整速查表
 
 | # | Skill | 类型 | CLI 入口 | 核心能力 |
 | --- | --- | --- | --- | --- |
-| 1 | [`creator-profile-coach`](./skills/creator-profile-coach/SKILL.md) | 教练 | `./engines/profile_coach/coach.sh` | 初始化档案、文稿提取语言特征、拆解吸收标杆方法论、安全导出/导入 `.zip` 风格包 |
+| 1 | [`creator-profile-coach`](./skills/creator-profile-coach/SKILL.md) | 教练 | `./engines/profile_coach/coach.sh` | 初始化档案、语言特征提取、内循环对话纠偏固化/回滚（`record-feedback` / `distill-preferences` / `apply-dna-patch` / `rollback-dna`）与公开包导入导出 |
 | 2 | [`creator-clone-mentor`](./skills/creator-clone-mentor/SKILL.md) | 教练 | `./engines/clone_mentor/mentor.sh` | L0/L1/L2 开拍检查单、行业专词提词卡、FFT 真实音频体检与 Drive 持久化 Colab 训练包 |
 | 3 | [`creator-growth-retro`](./skills/creator-growth-retro/SKILL.md) | 教练 | `./engines/growth_retro/retro.sh` | 0 爬虫 BYOD 数据入库、5 环节定量归因、迭代路谱与 Schema 校验安全回写 `public/` |
 | 4 | [`creator-topic-scout`](./skills/creator-topic-scout/SKILL.md) | 生产 | `./engines/topic_scout/scout.sh` | 多维可解释选题评分、重复饱和扣分、标题草案净化与 `topic_brief.json` 锁定 |
@@ -42,7 +44,8 @@
 | 6 | [`creator-voice-tts`](./skills/creator-voice-tts/SKILL.md) | 生产 | `./engines/voice_tts/voice.sh` | 边界保护词库、中英混速锁、真实房声尾气口修补、等功率交叉淡化与 `Qwen3-TTS` 命令生成 |
 | 7 | [`creator-video-director`](./skills/creator-video-director/SKILL.md) | 生产 | `./engines/video_director/director.sh` | 动态换肤策划案、`shotlist.json` 5 大硬门禁与零外链离线 HTML 审稿分镜板 |
 | 8 | [`creator-digital-human`](./skills/creator-digital-human/SKILL.md) | 生产 | `./engines/digital_human/avatar.sh` | ~10% 克制出镜规划、`87f` 单段补零、Colab `v2.3` 打包、6 道硬门禁与 `ffmpeg` 叠层命令 |
-| 9 | [`creator-video-editing`](./skills/creator-video-editing/SKILL.md) | 生产 | `./engines/video_editing/edit.sh` | 精简字幕硬门禁、双主题设计 Token、封面 160px 校验、`-11 LUFS` 同源双版母带与交付打包 |
+| 9 | [`creator-video-editing`](./skills/creator-video-editing/SKILL.md) | 生产 | `./engines/video_editing/edit.sh` | DNA 特效规划（`fx-plan`）、精简字幕硬门禁、双主题令牌、封面 160px 校验与 `-11 LUFS` 同源双版 |
+| 10 | [`creator-qa-reviewer`](./skills/creator-qa-reviewer/SKILL.md) | 质检 | `./engines/qa_reviewer/review.sh` | 围绕个人 DNA 动态生成标尺、反标准化漂移拦截（`E_DNA_DRIFT`）与 3 轮盲评熔断 |
 
 ## 1 条命令切换风格包演示
 
@@ -63,7 +66,7 @@
 ## 快速安装到宿主 Agent
 
 ```bash
-# 查看仓库内全部 9 个 Skill
+# 查看仓库内全部 10 个 Skill
 ./scripts/install_skills.sh --list
 
 # 软链安装到指定宿主 Agent（支持 claude | codex | antigravity | agents）
@@ -81,8 +84,8 @@
 
 该脚本依次执行：
 1. `python3 scripts/privacy_release_gate.py --root . --strict --json`（零真人、零媒体/权重、零爬虫 AST 与可选 `--extra-blocklist-file` 发版门禁）
-2. 根目录全量单元与 9-Skill 端到端集成测试
-3. 全部 9 套引擎各自 `*.sh test` 与 `retro.sh security-check`
+2. 根目录全量单元与 10-Skill 端到端 / 两代 DNA 自进化闭环测试
+3. 全部 10 套引擎各自 `*.sh test` 与 `retro.sh security-check`（共 13 阶段）
 
 ## 阶段进展与基线评审
 

@@ -33,6 +33,54 @@ def _load_profile(profile_dir: Path) -> Dict[str, Any]:
     return {"profile": prof, "brand_visual": bv, "edit_grammar": eg, "style_dna": sd}
 
 
+DEFAULT_MOTION_FX: Dict[str, Any] = {
+    "fx_family": "editorial_paper_glide",
+    "fx_density_ratio": 0.40,
+    "highlight_style": "warm_accent_pill",
+    "transition_style": "clean_cut",
+    "subtitle_motion": "steady_fade",
+    "bgm_energy": "warm_lo_fi",
+    "cue_tag_map": {
+        "hook": "intro_reveal",
+        "contrast": "split_compare",
+        "step": "step_card",
+        "metric": "number_callout",
+        "warning": "callout_badge",
+        "walkthrough": "focus_highlight",
+        "summary": "checklist_fade",
+    },
+}
+
+
+def _resolve_motion_fx(eg: Dict[str, Any]) -> Dict[str, Any]:
+    raw = eg.get("motion_fx_profile")
+    if not isinstance(raw, dict):
+        return dict(DEFAULT_MOTION_FX)
+    merged = dict(DEFAULT_MOTION_FX)
+    merged.update({k: v for k, v in raw.items() if k != "cue_tag_map"})
+    tag_map = dict(DEFAULT_MOTION_FX["cue_tag_map"])
+    if isinstance(raw.get("cue_tag_map"), dict):
+        tag_map.update({str(k): str(v) for k, v in raw["cue_tag_map"].items()})
+    merged["cue_tag_map"] = tag_map
+    return merged
+
+
+def _infer_fx_tag(idx: int, total: int, line: str, vkind: str) -> str:
+    if idx == 0:
+        return "hook"
+    if idx == total - 1 or vkind == "outro_card":
+        return "summary"
+    if vkind == "before_after" or any(k in line for k in ("对比", "之前", "之后", "差异", "反差")):
+        return "contrast"
+    if any(k in line for k in ("坑", "风险", "注意", "避免", "拦截", "报错", "警告")):
+        return "warning"
+    if any(k in line for k in ("%", "秒", "帧", "分", "倍", "指标", "数据", "比例", "成本")):
+        return "metric"
+    if vkind in {"screencast", "pagecam_evidence", "terminal_gate"} or any(k in line for k in ("实操", "命令", "终端", "网页", "录屏")):
+        return "walkthrough"
+    return "step"
+
+
 def _choose_visual_kind(idx: int, total: int, line: str, has_pause_play: bool, avatar_mode: str) -> str:
     if has_pause_play:
         return "audio_wave_stage"
@@ -72,6 +120,10 @@ def build_plan(
     prof = ctx["profile"]
 
     ap = dict(eg["avatar_policy"])
+    motion_fx = _resolve_motion_fx(eg)
+    narrative_logic = dict(sd.get("narrative_logic") or {})
+    fx_target_ratio = float(motion_fx["fx_density_ratio"])
+    fx_tag_map = dict(motion_fx.get("cue_tag_map") or {})
     profile_avatar_mode = str(ap["mode"])
     if profile_avatar_mode == "none" and open_mode not in {"profile", "none"}:
         raise ValueError("[E_AVATAR_FORBIDDEN_IN_NONE_MODE] edit_grammar.avatar_policy.mode == 'none' forbids avatar override.")
@@ -167,9 +219,28 @@ def build_plan(
                 "bottom_caption_layers": 0,
                 "caption_policy": "pure_listen_zero_caption",
                 "is_decorative_waveform": False,
+                "fx_tag": "metric",
+                "fx_enabled": True,
+                "fx_recipe": fx_tag_map.get("metric", "audio_wave_focus"),
+                "highlight_style": motion_fx["highlight_style"],
+                "transition": motion_fx["transition_style"],
+                "bgm_energy": motion_fx["bgm_energy"],
             })
 
     _emit_standalone_inserts(0)
+    # Deterministic FX selection matching DNA motion_fx_profile.fx_density_ratio
+    fx_target_count = max(1, min(total_lines, round(total_lines * fx_target_ratio)))
+    # Priority order: hook -> warning/contrast/metric/walkthrough -> evenly spaced steps
+    scored_fx_priority: List[Tuple[int, int]] = []
+    for idx, raw_line in enumerate(raw_lines):
+        clean_line = _CUE_RE.sub("", raw_line).strip()
+        vkind_est = _choose_visual_kind(idx, total_lines, clean_line, "PAUSE_CLICK_PLAY" in raw_line, avatar_mode)
+        tag = _infer_fx_tag(idx, total_lines, clean_line, vkind_est)
+        prio = {"hook": 100, "contrast": 80, "metric": 75, "warning": 70, "walkthrough": 65, "summary": 60, "step": 30}.get(tag, 20)
+        scored_fx_priority.append((-prio, idx))
+    scored_fx_priority.sort()
+    fx_enabled_indices = {idx for _, idx in scored_fx_priority[:fx_target_count]}
+
     for idx, raw_line in enumerate(raw_lines):
         clean_line = _CUE_RE.sub("", raw_line).strip()
         beat_cues = cues_by_beat.get(idx + 1, [])
@@ -181,6 +252,9 @@ def build_plan(
 
         vkind = _choose_visual_kind(idx, total_lines, clean_line, has_pause_play, avatar_mode)
         phase = "hook" if idx == 0 else ("outro" if idx == total_lines - 1 else "body")
+        fx_tag = _infer_fx_tag(idx, total_lines, clean_line, vkind)
+        fx_on = (idx in fx_enabled_indices) or has_pause_play
+        fx_recipe = fx_tag_map.get(fx_tag, "clean_hold") if fx_on else "none"
 
         shot_avatar_role = "none"
         if avatar_mode == "hybrid_restrained" and idx == 0 and full_open_sec > 0 and not has_pause_play:
@@ -210,14 +284,26 @@ def build_plan(
             "bottom_caption_layers": 0 if has_pause_play else 1,
             "caption_policy": "pure_listen_zero_caption" if has_pause_play else "concise_single_line",
             "is_decorative_waveform": False,
+            "fx_tag": fx_tag,
+            "fx_enabled": fx_on,
+            "fx_recipe": fx_recipe,
+            "highlight_style": motion_fx["highlight_style"] if fx_on else "none",
+            "transition": motion_fx["transition_style"],
+            "bgm_energy": motion_fx["bgm_energy"],
         })
         _emit_standalone_inserts(idx + 1)
 
+    fx_enabled_count = sum(1 for s in shots if s.get("fx_enabled"))
+    actual_fx_ratio = round(fx_enabled_count / max(1, len(shots)), 3)
+
     shotlist = {
         "schema_version": "1.0",
-        "director_version": "2.2",
+        "director_version": "2.3",
         "mode": mode,
         "profile_id": prof["profile_id"],
+        "narrative_logic": narrative_logic,
+        "motion_fx_profile": motion_fx,
+        "fx_ratio": actual_fx_ratio,
         "theme": {
             "theme_name": bv["theme_name"],
             "polarity": bv["polarity"],
@@ -237,17 +323,19 @@ def build_plan(
         "",
         f"- **档案 ID**：`{prof['profile_id']}` ｜ **运行模式**：`{mode}`",
         f"- **视觉主题**：{bv['theme_name']}（`{bv['polarity']}`，主色 `{bv['palette']['bg']}` / 强调色 `{bv['palette']['accent']}`）",
+        f"- **叙事逻辑**：`{narrative_logic.get('reasoning_pattern', 'default')}` / 钩子 `{narrative_logic.get('hook_style', 'default')}` / 密度 `{narrative_logic.get('density_level', 'balanced')}`",
+        f"- **动效风格家族**：`{motion_fx['fx_family']}`（目标比例 `{motion_fx['fx_density_ratio']:.0%}` / 实配 `{actual_fx_ratio:.0%}` / 高亮 `{motion_fx['highlight_style']}` / 转场 `{motion_fx['transition_style']}` / BGM `{motion_fx['bgm_energy']}`）",
         f"- **出镜策略**：`{avatar_mode}`（目标 `{ap['target_ratio']:.0%}` / 上限 `{ap['max_ratio']:.0%}` / 闭口静听 `{ap['silent_listen_enabled']}`）",
         f"- **总时长估算**：`{shotlist['total_duration_sec']:.2f}s` ｜ **镜头数**：`{len(shots)}` ｜ **五门禁结论**：`{'PASS' if report['ok'] else 'FAIL'}`",
         "",
         "## 分镜概览",
         "",
-        "| 镜号 | 起止 | 视觉类型 | 出镜 | 口播摘录 |",
-        "| --- | --- | --- | --- | --- |",
+        "| 镜号 | 起止 | 视觉类型 | 特效配方 | 出镜 | 口播摘录 |",
+        "| --- | --- | --- | --- | --- | --- |",
     ]
     for s in shots:
         treatment_lines.append(
-            f"| `{s['shot_id']}` | `{s['t_start']:.1f}–{s['t_end']:.1f}s` | `{s['visual_kind']}` | `{s['avatar_role']}` | {s['narration_excerpt'][:36]} |"
+            f"| `{s['shot_id']}` | `{s['t_start']:.1f}–{s['t_end']:.1f}s` | `{s['visual_kind']}` | `{s['fx_recipe']}` | `{s['avatar_role']}` | {s['narration_excerpt'][:36]} |"
         )
     treatment_md = "\n".join(treatment_lines) + "\n"
 
@@ -373,11 +461,13 @@ def render_storyboard_html(shotlist: Dict[str, Any], out_html: Path, report: Opt
 
     cards_html: List[str] = []
     for s in shotlist["shots"]:
+        fx_badge = f'<span class="tag">{html.escape(str(s.get("fx_recipe") or "none"))}</span>' if s.get("fx_enabled") else ""
         cards_html.append(
             f'<article class="card">'
             f'<div class="meta"><span class="sid">{html.escape(s["shot_id"])}</span>'
             f'<span>{s["t_start"]:.1f}s – {s["t_end"]:.1f}s</span>'
             f'<span class="tag">{html.escape(s["visual_kind"])}</span>'
+            f'{fx_badge}'
             f'<span class="tag av">avatar: {html.escape(s["avatar_role"])}</span></div>'
             f'<p class="txt">{html.escape(s["narration_excerpt"])}</p>'
             f'<p class="gain">观众获得：{html.escape(s["viewer_gain"])}</p>'

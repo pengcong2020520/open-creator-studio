@@ -1,0 +1,64 @@
+---
+name: creator-qa-reviewer
+description: Cross-stage DNA-aligned independent QA reviewer for open-creator-studio. Dynamically generates per-author review rubrics, audits all stage artifacts against creator-dna/v1 to prevent homogenization drift (E_DNA_DRIFT), and aggregates multi-perspective blind verdicts with a 3-round circuit breaker. Zero external API keys required.
+---
+
+# `creator-qa-reviewer`（第 10 个核心 Skill · 全链路 DNA 独立质检师）
+
+`creator-qa-reviewer` 围绕每位创作者独有的 `creator-dna/v1` 档案贯穿 **选题 → 口播 → 导演 → 配音 → 数字人 → 剪辑总装** 全流程，确保每一期成品都保留作者鲜明个性（而不是退化成一套标准化模板只换背景色）。
+
+> 本 Skill 完全由宿主 Agent 原生驱动，零外部付费 API Key，引擎层采用纯 Python 标准库确定性门禁。
+
+## 什么时候调用
+- 在口播稿、音频、分镜/动效规划、数字人圆窗、封面与成片任一关键节点完成后，执行独立视角评审；
+- 更换了新的作者风格包或 `motion_fx_profile` / `narrative_logic` 后，检查下游产物是否真正按新 DNA 生效；
+- 多轮修改后汇总独立评审分数与 `P0` 缺陷，决定放行（`PASS`）、定点返修（`REPAIR_REQUIRED`）或升级请创作者拍板（`ESCALATE_TO_OWNER`）。
+
+## CLI 命令入口
+
+```bash
+./engines/qa_reviewer/review.sh --help
+```
+
+### 1. 生成作者专属 DNA 评审标尺（`rubric`）
+```bash
+./engines/qa_reviewer/review.sh rubric \
+  --profile /path/to/creator-profile \
+  --stage all \
+  --out work/qa_rubric.json
+```
+根据当前 `public/` 中的 `style_dna.json`（`narrative_logic`、`tone_keywords`、`pacing`）、`edit_grammar.json`（`avatar_policy`、`shot_rhythm`、`motion_fx_profile`）与 `brand_visual.json`，动态生成每个阶段的权重与红线。
+
+### 2. 反标准化 DNA 对齐硬门禁（`audit-dna`）
+```bash
+./engines/qa_reviewer/review.sh audit-dna \
+  --profile /path/to/creator-profile \
+  --shotlist work/shotlist.json \
+  --fx-plan work/fx_plan.json \
+  --avatar-plan work/avatar_plan.json \
+  --subtitle-qa work/subtitle_qa.json \
+  --cover-spec work/cover_spec.json \
+  --out work/dna_audit.json
+```
+检查每份产物是否严格匹配当前作者 DNA：
+- 视觉主题极性（暖白 vs 深炭）、主背景色与 `motion_fx_profile.fx_family` / `highlight_style` / `transition_style` / `bgm_energy` 是否串台；
+- 实配 `fx_ratio` 与 DNA 目标 `fx_density_ratio` 偏差是否越界（触发 `E_DNA_DRIFT`）；
+- `avatar_policy.mode == "none"` 时是否误入出镜片段；
+- `subtitle_qa` 与 `cover_spec` 是否符合当前作者的字幕字数区间与封面规范。
+
+### 3. 多视角盲评聚合裁决（`verdict`）
+```bash
+./engines/qa_reviewer/review.sh verdict \
+  --scores work/review_scores.json \
+  --round 1 \
+  --min-score 90.0 \
+  --out work/qa_verdict.json
+```
+- 均分与单评委均 `>= min_score` 且 `total_p0 == 0` → `PASS`；
+- 未达标且 `round < 3` → 生成结构化 `repair_ticket` 定点返修单（`REPAIR_REQUIRED`）；
+- `round >= 3` 仍未通过 → 自动熔断并输出 `ESCALATE_TO_OWNER`，交创作者拍板。
+
+### 4. 自检测试（`test`）
+```bash
+./engines/qa_reviewer/review.sh test
+```

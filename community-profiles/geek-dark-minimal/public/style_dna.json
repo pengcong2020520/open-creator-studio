@@ -1,6 +1,11 @@
 {
   "schema_version": "creator-dna/v1",
   "tone_keywords": ["冷静克制", "数据先行", "结论锐利", "零废话"],
+  "narrative_logic": {
+    "reasoning_pattern": "contrarian_hook_rapid_proof",
+    "hook_style": "provocative_stat_punch",
+    "density_level": "ultra_dense"
+  },
   "persona_summary": "客观严谨的测试工程师视角：先给测试环境与对照条件，再用量化指标说话，不把体感包装成结论。",
   "pacing": {
     "target_chars_per_sec": 5.1,

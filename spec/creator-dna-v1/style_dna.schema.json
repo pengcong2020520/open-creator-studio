@@ -22,6 +22,25 @@
       "maxItems": 10,
       "items": { "type": "string", "minLength": 1, "maxLength": 32 }
     },
+    "narrative_logic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reasoning_pattern", "hook_style", "density_level"],
+      "properties": {
+        "reasoning_pattern": {
+          "type": "string",
+          "enum": ["conversational_step_by_step", "contrarian_hook_rapid_proof", "story_arc_reveal", "benchmark_teardown"]
+        },
+        "hook_style": {
+          "type": "string",
+          "enum": ["result_first_calm", "provocative_stat_punch", "pain_point_question"]
+        },
+        "density_level": {
+          "type": "string",
+          "enum": ["balanced", "ultra_dense", "relaxed"]
+        }
+      }
+    },
     "persona_summary": { "type": "string", "maxLength": 400 },
     "pacing": {
       "type": "object",

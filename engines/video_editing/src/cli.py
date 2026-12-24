@@ -10,6 +10,7 @@ from typing import List, Optional
 
 from .editing import (
     audit_cover,
+    build_fx_plan,
     build_master_plan,
     build_theme_tokens,
     package_delivery,
@@ -42,6 +43,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_tok.add_argument("--profile", required=True, help="Creator profile directory")
     p_tok.add_argument("--out-json", default=None)
     p_tok.add_argument("--out-css", default=None)
+
+    p_fx = sub.add_parser("fx-plan", help="Emit DNA-driven per-shot motion/FX recipes & density budget check")
+    p_fx.add_argument("--profile", required=True, help="Creator profile directory")
+    p_fx.add_argument("--shotlist", required=True, help="Input shotlist.json path")
+    p_fx.add_argument("--out", default=None, help="Output fx_plan.json path")
 
     p_cov = sub.add_parser("cover-audit", help="Validate cover spec against contrast/face/keyword/compliance gates")
     p_cov.add_argument("--spec", required=True, help="Cover spec JSON path")
@@ -87,6 +93,16 @@ def main(argv: Optional[List[str]] = None) -> int:
                 out_css=Path(args.out_css) if args.out_css else None,
             )
             _print_json(res["tokens"])
+            return 0
+
+        if args.command == "fx-plan":
+            sl = json.loads(Path(args.shotlist).read_text(encoding="utf-8"))
+            res = build_fx_plan(
+                Path(args.profile),
+                sl,
+                out_path=Path(args.out) if args.out else None,
+            )
+            _print_json(res["plan"])
             return 0
 
         if args.command == "cover-audit":

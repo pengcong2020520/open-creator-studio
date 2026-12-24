@@ -71,6 +71,10 @@ class TestVideoEditing(unittest.TestCase):
         self.assertIn("#FAF7F2", t1["css"])
         self.assertIn("#111318", t2["css"])
         self.assertTrue(t1["tokens"]["underline_pixel_rule"]["require_bbox_measurement"])
+        self.assertEqual(t1["tokens"]["motion_fx_profile"]["fx_family"], "editorial_paper_glide")
+        self.assertEqual(t2["tokens"]["motion_fx_profile"]["fx_family"], "cyber_kinetic_snap")
+        self.assertIn("--ocs-fx-family", t1["css"])
+        self.assertIn("--ocs-bgm-energy", t2["css"])
 
     def test_cover_audit_enforces_faceless_and_keywords(self) -> None:
         good = audit_cover(

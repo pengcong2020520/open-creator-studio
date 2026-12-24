@@ -44,5 +44,14 @@
     "include_chapters": true,
     "dual_bgm_export": true,
     "deliver_concise_srt": true
+  },
+  "viral_genes": {
+    "generation": 1,
+    "winning_hook_patterns": ["0 秒前后对比成品直出", "亮出工具清单与省时结果"],
+    "winning_title_formulas": ["AI + 具体工具 + 可复现结果", "痛点 + 开源工作流实测"],
+    "proven_topic_angles": ["自动化工作流", "开源复现", "避坑清单"],
+    "optimal_duration_sec": [240, 420],
+    "effective_fx_density_range": [0.28, 0.48],
+    "effective_avatar_ratio_range": [0.06, 0.12]
   }
 }

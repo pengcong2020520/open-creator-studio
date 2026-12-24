@@ -15,6 +15,10 @@ description: 引导创作者建立、校验、迭代并分享符合 creator-dna/
 | `extract-style` | 从历史 `.txt`/`.md` 统计句式节奏与口语习惯，增量更新 `style_dna.json` 并产出保留原标点的脱敏 `rag_chunks.jsonl` |
 | `benchmark-adopt` | 将宿主 Agent 拆解出的标杆创作者公开方法论 JSON 经内存全量校验后原子合入 `public/` |
 | `validate` | 校验全部 6 份 `public/*.json`、可选 `growth_roadmap.md` 与跨字段不变量 |
+| `record-feedback` | 记录对话中的偏好纠偏至 `private/feedback/feedback_log.jsonl`（严格区分 `recurring` 与 `one_off`） |
+| `distill-preferences` | 汇总 `pending` 且 `recurring` 的纠偏（含可选改稿 Diff）生成可审阅 `dna_preference_patch.json` |
+| `apply-dna-patch` | 内存 Schema 校验 → 备份至 `private/dna_history/` → 原子写回 `public/`（可选 `--append-rag`） |
+| `rollback-dna` | 从 `private/dna_history/` 快照一键原子回滚 `public/` 并复检 Schema |
 | `export-pack` | 先跑 Schema + 零隐私/零媒体硬门禁，再打包 `public/`（含可选 `growth_roadmap.md`）与 `manifest.json`（SHA-256） |
 | `import-pack` | 校验压缩包大小上限（<= 10 MB）、路径安全、SHA-256 与门禁后导入 `public/`，完整保留本地 `private/` |
 | `test` | 运行 `profile_coach` 与 Schema 回归单元测试 |
@@ -94,4 +98,28 @@ python3 scripts/privacy_release_gate.py --root . --strict \
 
 # 运行本引擎回归测试
 ./engines/profile_coach/coach.sh test
+```
+
+### 5. 内循环自进化：对话纠偏 → DNA 固化与一键回滚（`record-feedback` / `distill-preferences` / `apply-dna-patch` / `rollback-dna`）
+
+将平时与宿主 Agent 交流中的长期偏好（`--scope recurring`）沉淀下来，临时一次性需求（`--scope one_off`）绝不污染长期 DNA：
+
+```bash
+# 记录一条长期偏好纠偏（one_off 仅用于当期，蒸馏时自动跳过）
+./engines/profile_coach/coach.sh record-feedback \
+  --profile ./my-profile --stage script --category avoid_phrase \
+  --scope recurring --note "避免空洞总结词" \
+  --proposed-value "综上所述" --after "说到底就这三步"
+
+# 蒸馏所有 pending + recurring 纠偏（可附带 --draft / --final 改稿对比）
+./engines/profile_coach/coach.sh distill-preferences \
+  --profile ./my-profile --out-patch ./dna_preference_patch.json
+
+# 先干跑预览，确认后带备份原子应用，并将满意改写句脱敏追加至本地 RAG
+./engines/profile_coach/coach.sh apply-dna-patch \
+  --profile ./my-profile --patch ./dna_preference_patch.json --confirm --append-rag
+
+# 需要时一键回滚至历史快照
+./engines/profile_coach/coach.sh rollback-dna \
+  --profile ./my-profile --snapshot snap_YYYYMMDD_HHMMSS_xxx
 ```
