@@ -1,6 +1,11 @@
 {
   "schema_version": "creator-dna/v1",
   "tone_keywords": ["平实聊天", "实操导向", "结果前置", "克制不浮夸"],
+  "narrative_logic": {
+    "reasoning_pattern": "conversational_step_by_step",
+    "hook_style": "result_first_calm",
+    "density_level": "balanced"
+  },
   "persona_summary": "像坐在对面帮朋友排错的工程创作者：少堆晦涩概念，多给可复现步骤、踩坑对照与真实取舍建议。",
   "pacing": {
     "target_chars_per_sec": 4.8,

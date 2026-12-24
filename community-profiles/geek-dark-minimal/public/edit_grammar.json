@@ -29,5 +29,22 @@
     "underline_offset_px_range": [4, 7],
     "pause_click_play_enabled": false
   },
-  "aspect_profiles": ["16:9", "9:16"]
+  "aspect_profiles": ["16:9", "9:16"],
+  "motion_fx_profile": {
+    "fx_family": "cyber_kinetic_snap",
+    "fx_density_ratio": 0.78,
+    "highlight_style": "neon_glitch_box",
+    "transition_style": "hard_whip_cut",
+    "subtitle_motion": "kinetic_pop",
+    "bgm_energy": "driving_synth_beat",
+    "cue_tag_map": {
+      "hook": "cyber_stat_flash",
+      "contrast": "whip_glitch_compare",
+      "step": "rapid_HUD_ticker",
+      "metric": "kinetic_big_number_burst",
+      "warning": "red_alert_scanline",
+      "walkthrough": "neon_terminal_scan",
+      "summary": "matrix_verdict_snap"
+    }
+  }
 }

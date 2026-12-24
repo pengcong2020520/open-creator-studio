@@ -15,7 +15,7 @@ usage() {
   cat <<'EOF'
 Usage: scripts/install_skills.sh [options]
 
-Install all 9 open-creator-studio Agent Skills into your host Agent skills directory.
+Install all 10 open-creator-studio Agent Skills into your host Agent skills directory.
 
 Options:
   --target <dir>       Explicit target skills directory

@@ -77,6 +77,55 @@
         "dual_bgm_export": { "type": "boolean" },
         "deliver_concise_srt": { "type": "boolean" }
       }
+    },
+    "viral_genes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "generation",
+        "winning_hook_patterns",
+        "winning_title_formulas",
+        "proven_topic_angles",
+        "optimal_duration_sec",
+        "effective_fx_density_range",
+        "effective_avatar_ratio_range"
+      ],
+      "properties": {
+        "generation": { "type": "integer", "minimum": 1, "maximum": 10000 },
+        "winning_hook_patterns": {
+          "type": "array",
+          "maxItems": 20,
+          "items": { "type": "string", "minLength": 1, "maxLength": 120 }
+        },
+        "winning_title_formulas": {
+          "type": "array",
+          "maxItems": 20,
+          "items": { "type": "string", "minLength": 1, "maxLength": 120 }
+        },
+        "proven_topic_angles": {
+          "type": "array",
+          "maxItems": 20,
+          "items": { "type": "string", "minLength": 1, "maxLength": 80 }
+        },
+        "optimal_duration_sec": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "integer", "minimum": 15, "maximum": 3600 }
+        },
+        "effective_fx_density_range": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "number", "minimum": 0.0, "maximum": 1.0 }
+        },
+        "effective_avatar_ratio_range": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "number", "minimum": 0.0, "maximum": 0.5 }
+        }
+      }
     }
   }
 }

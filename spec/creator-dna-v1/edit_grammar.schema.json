@@ -87,6 +87,45 @@
       "minItems": 1,
       "maxItems": 4,
       "items": { "type": "string", "enum": ["16:9", "3:4", "9:16", "1:1"] }
+    },
+    "motion_fx_profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fx_family",
+        "fx_density_ratio",
+        "highlight_style",
+        "transition_style",
+        "subtitle_motion",
+        "bgm_energy"
+      ],
+      "properties": {
+        "fx_family": {
+          "type": "string",
+          "enum": ["editorial_paper_glide", "cyber_kinetic_snap", "minimal_doc_focus", "dynamic_vlog_pop"]
+        },
+        "fx_density_ratio": { "type": "number", "minimum": 0.05, "maximum": 0.95 },
+        "highlight_style": {
+          "type": "string",
+          "enum": ["yellow_marker_underline", "neon_glitch_box", "warm_accent_pill", "minimal_bar"]
+        },
+        "transition_style": {
+          "type": "string",
+          "enum": ["soft_cross_dissolve", "hard_whip_cut", "slide_push", "clean_cut"]
+        },
+        "subtitle_motion": {
+          "type": "string",
+          "enum": ["steady_fade", "kinetic_pop", "typewriter_snap"]
+        },
+        "bgm_energy": {
+          "type": "string",
+          "enum": ["warm_lo_fi", "driving_synth_beat", "ambient_minimal", "upbeat_acoustic"]
+        },
+        "cue_tag_map": {
+          "type": "object",
+          "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 64 }
+        }
+      }
     }
   }
 }

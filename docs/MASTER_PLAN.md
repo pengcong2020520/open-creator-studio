@@ -39,7 +39,7 @@
 - **`P2-07`** 生产 6 `skills/creator-video-editing/` + `engines/video_editing/`（双主题动效、永久精简字幕门禁、`-11 LUFS` 同源双版、三平台封面与 160px 盲测、24MB 防卡死 QA 包）
 - **`P2-08`** 根目录统一安装与总检入口 + 高质量中英文 `README.md` / `README_EN.md` + `CONTRIBUTING.md`（社区贡献公开风格包 PR 指南）+ 全仓单测 + `privacy_release_gate.py --strict` + Phase 2 独立基线对照评审报告
 
-### Phase 3（本机实战全链路跑通 + 持续 PR 迭代）
+## Phase 3（本机实战全链路跑通 + 持续 PR 迭代）
 - **`P3-01`** 在仓库外部独立目录建立私有创作者档案，用 `open-creator-studio` 9-Skill 全链路真刀真枪跑通本期「开源发布 + 实战验真」视频（严格按总→分→总结构、~10% 克制出镜：开头 2–3s 全屏 + 中途左下圆窗 + 0 闭口静听、穿插教练 Skill 交互录屏、全网理论支撑真网页录屏、选型/工程化/坦诚不足与建议、数据自循环路谱演示）
 - **`P3-02`** 实跑中暴露的任何架构断点、脚本缺陷或体验瑕疵，全部通过 GitHub 分支 + Pull Request 迭代修复并合入 `main`
 - **`P3-03`** 输出 Phase 3 独立基线对照评审报告（含全链路真实跑通证据与 PR 列表）
@@ -47,3 +47,15 @@
 ### Phase 4（成片终审交付 + 开源首发收官）
 - **`P4-01`** 本期验证发布视频完成三平台双版（带/无配乐、小红书 0 外链洁净版）渲染、封面 160px 盲测与独立 Gemini 4 Neon 1.0–5.0 FPS 全模态终审 `PASS`
 - **`P4-02`** 输出最终 Phase 4 基线对照评审报告，核实 GitHub 仓库 Release/README/Issue 全部闭环并交付主人亲自发布！
+
+---
+
+## 三、Baseline v1.1 架构演进记录（2026-12-24，创作者拍板）
+
+1. **升级为 10-Skill 全链路 DNA 驱动架构**：动效特效继续合并在 `creator-video-editing` 中，新增独立第 10 个 Skill **`creator-qa-reviewer`**（`rubric` / `audit-dna` / `verdict` / `test`），围绕作者专属 DNA 贯穿全程执行评审与反标准化漂移拦截（`E_DNA_DRIFT`）。
+2. **`creator-dna/v1` 向后兼容扩展（全部可选字段）**：
+   - `edit_grammar.json -> motion_fx_profile`：`fx_family`、`fx_density_ratio`、`highlight_style`、`transition_style`、`subtitle_motion`、`bgm_energy`、`cue_tag_map`；
+   - `style_dna.json -> narrative_logic`：`reasoning_pattern`、`hook_style`、`density_level`；
+   - `channel_dna.json -> viral_genes`：`generation`、`winning_hook_patterns`、`winning_title_formulas`、`proven_topic_angles`、`optimal_duration_sec`、`effective_fx_density_range`、`effective_avatar_ratio_range`。
+3. **打通两代 DNA 闭环自进化飞轮**：`growth_retro` 诊断高转化与瓶颈后自动提炼/递增 `viral_genes`、演化 `narrative_logic.hook_style` 与 `motion_fx_profile.fx_density_ratio`，经 `apply-patch --confirm` 安全回写 `public/` 后，下游 `topic-scout`、`script-style`、`video-director`、`video-editing fx-plan` 与 `qa-reviewer` 全部真实发生可量化产出变化（由 `tests/test_phase3_10skill_dna_e2e.py` 自动化断言守护）。
+

@@ -134,10 +134,36 @@ def retrieve_style_anchors(
         if c.get("usage_note"):
             entry["usage_note"] = c["usage_note"]
         results.append(entry)
+    pub, _ = _resolve_profile_paths(profile_dir)
+    sd_path = pub / "style_dna.json"
+    narrative_logic: Dict[str, Any] = {}
+    pacing_summary: Dict[str, Any] = {}
+    if sd_path.exists():
+        sd_meta = json.loads(sd_path.read_text(encoding="utf-8"))
+        narrative_logic = dict(sd_meta.get("narrative_logic") or {})
+        pacing = sd_meta.get("pacing") or {}
+        if pacing:
+            pacing_summary = {
+                "target_chars_per_sec": pacing.get("target_chars_per_sec"),
+                "sweet_spot_beat_chars": pacing.get("sweet_spot_beat_chars"),
+            }
+    ch_path = pub / "channel_dna.json"
+    viral_hook_patterns: List[str] = []
+    viral_genes_generation = 0
+    if ch_path.exists():
+        ch_meta = json.loads(ch_path.read_text(encoding="utf-8"))
+        vg = ch_meta.get("viral_genes") or {}
+        if isinstance(vg, dict):
+            viral_genes_generation = int(vg.get("generation", 0))
+            viral_hook_patterns = [str(x) for x in (vg.get("winning_hook_patterns") or []) if str(x).strip()]
     return {
         "ok": True,
         "source_mode": source_mode,
         "total_candidates": n_docs,
         "query": query,
+        "narrative_logic": narrative_logic,
+        "viral_genes_generation": viral_genes_generation,
+        "viral_hook_patterns": viral_hook_patterns,
+        "pacing": pacing_summary,
         "results": results,
     }

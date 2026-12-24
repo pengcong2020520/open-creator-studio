@@ -16,17 +16,31 @@ def _resolve_public_dir(profile_dir: Path) -> Path:
 def build_review_rubric(profile_dir: Optional[Path] = None, threshold: float = 90.0) -> Dict[str, Any]:
     tone_keywords: List[str] = ["自然口语", "实操导向"]
     catchphrases: List[str] = []
+    narrative_logic: Dict[str, Any] = {}
+    viral_hook_patterns: List[str] = []
+    viral_genes_generation = 0
     if profile_dir:
-        sd_fp = _resolve_public_dir(profile_dir) / "style_dna.json"
+        pub = _resolve_public_dir(profile_dir)
+        sd_fp = pub / "style_dna.json"
         if sd_fp.exists():
             sd = json.loads(sd_fp.read_text(encoding="utf-8"))
             tone_keywords = list(sd.get("tone_keywords") or tone_keywords)
             catchphrases = list((sd.get("colloquial_markers") or {}).get("catchphrases") or [])
+            narrative_logic = dict(sd.get("narrative_logic") or {})
+        ch_fp = pub / "channel_dna.json"
+        if ch_fp.exists():
+            vg = json.loads(ch_fp.read_text(encoding="utf-8")).get("viral_genes") or {}
+            if isinstance(vg, dict):
+                viral_genes_generation = int(vg.get("generation", 0))
+                viral_hook_patterns = [str(x) for x in (vg.get("winning_hook_patterns") or []) if str(x).strip()]
 
     return {
         "schema_version": "1.0",
         "threshold": threshold,
         "require_zero_p0": True,
+        "narrative_logic": narrative_logic,
+        "viral_genes_generation": viral_genes_generation,
+        "viral_hook_patterns": viral_hook_patterns,
         "dimensions": [
             {"key": "voice_fit", "weight_points": 40, "description": f"口语语感与风格契合（关键词：{', '.join(tone_keywords[:4])}）"},
             {"key": "flow_breath", "weight_points": 25, "description": "朗读顺口度、长短句呼吸感与转场衔接"},

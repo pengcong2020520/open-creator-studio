@@ -35,6 +35,8 @@ def _load_profile_context(profile_dir: Path) -> Dict[str, Any]:
     if not ch:
         raise FileNotFoundError(f"Missing public/channel_dna.json under {pub}")
     prof = _load_json(pub / "profile.json")
+    sd = _load_json(pub / "style_dna.json")
+    narrative_logic = dict(sd.get("narrative_logic") or {})
     roadmap_path = pub / "growth_roadmap.md"
     roadmap_text = roadmap_path.read_text(encoding="utf-8") if roadmap_path.exists() else ""
 
@@ -50,6 +52,7 @@ def _load_profile_context(profile_dir: Path) -> Dict[str, Any]:
                 recent_titles.append(rt)
 
     weights = ch.get("topic_weights") or {}
+    viral_genes = dict(ch.get("viral_genes") or {})
     # Normalize weights cleanly to sum to 1.0
     raw_w = {
         "heat": float(weights.get("heat", 0.25)),
@@ -81,6 +84,8 @@ def _load_profile_context(profile_dir: Path) -> Dict[str, Any]:
         "platforms": platforms,
         "roadmap_text": roadmap_text,
         "recent_titles": recent_titles,
+        "narrative_logic": narrative_logic,
+        "viral_genes": viral_genes,
     }
 
 
@@ -280,11 +285,26 @@ def score_candidates(
         max_sim = max((_bigram_jaccard(title.lower(), rt.lower()) for rt in ctx["recent_titles"]), default=0.0)
         saturation_penalty = round(max_sim * 25.0, 2) if max_sim >= 0.45 else 0.0
 
+        # 6. Viral genes bonus from channel_dna.viral_genes (self-evolving flywheel!)
+        vg = ctx.get("viral_genes") or {}
+        vg_angles = [str(x).strip() for x in (vg.get("proven_topic_angles") or []) if str(x).strip()]
+        vg_formulas = [str(x).strip() for x in (vg.get("winning_title_formulas") or []) if str(x).strip()]
+        viral_gene_hits: List[str] = []
+        for ang in vg_angles:
+            if ang.lower() in blob:
+                viral_gene_hits.append(f"angle:{ang}")
+        for fm in vg_formulas:
+            tokens = [t for t in re.findall(r"[A-Za-z0-9_+-]+|[\u4e00-\u9fff]{2,}", fm.lower()) if len(t) >= 2]
+            if any(t in blob for t in tokens):
+                viral_gene_hits.append(f"formula:{fm}")
+        viral_gene_bonus = round(min(15.0, len(viral_gene_hits) * 7.5), 2)
+
         weighted_total = (
             heat_score * w["heat"]
             + outlier_score * w["outlier_ratio"]
             + fit_score * w["audience_fit"]
             + conv_score * w["conversion_potential"]
+            + viral_gene_bonus
             - saturation_penalty
         )
         total_score = round(max(0.0, min(100.0, weighted_total)), 2)
@@ -308,20 +328,32 @@ def score_candidates(
                 "differentiation_outlier": outlier_score,
                 "track_audience_fit": fit_score,
                 "practical_conversion": conv_score,
+                "viral_gene_bonus": viral_gene_bonus,
                 "saturation_penalty": saturation_penalty,
             },
+            "viral_gene_hits": viral_gene_hits,
             "matched_keywords": matched_kws,
             "title_ideas": title_ideas,
             "creator_research_checklist": checklist,
             "source_notes": c.get("source_notes") or [],
             "next_skill_handoff": {
                 "target": "creator-script-style",
-                "suggested_outline": [
-                    "0 秒结果钩子与问题反差",
-                    "工具清单与复现预期",
-                    "核心实操步骤（3–5 步）",
-                    "踩坑对照与检查单收束",
-                ],
+                "narrative_logic": ctx["narrative_logic"],
+                "suggested_outline": (
+                    [
+                        "0 秒抛出反差数据与核心结论",
+                        "快速交代控制变量与测试基线",
+                        "三轮量化对照拆解瓶颈",
+                        "按场景与预算给出决策矩阵",
+                    ]
+                    if ctx["narrative_logic"].get("reasoning_pattern") == "contrarian_hook_rapid_proof"
+                    else [
+                        "0 秒结果钩子与问题反差",
+                        "工具清单与复现预期",
+                        "核心实操步骤（3–5 步）",
+                        "踩坑对照与检查单收束",
+                    ]
+                ),
             },
         })
 
@@ -335,6 +367,7 @@ def score_candidates(
         "profile_id": ctx["profile_id"],
         "track": ctx["track"],
         "weights_applied": ctx["weights"],
+        "viral_genes_generation": int((ctx.get("viral_genes") or {}).get("generation", 0)),
         "candidate_count": len(scored),
         "topics": top_items,
     }

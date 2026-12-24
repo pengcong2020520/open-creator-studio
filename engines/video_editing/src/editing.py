@@ -160,6 +160,26 @@ def subtitle_lint_and_emit(
     return {"ok": qa["ok"], "qa": qa, "srt_text": "\n".join(srt_blocks)}
 
 
+DEFAULT_MOTION_FX: Dict[str, Any] = {
+    "fx_family": "editorial_paper_glide",
+    "fx_density_ratio": 0.40,
+    "highlight_style": "warm_accent_pill",
+    "transition_style": "clean_cut",
+    "subtitle_motion": "steady_fade",
+    "bgm_energy": "warm_lo_fi",
+    "cue_tag_map": {},
+}
+
+
+def _resolve_motion_fx(eg: Dict[str, Any]) -> Dict[str, Any]:
+    raw = eg.get("motion_fx_profile")
+    if not isinstance(raw, dict):
+        return dict(DEFAULT_MOTION_FX)
+    out = dict(DEFAULT_MOTION_FX)
+    out.update(raw)
+    return out
+
+
 def build_theme_tokens(profile_dir: Path, out_json: Optional[Path] = None, out_css: Optional[Path] = None) -> Dict[str, Any]:
     ctx = _load_profile(profile_dir)
     bv = ctx["brand_visual"]
@@ -167,14 +187,16 @@ def build_theme_tokens(profile_dir: Path, out_json: Optional[Path] = None, out_c
     pal = bv["palette"]
     typo = bv["typography"]
     ul_range = eg["focus_overlays"]["underline_offset_px_range"]
+    motion_fx = _resolve_motion_fx(eg)
 
     tokens = {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "profile_id": ctx["profile"]["profile_id"],
         "theme_name": bv["theme_name"],
         "polarity": bv["polarity"],
         "palette": pal,
         "typography": typo,
+        "motion_fx_profile": motion_fx,
         "underline_pixel_rule": {
             "offset_px_range": ul_range,
             "min_clearance_px": 2,
@@ -197,6 +219,12 @@ def build_theme_tokens(profile_dir: Path, out_json: Optional[Path] = None, out_c
         f"  --ocs-accent-soft: {pal['accent_soft']};\n"
         f"  --ocs-border: {pal['border']};\n"
         f"  --ocs-underline-offset: {ul_range[0]}px;\n"
+        f"  --ocs-fx-family: {motion_fx['fx_family']};\n"
+        f"  --ocs-fx-density: {motion_fx['fx_density_ratio']};\n"
+        f"  --ocs-highlight-style: {motion_fx['highlight_style']};\n"
+        f"  --ocs-transition-style: {motion_fx['transition_style']};\n"
+        f"  --ocs-subtitle-motion: {motion_fx['subtitle_motion']};\n"
+        f"  --ocs-bgm-energy: {motion_fx['bgm_energy']};\n"
         f"}}\n"
     )
     if out_json is not None:
@@ -208,6 +236,77 @@ def build_theme_tokens(profile_dir: Path, out_json: Optional[Path] = None, out_c
         out_css.parent.mkdir(parents=True, exist_ok=True)
         out_css.write_text(css, encoding="utf-8")
     return {"ok": True, "tokens": tokens, "css": css}
+
+
+def build_fx_plan(
+    profile_dir: Path,
+    shotlist: Dict[str, Any],
+    out_path: Optional[Path] = None,
+    max_ratio_drift: float = 0.25,
+) -> Dict[str, Any]:
+    """Generate DNA-driven per-shot motion/FX parameters and verify FX density budget."""
+    ctx = _load_profile(profile_dir)
+    eg = ctx["edit_grammar"]
+    motion_fx = _resolve_motion_fx(eg)
+    target_ratio = float(motion_fx["fx_density_ratio"])
+    tag_map = dict(motion_fx.get("cue_tag_map") or {})
+
+    shots = list(shotlist.get("shots") or [])
+    if not shots:
+        raise ValueError("shotlist.shots must be non-empty for fx-plan.")
+
+    items: List[Dict[str, Any]] = []
+    fx_on_count = 0
+    for s in shots:
+        sid = str(s.get("shot_id") or "")
+        fx_tag = str(s.get("fx_tag") or "step")
+        fx_enabled = bool(s.get("fx_enabled", False))
+        if fx_enabled:
+            fx_on_count += 1
+        recipe = str(s.get("fx_recipe") or (tag_map.get(fx_tag, "clean_hold") if fx_enabled else "none"))
+        items.append({
+            "shot_id": sid,
+            "t_start": s.get("t_start", 0.0),
+            "t_end": s.get("t_end", 0.0),
+            "fx_tag": fx_tag,
+            "fx_enabled": fx_enabled,
+            "fx_family": motion_fx["fx_family"],
+            "fx_recipe": recipe if fx_enabled else "none",
+            "highlight_style": motion_fx["highlight_style"] if fx_enabled else "none",
+            "transition": str(s.get("transition") or motion_fx["transition_style"]),
+            "subtitle_motion": motion_fx["subtitle_motion"],
+            "bgm_energy": motion_fx["bgm_energy"],
+        })
+
+    actual_ratio = round(fx_on_count / max(1, len(shots)), 3)
+    drift = round(abs(actual_ratio - target_ratio), 3)
+    warnings: List[str] = []
+    if drift > max_ratio_drift:
+        warnings.append(
+            f"W_FX_RATIO_DRIFT: actual_fx_ratio={actual_ratio:.3f} deviates from DNA target={target_ratio:.3f} by {drift:.3f} (> {max_ratio_drift:.2f})"
+        )
+
+    plan = {
+        "schema_version": "1.0",
+        "profile_id": ctx["profile"]["profile_id"],
+        "fx_family": motion_fx["fx_family"],
+        "target_fx_density_ratio": target_ratio,
+        "actual_fx_ratio": actual_ratio,
+        "fx_ratio_drift": drift,
+        "highlight_style": motion_fx["highlight_style"],
+        "transition_style": motion_fx["transition_style"],
+        "subtitle_motion": motion_fx["subtitle_motion"],
+        "bgm_energy": motion_fx["bgm_energy"],
+        "warnings": warnings,
+        "shot_count": len(items),
+        "fx_enabled_count": fx_on_count,
+        "shots": items,
+    }
+    if out_path is not None:
+        out_path = out_path.resolve()
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return {"ok": True, "plan": plan, "out_path": str(out_path) if out_path else None}
 
 
 def audit_cover(spec: Dict[str, Any], profile_dir: Path) -> Dict[str, Any]:
@@ -257,6 +356,7 @@ def build_master_plan(
     true_peak_dbtp: float = -1.0,
 ) -> Dict[str, Any]:
     ctx = _load_profile(profile_dir)
+    motion_fx = _resolve_motion_fx(ctx["edit_grammar"])
     out_dir = out_dir.resolve()
     plat = platform.lower()
     is_clean = plat in CLEAN_PLATFORMS
@@ -294,6 +394,11 @@ def build_master_plan(
         "clean_no_external_links": is_clean,
         "requires_bgm_wav": requires_bgm_wav,
         "loudness_target": {"lufs": target_lufs, "true_peak_dbtp": true_peak_dbtp},
+        "bgm_mix_profile": {
+            "bgm_energy": motion_fx["bgm_energy"],
+            "fx_family": motion_fx["fx_family"],
+            "subtitle_motion": motion_fx["subtitle_motion"],
+        },
         "dual_version_outputs": {
             "with_bgm": str(with_bgm_mp4) if bgm_wav is not None else None,
             "no_bgm": str(no_bgm_mp4),
@@ -338,6 +443,7 @@ def package_delivery(
     artifacts: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     ctx = _load_profile(profile_dir)
+    motion_fx = _resolve_motion_fx(ctx["edit_grammar"])
     out_dir = out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 

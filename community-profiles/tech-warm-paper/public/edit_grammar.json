@@ -29,5 +29,22 @@
     "underline_offset_px_range": [5, 8],
     "pause_click_play_enabled": true
   },
-  "aspect_profiles": ["16:9", "3:4", "9:16"]
+  "aspect_profiles": ["16:9", "3:4", "9:16"],
+  "motion_fx_profile": {
+    "fx_family": "editorial_paper_glide",
+    "fx_density_ratio": 0.38,
+    "highlight_style": "yellow_marker_underline",
+    "transition_style": "soft_cross_dissolve",
+    "subtitle_motion": "steady_fade",
+    "bgm_energy": "warm_lo_fi",
+    "cue_tag_map": {
+      "hook": "paper_fold_reveal",
+      "contrast": "split_paper_slide",
+      "step": "editorial_step_card",
+      "metric": "warm_counter_card",
+      "warning": "amber_margin_callout",
+      "walkthrough": "yellow_highlighter_stroke",
+      "summary": "paper_checklist_fade"
+    }
+  }
 }

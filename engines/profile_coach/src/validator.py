@@ -51,10 +51,15 @@ def _validate_node(value: Any, schema: Dict[str, Any], path: str, errors: List[s
         for req in schema.get("required", []):
             if req not in value:
                 errors.append(f"{path}.{req}: missing required field")
-        if schema.get("additionalProperties") is False:
+        ap_extra = schema.get("additionalProperties")
+        if ap_extra is False:
             extra = sorted(k for k in value.keys() if k not in props)
             for k in extra:
                 errors.append(f"{path}.{k}: unexpected field (additionalProperties=false)")
+        elif isinstance(ap_extra, dict):
+            for k, v in value.items():
+                if k not in props:
+                    _validate_node(v, ap_extra, f"{path}.{k}", errors)
         for k, sub_schema in props.items():
             if k in value:
                 _validate_node(value[k], sub_schema, f"{path}.{k}", errors)

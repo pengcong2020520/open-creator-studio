@@ -43,3 +43,11 @@
 - **零平台爬虫**：数据与对标信息采用创作者自带材料（BYOD）和公开结构化元数据。
 - **发版硬门禁**：公开分享或导出 `.zip` 前自动通过 `privacy_release_gate.py` 校验，确保不包含任何私有路径、媒体文件、权重文件或个人信息。
 - **语义化演进**：`v1` 内仅做向后兼容的新增字段；每个 JSON 均设置 `additionalProperties: false` 以保证字段拼写错误能被即时捕获。
+
+## Baseline v1.1 可选扩展字段（全链路 DNA 驱动与爆款基因自进化）
+
+为确保全部 10 个 Skill 围绕作者个人风格动态调整并完成「复盘 → 爆款基因 → 回写 DNA → 下游变化」自进化飞轮，新增三组向后兼容的可选字段：
+
+1. `edit_grammar.json -> motion_fx_profile`：`fx_family`、`fx_density_ratio`（`0.05..0.95`）、`highlight_style`、`transition_style`、`subtitle_motion`、`bgm_energy`、`cue_tag_map`（语义标签到作者专属特效配方的映射）；
+2. `style_dna.json -> narrative_logic`：`reasoning_pattern`、`hook_style`、`density_level`；
+3. `channel_dna.json -> viral_genes`：`generation`（随迭代自增）、`winning_hook_patterns`、`winning_title_formulas`、`proven_topic_angles`、`optimal_duration_sec`、`effective_fx_density_range`、`effective_avatar_ratio_range`。

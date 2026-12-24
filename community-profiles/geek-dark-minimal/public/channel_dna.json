@@ -39,5 +39,14 @@
     "include_chapters": true,
     "dual_bgm_export": true,
     "deliver_concise_srt": true
+  },
+  "viral_genes": {
+    "generation": 1,
+    "winning_hook_patterns": ["0 秒甩出极端量化反差", "控制变量基线开局"],
+    "winning_title_formulas": ["Benchmark + 延迟/吞吐实测", "横评 + 成本对比矩阵"],
+    "proven_topic_angles": ["基准评测", "极限压测", "成本对比"],
+    "optimal_duration_sec": [300, 540],
+    "effective_fx_density_range": [0.65, 0.9],
+    "effective_avatar_ratio_range": [0.0, 0.0]
   }
 }
