@@ -12,6 +12,7 @@ from .fx_engine import (
     load_shotcraft_library,
     match_shotcraft_card,
     select_local_recipe,
+    validate_canvas_spec,
 )
 
 FILLER_TOKENS: Tuple[str, ...] = (
@@ -255,6 +256,7 @@ def build_fx_plan(
     canvas_height: int = 1080,
 ) -> Dict[str, Any]:
     """Generate DNA-driven per-shot motion/FX recipes, Shotcraft matches, safe zones & density check."""
+    canvas_width, canvas_height = validate_canvas_spec(canvas_width, canvas_height)
     ctx = _load_profile(profile_dir)
     eg = ctx["edit_grammar"]
     bv = ctx["brand_visual"]
@@ -263,6 +265,7 @@ def build_fx_plan(
     target_ratio = float(motion_fx["fx_density_ratio"])
     tag_map = dict(motion_fx.get("cue_tag_map") or {})
     shotcraft_cards = load_shotcraft_library(shotcraft_lib) if shotcraft_lib is not None else []
+    used_sc_names: set = set()
 
     shots = list(shotlist.get("shots") or [])
     if not shots:
@@ -290,7 +293,10 @@ def build_fx_plan(
                 has_avatar_circle=has_avatar_circle,
             )
             sc_match = (
-                match_shotcraft_card(shotcraft_cards, fx_tag, recipe_card_id, motion_fx["fx_family"], polarity=polarity)
+                match_shotcraft_card(
+                    shotcraft_cards, fx_tag, recipe_card_id, motion_fx["fx_family"],
+                    polarity=polarity, used_names=used_sc_names,
+                )
                 if shotcraft_cards
                 else None
             )

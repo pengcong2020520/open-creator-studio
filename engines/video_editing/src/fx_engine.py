@@ -14,7 +14,70 @@ from typing import Any, Dict, List, Optional, Tuple
 SUBTITLE_SAFE_Y_RATIO = 920.0 / 1080.0
 AVATAR_SAFE_X_RATIO = 310.0 / 1920.0
 AVATAR_SAFE_Y_RATIO = 760.0 / 1080.0
+MAX_CANVAS_W = 4096
+MAX_CANVAS_H = 4096
+MAX_CANVAS_PIXELS = 4096 * 2160
+MAX_FPS = 60
+MAX_CLIP_DURATION_SEC = 60.0
+MIN_CLIP_DURATION_SEC = 0.05
+MAX_CLIP_FRAMES = 1800
+MAX_TOTAL_PIXEL_FRAMES = 4096 * 2160 * 300
 TRANSPARENT_PIX_FMTS = {"argb", "rgba", "bgra", "yuva420p", "gbrap", "yuva444p", "yuva422p"}
+
+
+def _is_strict_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_finite_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
+
+
+def validate_canvas_spec(
+    width: Any,
+    height: Any,
+    fps: Any = None,
+    duration_sec: Any = None,
+) -> Tuple[int, int]:
+    """Validate canvas dimensions, optional FPS & duration against hard OOM/DoS bounds."""
+    if not _is_strict_int(width) or not _is_strict_int(height):
+        raise ValueError(f"Canvas width/height must be integers, got ({width!r}, {height!r})")
+    if width < 64 or width > MAX_CANVAS_W or height < 64 or height > MAX_CANVAS_H:
+        raise ValueError(f"Canvas dimensions ({width}x{height}) out of allowed bounds [64..{MAX_CANVAS_W}]x[64..{MAX_CANVAS_H}]")
+    if width * height > MAX_CANVAS_PIXELS:
+        raise ValueError(f"Canvas pixel count {width*height} exceeds max {MAX_CANVAS_PIXELS} (4096x2160)")
+    if fps is not None:
+        if not _is_strict_int(fps) or fps < 1 or fps > MAX_FPS:
+            raise ValueError(f"FPS must be an integer in [1, {MAX_FPS}], got {fps!r}")
+    if duration_sec is not None:
+        if not _is_finite_number(duration_sec):
+            raise ValueError(f"Duration must be a finite number, got {duration_sec!r}")
+        dur = float(duration_sec)
+        if dur < MIN_CLIP_DURATION_SEC or dur > MAX_CLIP_DURATION_SEC:
+            raise ValueError(f"Clip duration {dur}s out of bounds [{MIN_CLIP_DURATION_SEC}, {MAX_CLIP_DURATION_SEC}]")
+        if fps is not None:
+            frames = int(round(dur * fps))
+            if frames > MAX_CLIP_FRAMES:
+                raise ValueError(f"Clip frame count {frames} exceeds max {MAX_CLIP_FRAMES}")
+    return width, height
+
+
+def _safe_resolve_under(root: Path, rel_path: str) -> Optional[Path]:
+    """Return resolved path strictly inside root, rejecting absolute paths, '..' and symlink escapes."""
+    raw = str(rel_path or "").strip()
+    if not raw:
+        return None
+    p = Path(raw)
+    if p.is_absolute() or ".." in p.parts:
+        return None
+    root_res = root.resolve()
+    try:
+        candidate = (root_res / p).resolve()
+    except OSError:
+        return None
+    if not candidate.is_relative_to(root_res):
+        return None
+    return candidate
 
 LOCAL_RECIPE_CATALOG: List[Dict[str, Any]] = [
     {
@@ -212,10 +275,13 @@ def load_shotcraft_library(lib_path: Path) -> List[Dict[str, Any]]:
         if not isinstance(c, dict) or not c.get("name"):
             continue
         styles = c.get("styles") if isinstance(c.get("styles"), list) else []
+        tags = c.get("tags") if isinstance(c.get("tags"), list) else []
         cards.append({
             "name": str(c["name"]),
             "category": str(c.get("category") or ""),
             "summary": str(c.get("summary") or ""),
+            "use": str(c.get("use") or ""),
+            "tags": [str(t) for t in tags],
             "duration": str(c.get("duration") or ""),
             "energy": str(c.get("energy") or ""),
             "styles": [str(s.get("key") if isinstance(s, dict) else s) for s in styles],
@@ -230,6 +296,7 @@ def match_shotcraft_card(
     fx_recipe: str,
     fx_family: str,
     polarity: str = "light",
+    used_names: Optional[set] = None,
 ) -> Optional[Dict[str, Any]]:
     if not cards:
         return None
@@ -242,11 +309,12 @@ def match_shotcraft_card(
         want_tokens.update({"paper", "light", "editorial", "highlight", "underline", "clean", "soft"})
         pos_zh = ("暖", "白", "柔", "缓", "标", "框", "对", "纸", "线", "展")
 
-    best_score = -1
+    used = used_names if used_names is not None else set()
+    best_score = -10**9
     best_card: Optional[Dict[str, Any]] = None
     for c in cards:
-        hay_en = f"{c['name']} {c['category']} {' '.join(c['styles'])}".lower()
-        hay_zh = f"{c['summary']} {c['energy']}"
+        hay_en = f"{c['name']} {c['category']} {' '.join(c['styles'])} {' '.join(c.get('tags') or [])}".lower()
+        hay_zh = f"{c['summary']} {c.get('use') or ''} {c['energy']}"
         score = 0
         for tok in want_tokens:
             if len(tok) >= 3 and tok in hay_en:
@@ -254,11 +322,16 @@ def match_shotcraft_card(
         for kw in pos_zh:
             if kw in hay_zh:
                 score += 1
+        # Prefer unused cards to avoid repeating the same recipe within one video
+        if c["name"] in used:
+            score -= 6
         if score > best_score:
             best_score = score
             best_card = c
     if best_card is None:
         return None
+    if used_names is not None:
+        used_names.add(best_card["name"])
     return {
         "name": best_card["name"],
         "category": best_card["category"],
@@ -276,6 +349,7 @@ def compute_safe_zone(
     height: int = 1080,
     has_avatar_circle: bool = False,
 ) -> Dict[str, Any]:
+    width, height = validate_canvas_spec(width, height)
     nx, ny, nw, nh = (list(box_norm) + [0.2, 0.3, 0.5, 0.12])[:4]
     x = max(24, int(round(nx * width)))
     y = max(24, int(round(ny * height)))
@@ -312,24 +386,37 @@ def compute_safe_zone(
 
 
 def check_safe_zone_box(
-    box: Dict[str, Any],
+    box: Any,
     width: int = 1920,
     height: int = 1080,
     has_avatar_circle: bool = False,
 ) -> Tuple[bool, List[str]]:
-    x = int(box.get("x", 0))
-    y = int(box.get("y", 0))
-    w = int(box.get("w", 0))
-    h = int(box.get("h", 0))
+    width, height = validate_canvas_spec(width, height)
+    if not isinstance(box, dict):
+        return (False, ["safe_zone_not_dict"])
+    for key in ("x", "y", "w", "h"):
+        if key not in box or not _is_finite_number(box[key]):
+            return (False, [f"safe_zone_missing_or_invalid:{key}"])
+    x = float(box["x"])
+    y = float(box["y"])
+    w = float(box["w"])
+    h = float(box["h"])
     violations: List[str] = []
+    if w <= 0 or h <= 0:
+        violations.append(f"non_positive_box_size:w={w},h={h}")
+    if x < 0 or y < 0:
+        violations.append(f"negative_box_origin:x={x},y={y}")
+    if x + w > width or y + h > height:
+        violations.append(f"box_outside_canvas:x2={x+w},y2={y+h},canvas={width}x{height}")
+
     bottom_limit = int(math.floor(height * SUBTITLE_SAFE_Y_RATIO))
     avatar_x_limit = int(math.ceil(width * AVATAR_SAFE_X_RATIO))
     avatar_y_limit = int(math.floor(height * AVATAR_SAFE_Y_RATIO))
 
     if y + h > bottom_limit:
-        violations.append(f"bottom_caption_overlap:y2={y+h}>{bottom_limit}")
+        violations.append(f"bottom_caption_overlap:y2={int(y+h)}>{bottom_limit}")
     if has_avatar_circle and x < avatar_x_limit and (y + h) > avatar_y_limit:
-        violations.append(f"avatar_circle_overlap:x={x}<{avatar_x_limit},y2={y+h}>{avatar_y_limit}")
+        violations.append(f"avatar_circle_overlap:x={int(x)}<{avatar_x_limit},y2={int(y+h)}>{avatar_y_limit}")
     return (len(violations) == 0, violations)
 
 
@@ -591,20 +678,9 @@ def generate_fx_assets(
 ) -> Dict[str, Any]:
     if backend not in ("native", "remotion-shotcraft"):
         raise ValueError(f"Unsupported FX backend: {backend}")
-    if width < 64 or height < 64 or fps < 1:
-        raise ValueError("Invalid canvas dimensions or FPS for fx-generate.")
+    width, height = validate_canvas_spec(width, height, fps=fps)
 
-    ctx = _load_profile_fx_context(profile_dir)
-    accent_rgb = _parse_hex_rgb(ctx["accent_hex"], default=(56, 189, 248) if _is_dark_family(ctx["fx_family"], ctx["polarity"]) else (180, 83, 26))
     out_dir = Path(out_dir).resolve()
-    clips_dir = out_dir / "clips"
-    out_dir.mkdir(parents=True, exist_ok=True)
-
-    enabled_shots = [s for s in (fx_plan.get("shots") or []) if bool(s.get("fx_enabled", False))]
-    sfx_map: Dict[str, str] = {}
-    if render_sfx:
-        sfx_map = _synthesize_sfx_wavs(out_dir / "sfx")
-
     effective_backend = backend
     shotcraft_cards: List[Dict[str, Any]] = []
     sc_root: Optional[Path] = None
@@ -613,6 +689,9 @@ def generate_fx_assets(
         if shotcraft_dir is None:
             raise ValueError("--shotcraft-dir is required when --backend remotion-shotcraft.")
         sc_root = Path(shotcraft_dir).resolve()
+        # P1-2: forbid writing inside the read-only shotcraft directory BEFORE any mkdir
+        if out_dir == sc_root or out_dir.is_relative_to(sc_root):
+            raise ValueError(f"Refusing to write FX outputs inside read-only shotcraft directory: {out_dir}")
         lib_fp = sc_root / "gallery" / "api" / "library.json"
         if not sc_root.is_dir() or not lib_fp.is_file():
             raise FileNotFoundError(f"Invalid shotcraft directory (missing gallery/api/library.json): {sc_root}")
@@ -621,16 +700,39 @@ def generate_fx_assets(
         if fallback_native and not has_node_modules:
             effective_backend = "remotion-shotcraft->native-fallback"
 
+    ctx = _load_profile_fx_context(profile_dir)
+    accent_rgb = _parse_hex_rgb(ctx["accent_hex"], default=(56, 189, 248) if _is_dark_family(ctx["fx_family"], ctx["polarity"]) else (180, 83, 26))
+    clips_dir = out_dir / "clips"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    enabled_shots = [s for s in (fx_plan.get("shots") or []) if bool(s.get("fx_enabled", False))]
+    sfx_map: Dict[str, str] = {}
+    if render_sfx:
+        sfx_map = _synthesize_sfx_wavs(out_dir / "sfx")
+
     clips: List[Dict[str, Any]] = []
     remotion_commands: List[Dict[str, Any]] = []
+    used_sc_names: set = set()
     rendered_count = 0
+    total_pixel_frames = 0
 
     for idx, s in enumerate(enabled_shots, start=1):
         sid = str(s.get("shot_id") or f"shot_{idx:02d}")
         safe_sid = re.sub(r"[^A-Za-z0-9_-]", "_", sid)
-        t_start = float(s.get("t_start", 0.0))
-        t_end = float(s.get("t_end", t_start + 1.2))
-        dur = max(0.12, round(t_end - t_start, 3))
+        t_start_raw = s.get("t_start", 0.0)
+        t_end_raw = s.get("t_end", float(t_start_raw) + 1.2 if _is_finite_number(t_start_raw) else 1.2)
+        if not _is_finite_number(t_start_raw) or not _is_finite_number(t_end_raw):
+            raise ValueError(f"Shot {sid} has non-finite timestamps: ({t_start_raw!r}, {t_end_raw!r})")
+        t_start = float(t_start_raw)
+        t_end = float(t_end_raw)
+        if t_start < 0.0 or t_end <= t_start:
+            raise ValueError(f"Shot {sid} has invalid timestamp interval: [{t_start}, {t_end}]")
+        dur = round(t_end - t_start, 3)
+        validate_canvas_spec(width, height, fps=fps, duration_sec=dur)
+        total_pixel_frames += width * height * max(3, int(round(dur * fps)))
+        if total_pixel_frames > MAX_TOTAL_PIXEL_FRAMES:
+            raise ValueError(f"Cumulative FX pixel-frame budget exceeded ({total_pixel_frames} > {MAX_TOTAL_PIXEL_FRAMES})")
+
         recipe_id = str(s.get("recipe_card_id") or s.get("fx_recipe") or select_local_recipe(
             str(s.get("fx_tag") or ""),
             str(s.get("fx_recipe") or ""),
@@ -644,8 +746,17 @@ def generate_fx_assets(
         sfx_cue = str(s.get("sfx_cue") or recipe_meta["sfx_cue"])
         has_avatar = bool(s.get("has_avatar_circle", False))
         raw_sz = s.get("safe_zone")
-        if isinstance(raw_sz, dict) and int(raw_sz.get("canvas_width", width)) == width and int(raw_sz.get("canvas_height", height)) == height:
-            box = raw_sz
+        if raw_sz is not None:
+            if not isinstance(raw_sz, dict):
+                raise ValueError(f"Shot {sid} safe_zone must be an object with x,y,w,h")
+            if int(raw_sz.get("canvas_width", width)) == width and int(raw_sz.get("canvas_height", height)) == height:
+                sz_ok, sz_viols = check_safe_zone_box(raw_sz, width=width, height=height, has_avatar_circle=has_avatar)
+                if not sz_ok:
+                    raise ValueError(f"Shot {sid} safe_zone invalid: {sz_viols}")
+                box = raw_sz
+            else:
+                # Recompute cleanly for requested canvas dimensions
+                box = compute_safe_zone(recipe_meta["box_norm"], width=width, height=height, has_avatar_circle=has_avatar)
         else:
             box = compute_safe_zone(recipe_meta["box_norm"], width=width, height=height, has_avatar_circle=has_avatar)
 
@@ -662,13 +773,16 @@ def generate_fx_assets(
             "sfx_path": sfx_map.get(sfx_cue) if render_sfx else None,
         }
 
+        clip_filename = f"{idx:03d}_{safe_sid}_{recipe_id}.mov"
         if backend == "remotion-shotcraft" and effective_backend != "remotion-shotcraft->native-fallback":
             matched = s.get("shotcraft_match") or match_shotcraft_card(
-                shotcraft_cards, str(s.get("fx_tag") or ""), recipe_id, ctx["fx_family"], ctx["polarity"]
+                shotcraft_cards, str(s.get("fx_tag") or ""), recipe_id, ctx["fx_family"], ctx["polarity"], used_names=used_sc_names
             )
             src_rel = str((matched or {}).get("source") or "")
             assert sc_root is not None
-            src_ok = bool(src_rel) and (sc_root / src_rel).is_file()
+            # P1-1: prevent absolute path, '..', and symlink escapes
+            resolved_src = _safe_resolve_under(sc_root, src_rel)
+            src_ok = bool(resolved_src is not None and resolved_src.is_file())
             clip_entry["shotcraft_match"] = matched
             clip_entry["source_exists"] = src_ok
             clip_entry["status"] = "remotion_plan_ready"
@@ -680,13 +794,13 @@ def generate_fx_assets(
                 "source_exists": src_ok,
                 "cmd": [
                     "npx", "remotion", "render", comp_name,
-                    str(clips_dir / f"{safe_sid}_{recipe_id}.mov"),
+                    str(clips_dir / clip_filename),
                     f"--props={out_dir / 'remotion_fx_props.json'}",
                     "--codec=prores", "--prores-profile=4444",
                 ],
             })
         else:
-            out_mov = clips_dir / f"{safe_sid}_{recipe_id}.mov"
+            out_mov = clips_dir / clip_filename
             meta = _render_native_mov(recipe_id, out_mov, width, height, fps, dur, box, accent_rgb)
             clip_entry["status"] = "rendered"
             clip_entry["path"] = str(out_mov)
@@ -746,13 +860,18 @@ def insert_fx_into_video(
         raise FileNotFoundError(f"Base video not found: {base_fp}")
     out_vid = Path(out_video).resolve()
     out_rep = Path(out_report).resolve()
+    if out_vid == base_fp:
+        raise ValueError("out_video must not overwrite base_video.")
 
     base_info = _probe_media(base_fp)
     if not base_info["has_video"]:
         raise RuntimeError(f"Base video has no video stream: {base_fp}")
-    base_dur = base_info["duration"]
+    base_dur = float(base_info["duration"])
+    if not math.isfinite(base_dur) or base_dur <= 0.0:
+        raise ValueError(f"Base video duration invalid: {base_dur!r}")
     width = base_info["width"] or int(fx_manifest.get("width") or 1920)
     height = base_info["height"] or int(fx_manifest.get("height") or 1080)
+    validate_canvas_spec(width, height)
 
     all_clips = list(fx_manifest.get("clips") or [])
     planned_count = int(fx_manifest.get("planned_count", len(all_clips)))
@@ -760,21 +879,77 @@ def insert_fx_into_video(
 
     safe_zone_violations: List[Dict[str, Any]] = []
     valid_clips: List[Dict[str, Any]] = []
+    resolutions_verified: List[Dict[str, Any]] = []
     for c in rendered_clips:
         clip_fp = Path(str(c["path"])).resolve()
         if not clip_fp.is_file():
             raise FileNotFoundError(f"Rendered FX clip missing: {clip_fp}")
-        s_t = float(c.get("start_sec", 0.0))
-        e_t = float(c.get("end_sec", 0.0))
+        if out_vid == clip_fp:
+            raise ValueError(f"out_video must not overwrite FX clip: {clip_fp}")
+        sp_raw = c.get("sfx_path")
+        if sp_raw and Path(str(sp_raw)).resolve() == out_vid:
+            raise ValueError(f"out_video must not overwrite SFX input: {sp_raw}")
+        s_raw = c.get("start_sec", 0.0)
+        e_raw = c.get("end_sec", 0.0)
+        if not _is_finite_number(s_raw) or not _is_finite_number(e_raw):
+            raise ValueError(f"FX clip {c.get('shot_id')} has non-finite timestamps: ({s_raw!r}, {e_raw!r})")
+        s_t = float(s_raw)
+        e_t = float(e_raw)
         if s_t < -0.001 or e_t <= s_t or e_t > base_dur + 0.05:
             raise ValueError(
                 f"FX clip {c.get('shot_id')} interval [{s_t}, {e_t}] outside base video duration [0, {base_dur:.3f}]"
             )
-        box = c.get("safe_zone") or {}
+        s_t = max(0.0, s_t)
+        box = c.get("safe_zone")
         sz_ok, viols = check_safe_zone_box(box, width=width, height=height, has_avatar_circle=bool(c.get("has_avatar_circle", False)))
         if not sz_ok:
             safe_zone_violations.append({"shot_id": c.get("shot_id"), "violations": viols})
-        valid_clips.append({**c, "resolved_path": str(clip_fp)})
+        clip_info = _probe_media(clip_fp)
+        cw = clip_info["width"]
+        ch = clip_info["height"]
+        scaled = (cw > 0 and ch > 0 and (cw != width or ch != height))
+        resolutions_verified.append({
+            "shot_id": c.get("shot_id"),
+            "clip_size": f"{cw}x{ch}",
+            "base_size": f"{width}x{height}",
+            "scaled_to_base": scaled,
+        })
+        valid_clips.append({**c, "start_sec": s_t, "end_sec": e_t, "resolved_path": str(clip_fp), "needs_scale": scaled})
+
+    # P0-3 & P1-3: fail-fast on insufficient rendered clips or safe-zone violations without running ffmpeg
+    inserted_count = len(valid_clips)
+    safe_zone_ok = len(safe_zone_violations) == 0
+    preflight_error: Optional[str] = None
+    if planned_count > 0 and inserted_count < planned_count:
+        preflight_error = f"E_FX_NOT_INSERTED: planned_count={planned_count} but only {inserted_count} rendered FX clips available"
+    elif not safe_zone_ok and not plan_only:
+        preflight_error = f"E_FX_SAFE_ZONE_VIOLATION: {len(safe_zone_violations)} FX clips violate safe zone"
+
+    if preflight_error is not None:
+        report = {
+            "schema_version": "1.0",
+            "ok": False,
+            "error": preflight_error,
+            "profile_id": str(fx_manifest.get("profile_id") or (profile_dir.name if profile_dir else "unknown")),
+            "backend": str(fx_manifest.get("backend") or "native"),
+            "plan_only": plan_only,
+            "base_video": str(base_fp),
+            "out_video": str(out_vid),
+            "planned_count": planned_count,
+            "inserted_count": inserted_count,
+            "sfx_mixed_count": 0,
+            "insert_ratio": round(inserted_count / max(1, planned_count), 3) if planned_count > 0 else 0.0,
+            "safe_zone_ok": safe_zone_ok,
+            "safe_zone_violations": safe_zone_violations,
+            "resolutions_verified": resolutions_verified,
+            "video_stream_ok": False,
+            "duration_diff_sec": 0.0,
+            "output_sha256": "",
+            "ffmpeg_cmd": [],
+        }
+        out_rep.parent.mkdir(parents=True, exist_ok=True)
+        out_rep.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return {"ok": False, "report_path": str(out_rep), "report": report}
 
     inputs: List[str] = ["-i", str(base_fp)]
     filter_parts: List[str] = []
@@ -785,7 +960,8 @@ def insert_fx_into_video(
         e_t = float(c["end_sec"])
         fx_lbl = f"fx{idx}"
         out_lbl = f"v{idx}"
-        filter_parts.append(f"[{idx}:v]setpts=PTS-STARTPTS+{s_t:.3f}/TB[{fx_lbl}]")
+        scale_expr = f",scale={width}:{height}:flags=lanczos" if c.get("needs_scale") else ""
+        filter_parts.append(f"[{idx}:v]setpts=PTS-STARTPTS+{s_t:.3f}/TB{scale_expr}[{fx_lbl}]")
         filter_parts.append(f"[{cur_v}][{fx_lbl}]overlay=0:0:enable='between(t,{s_t:.3f},{e_t:.3f})':eof_action=pass[{out_lbl}]")
         cur_v = out_lbl
 
@@ -861,9 +1037,10 @@ def insert_fx_into_video(
         "insert_ratio": insert_ratio,
         "safe_zone_ok": safe_zone_ok,
         "safe_zone_violations": safe_zone_violations,
+        "resolutions_verified": resolutions_verified,
         "video_stream_ok": video_stream_ok,
         "duration_diff_sec": duration_diff,
-        "output_sha256": out_sha,
+        "output_sha256": out_sha or "",
         "ffmpeg_cmd": cmd,
     }
     out_rep.parent.mkdir(parents=True, exist_ok=True)

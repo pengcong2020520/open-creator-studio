@@ -45,7 +45,8 @@ description: profile 驱动的自动化视频剪辑总装规划 Skill：永久�
   --shotcraft-lib /path/to/video-shotcraft/gallery/api/library.json \
   --out ./edit_out/fx_plan.json
 
-# 2.6 真实生成透明 RGBA 动效片段与可选轻柔音效（默认 native 纯标准库+ffmpeg；或 --backend remotion-shotcraft 只读适配）
+# 2.6 真实生成透明 RGBA 动效片段与可选轻柔音效（默认 native 纯标准库+ffmpeg）
+# 注：--backend remotion-shotcraft 仅只读解析外部库并生成 remotion_fx_props.json 与 npx remotion render 命令清单，不自动执行 Node 渲染（可配合 --fallback-native 显式回落 native）
 ./engines/video_editing/edit.sh fx-generate \
   --profile ./my-profile \
   --fx-plan ./edit_out/fx_plan.json \
