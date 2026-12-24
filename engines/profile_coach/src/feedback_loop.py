@@ -362,26 +362,27 @@ def distill_preferences(
     seq = 1
 
     for (t_file, t_path, op), group in grouped.items():
-        if len(group) < max(1, min_occurrences):
+        structured = [x for x in group if x.get("proposed_value") is not None]
+        unstructured = [x for x in group if x.get("proposed_value") is None]
+        for x in unstructured:
+            unstructured_recurring_notes.append({
+                "feedback_id": str(x["feedback_id"]),
+                "category": str(x.get("category") or ""),
+                "target_file": t_file,
+                "target_path": t_path,
+                "operation": op,
+                "note": _sanitize_text(str(x.get("note") or "")),
+            })
+
+        if len(structured) < max(1, min_occurrences):
             continue
         doc = docs_cache.get(t_file, {})
         before_val = _get_nested(doc, t_path)
-        fb_ids = [str(x["feedback_id"]) for x in group]
-        notes = [str(x["note"]) for x in group if x.get("note")]
+        fb_ids = [str(x["feedback_id"]) for x in structured]
+        notes = [_sanitize_text(str(x["note"])) for x in structured if x.get("note")]
 
         # Merge proposed values cleanly for append_unique/remove; take latest for set
-        vals = [x.get("proposed_value") for x in group if x.get("proposed_value") is not None]
-        if not vals:
-            for x in group:
-                unstructured_recurring_notes.append({
-                    "feedback_id": str(x["feedback_id"]),
-                    "category": str(x.get("category") or ""),
-                    "target_file": t_file,
-                    "target_path": t_path,
-                    "operation": op,
-                    "note": str(x.get("note") or ""),
-                })
-            continue
+        vals = [x.get("proposed_value") for x in structured if x.get("proposed_value") is not None]
         if op in {"append_unique", "remove"}:
             merged_items: List[Any] = []
             for v in vals:
@@ -399,13 +400,13 @@ def distill_preferences(
             "operation": op,
             "before": before_val,
             "after": after_val,
-            "occurrences": len(group),
+            "occurrences": len(structured),
             "feedback_ids": fb_ids,
             "notes": notes,
         })
         seq += 1
 
-        for x in group:
+        for x in structured:
             aft_txt = str(x.get("after") or "").strip()
             if aft_txt:
                 rag_candidates.append({

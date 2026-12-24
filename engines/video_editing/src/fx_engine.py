@@ -506,67 +506,80 @@ def _render_fx_frame(
 
     rid = str(recipe_id or "yellow_highlighter")
     if rid == "yellow_highlighter":
-        # Warm yellow translucent highlighter sweeping left-to-right with organic wave edge
+        # Non-overlapping editorial underline marker strictly along the bottom edge (10-14px at 1080p)
         cur_w = int(round(w * e))
-        a_main = int(round(190 * alpha_scale))
-        a_edge = int(round(125 * alpha_scale))
-        band_h = max(12, h)
-        strips = 6
-        sh = max(2, band_h // strips)
+        a_main = int(round(225 * alpha_scale))
+        a_edge = int(round(135 * alpha_scale))
+        stroke_h = min(h, max(10, min(14, int(round(h * 0.42)))))
+        uy = y + h - stroke_h
+        strips = 4
+        sh = max(2, stroke_h // strips)
         for s_idx in range(strips):
-            sy = y + s_idx * sh
-            sy_end = min(y + band_h, sy + sh)
-            wave_off = int(round(math.sin((progress * 6.0) + s_idx * 0.9) * max(2, width * 0.002)))
+            sy = uy + s_idx * sh
+            sy_end = min(y + h, sy + sh) if s_idx < strips - 1 else (y + h)
+            wave_off = int(round(math.sin((progress * 5.0) + s_idx * 0.8) * max(1, min(3, stroke_h // 6))))
             col = (253, 224, 71, a_main if 0 < s_idx < strips - 1 else a_edge)
             _fill_rect_rgba(buf, width, height, x, sy + wave_off, x + cur_w, sy_end + wave_off, col)
-        # Crisp amber nib indicator while sweeping
+        # Subtle amber nib moving along the underline edge only
         if 0.05 < e < 0.99:
-            nib_w = max(4, width // 240)
-            _fill_rect_rgba(buf, width, height, x + cur_w - nib_w, y - 2, x + cur_w + nib_w, y + band_h + 2, (245, 158, 11, int(round(220 * alpha_scale))))
+            nib_w = max(3, min(6, width // 260))
+            _fill_rect_rgba(buf, width, height, x + cur_w - nib_w, uy - 2, x + cur_w + nib_w, y + h + 2, (245, 158, 11, int(round(235 * alpha_scale))))
     elif rid in ("kinetic_typography_pop", "terminal_glitch_accent", "neon_progress_bar", "pulse_border_focus"):
-        # High-contrast cyber accent border pulse + pop-in progress/corner accents
+        # ZERO interior washout (alpha=0 inside box!): outer neon L-brackets + thin top/bottom progress pulse bars
         ar, ag, ab = accent_rgb
-        pulse = 0.8 + 0.2 * math.sin(progress * math.pi * 6.0)
-        border_t = max(3, int(round(min(width, height) * 0.0055)))
-        fill_a = int(round(58 * alpha_scale * pulse))
-        border_a = int(round(240 * alpha_scale))
-        cur_w = max(16, int(round(w * (0.35 + 0.65 * e))))
-        cx = x + (w - cur_w) // 2
-        _fill_rect_rgba(buf, width, height, cx, y, cx + cur_w, y + h, (ar, ag, ab, fill_a))
-        _stroke_rect_rgba(buf, width, height, cx, y, cx + cur_w, y + h, border_t, (ar, ag, ab, border_a))
-        # Sweeping bottom energy bar inside the frame
-        bar_h = max(4, border_t)
-        _fill_rect_rgba(buf, width, height, cx, y + h - bar_h, cx + int(round(cur_w * e)), y + h, (255, 255, 255, int(round(225 * alpha_scale))))
+        pulse = 0.82 + 0.18 * math.sin(progress * math.pi * 6.0)
+        t = max(3, min(6, int(round(min(width, height) * 0.0045))))
+        border_a = int(round(240 * alpha_scale * pulse))
+        arm_x = max(18, min(w // 3, int(round(w * 0.14 * (0.4 + 0.6 * e)))))
+        arm_y = max(18, min(h // 3, int(round(h * 0.24 * (0.4 + 0.6 * e)))))
+        # Top-left L-bracket
+        _fill_rect_rgba(buf, width, height, x, y, x + arm_x, y + t, (ar, ag, ab, border_a))
+        _fill_rect_rgba(buf, width, height, x, y, x + t, y + arm_y, (ar, ag, ab, border_a))
+        # Top-right L-bracket
+        _fill_rect_rgba(buf, width, height, x + w - arm_x, y, x + w, y + t, (ar, ag, ab, border_a))
+        _fill_rect_rgba(buf, width, height, x + w - t, y, x + w, y + arm_y, (ar, ag, ab, border_a))
+        # Bottom-left L-bracket
+        _fill_rect_rgba(buf, width, height, x, y + h - t, x + arm_x, y + h, (ar, ag, ab, border_a))
+        _fill_rect_rgba(buf, width, height, x, y + h - arm_y, x + t, y + h, (ar, ag, ab, border_a))
+        # Bottom-right L-bracket
+        _fill_rect_rgba(buf, width, height, x + w - arm_x, y + h - t, x + w, y + h, (ar, ag, ab, border_a))
+        _fill_rect_rgba(buf, width, height, x + w - t, y + h - arm_y, x + w, y + h, (ar, ag, ab, border_a))
+        # Thin top/bottom energy pulse bars (never cross the text interior!)
+        bar_h = max(3, t)
+        cur_w = max(12, int(round(w * e)))
+        _fill_rect_rgba(buf, width, height, x, y + h - bar_h, x + cur_w, y + h, (255, 255, 255, int(round(205 * alpha_scale))))
         if rid == "terminal_glitch_accent":
-            shift = int(round(math.sin(progress * 28.0) * max(4, width * 0.006)))
-            strip_y = y + int(h * 0.35)
-            _fill_rect_rgba(buf, width, height, cx + shift, strip_y, cx + shift + int(cur_w * 0.45), strip_y + max(3, h // 18), (56, 189, 248, int(round(190 * alpha_scale))))
+            shift = int(round(math.sin(progress * 26.0) * max(3, width * 0.004)))
+            g_w = max(24, int(round(w * 0.24)))
+            _fill_rect_rgba(buf, width, height, x + shift, y, x + shift + g_w, y + bar_h, (56, 189, 248, int(round(220 * alpha_scale))))
     elif rid in ("cursor_focus_zoom", "chapter_wipe"):
-        # Smooth easing zoom focus ring or crisp wipe bar
+        # ZERO interior fill: crisp outer stroke frame or thin edge wipe bar
         ar, ag, ab = accent_rgb
-        pad = int(round((1.0 - e) * max(12, width * 0.02)))
-        t = max(3, min(width, height) // 160)
+        pad = int(round((1.0 - e) * max(8, width * 0.012)))
+        t = max(3, min(5, min(width, height) // 200))
         if rid == "chapter_wipe":
             cur_w = int(round(w * e))
-            _fill_rect_rgba(buf, width, height, x, y, x + cur_w, y + h, (ar, ag, ab, int(round(215 * alpha_scale))))
-            _fill_rect_rgba(buf, width, height, x, y + h - max(3, h // 8), x + cur_w, y + h, (255, 255, 255, int(round(230 * alpha_scale))))
+            bar_h = max(5, min(10, h // 8))
+            _fill_rect_rgba(buf, width, height, x, y, x + cur_w, y + bar_h, (ar, ag, ab, int(round(235 * alpha_scale))))
+            _fill_rect_rgba(buf, width, height, x, y + h - bar_h, x + cur_w, y + h, (ar, ag, ab, int(round(215 * alpha_scale))))
         else:
-            _stroke_rect_rgba(buf, width, height, x - pad, y - pad, x + w + pad, y + h + pad, t, (220, 68, 38, int(round(235 * alpha_scale))))
-            corner = max(12, min(w, h) // 5)
-            _fill_rect_rgba(buf, width, height, x - pad, y - pad, x - pad + corner, y - pad + t * 2, (ar, ag, ab, int(round(245 * alpha_scale))))
-            _fill_rect_rgba(buf, width, height, x + w + pad - corner, y + h + pad - t * 2, x + w + pad, y + h + pad, (ar, ag, ab, int(round(245 * alpha_scale))))
+            fx0, fy0, fx1, fy1 = max(0, x - pad), max(0, y - pad), min(width, x + w + pad), min(height, y + h + pad)
+            _stroke_rect_rgba(buf, width, height, fx0, fy0, fx1, fy1, t, (220, 68, 38, int(round(235 * alpha_scale))))
+            corner = max(14, min(w, h) // 5)
+            _fill_rect_rgba(buf, width, height, fx0, fy0, fx0 + corner, fy0 + t * 2, (ar, ag, ab, int(round(245 * alpha_scale))))
+            _fill_rect_rgba(buf, width, height, fx1 - corner, fy1 - t * 2, fx1, fy1, (ar, ag, ab, int(round(245 * alpha_scale))))
     else:
-        # editorial_callout / metric_digit_roll / before_after_split
+        # editorial_callout / metric_digit_roll / before_after_split: ZERO interior washout!
         ar, ag, ab = accent_rgb
         cur_w = max(16, int(round(w * e)))
-        bar_w = max(6, width // 180)
-        _fill_rect_rgba(buf, width, height, x, y, x + cur_w, y + h, (250, 247, 242, int(round(170 * alpha_scale))))
-        _fill_rect_rgba(buf, width, height, x, y, x + bar_w, y + h, (ar, ag, ab, int(round(240 * alpha_scale))))
-        ul_h = max(3, h // 16)
-        _fill_rect_rgba(buf, width, height, x + bar_w, y + h - ul_h, x + cur_w, y + h, (ar, ag, ab, int(round(220 * alpha_scale))))
+        t = max(3, min(6, width // 320))
+        _fill_rect_rgba(buf, width, height, x, y, x + t * 2, y + h, (ar, ag, ab, int(round(240 * alpha_scale))))
+        _fill_rect_rgba(buf, width, height, x, y + h - t, x + cur_w, y + h, (ar, ag, ab, int(round(225 * alpha_scale))))
+        _fill_rect_rgba(buf, width, height, x, y, x + cur_w, y + t, (ar, ag, ab, int(round(125 * alpha_scale))))
         if rid == "before_after_split" and cur_w > w // 2:
             mid = x + w // 2
-            _fill_rect_rgba(buf, width, height, mid - 2, y + 6, mid + 2, y + h - 6, (ar, ag, ab, int(round(210 * alpha_scale))))
+            _fill_rect_rgba(buf, width, height, mid - 2, y, mid + 2, y + min(14, h), (ar, ag, ab, int(round(235 * alpha_scale))))
+            _fill_rect_rgba(buf, width, height, mid - 2, max(y, y + h - 14), mid + 2, y + h, (ar, ag, ab, int(round(235 * alpha_scale))))
 
     return buf
 
@@ -745,15 +758,24 @@ def generate_fx_assets(
         recipe_id = recipe_meta["recipe_card_id"]
         sfx_cue = str(s.get("sfx_cue") or recipe_meta["sfx_cue"])
         has_avatar = bool(s.get("has_avatar_circle", False))
-        raw_sz = s.get("safe_zone")
+        raw_sz = s.get("target_box") if s.get("target_box") is not None else s.get("safe_zone")
         if raw_sz is not None:
             if not isinstance(raw_sz, dict):
-                raise ValueError(f"Shot {sid} safe_zone must be an object with x,y,w,h")
+                raise ValueError(f"Shot {sid} target_box/safe_zone must be an object with x,y,w,h")
             if int(raw_sz.get("canvas_width", width)) == width and int(raw_sz.get("canvas_height", height)) == height:
                 sz_ok, sz_viols = check_safe_zone_box(raw_sz, width=width, height=height, has_avatar_circle=has_avatar)
                 if not sz_ok:
-                    raise ValueError(f"Shot {sid} safe_zone invalid: {sz_viols}")
-                box = raw_sz
+                    raise ValueError(f"Shot {sid} target_box/safe_zone invalid: {sz_viols}")
+                box = {
+                    "x": int(round(float(raw_sz["x"]))),
+                    "y": int(round(float(raw_sz["y"]))),
+                    "w": int(round(float(raw_sz["w"]))),
+                    "h": int(round(float(raw_sz["h"]))),
+                    "canvas_width": width,
+                    "canvas_height": height,
+                    "avoids_bottom_caption": True,
+                    "avoids_avatar_circle": True,
+                }
             else:
                 # Recompute cleanly for requested canvas dimensions
                 box = compute_safe_zone(recipe_meta["box_norm"], width=width, height=height, has_avatar_circle=has_avatar)

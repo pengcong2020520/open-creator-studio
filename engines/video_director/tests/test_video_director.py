@@ -166,6 +166,37 @@ class TestVideoDirector(unittest.TestCase):
             self.assertEqual(shots[0]["duration_sec"], 3.5)
             self.assertEqual(shots[1]["duration_sec"], 4.5)
 
+    def test_frontmatter_edge_cases_never_swallow_body(self) -> None:
+        warm = REPO_ROOT / "community-profiles" / "tech-warm-paper"
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            # 1. Leading --- followed by prose and later HR must NOT swallow prose
+            s1 = td / "prose_hr.md"
+            s1.write_text("---\n直接看结果，这句是正文不是 frontmatter。\n---\n第二句依然保留。\n", encoding="utf-8")
+            r1 = build_plan(warm, s1, mode="auto")
+            self.assertTrue(r1["ok"])
+            self.assertEqual(len(r1["shotlist"]["shots"]), 2)
+            self.assertTrue(r1["shotlist"]["shots"][0]["narration_excerpt"].startswith("直接看结果"))
+
+            # 2. UTF-8 BOM + CRLF frontmatter + body HR ignored cleanly
+            s2 = td / "bom_crlf.md"
+            s2.write_bytes(b"\xef\xbb\xbf---\r\ntitle: demo\r\n---\r\n\xe7\xac\xac\xe4\xb8\x80\xe5\x8f\xa5\xe6\xad\xa3\xe6\x96\x87\xe3\x80\x82\r\n---\r\n\xe7\xac\xac\xe4\xba\x8c\xe5\x8f\xa5\xe6\xad\xa3\xe6\x96\x87\xe3\x80\x82\r\n")
+            r2 = build_plan(warm, s2, mode="auto")
+            self.assertEqual(len(r2["shotlist"]["shots"]), 2)
+            self.assertNotIn("---", r2["shotlist"]["shots"][0]["narration_excerpt"])
+
+            # 3. Empty frontmatter stripped cleanly
+            s3 = td / "empty_fm.md"
+            s3.write_text("---\n---\n直接看结果。\n", encoding="utf-8")
+            r3 = build_plan(warm, s3, mode="auto")
+            self.assertEqual(len(r3["shotlist"]["shots"]), 1)
+
+            # 4. Frontmatter-only script raises ValueError
+            s4 = td / "only_fm.md"
+            s4.write_text("---\ntitle: empty\n---\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                build_plan(warm, s4, mode="auto")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
