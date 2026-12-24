@@ -358,20 +358,31 @@ def distill_preferences(
 
     changes: List[Dict[str, Any]] = []
     rag_candidates: List[Dict[str, Any]] = []
+    unstructured_recurring_notes: List[Dict[str, Any]] = []
     seq = 1
 
     for (t_file, t_path, op), group in grouped.items():
-        if len(group) < max(1, min_occurrences):
+        structured = [x for x in group if x.get("proposed_value") is not None]
+        unstructured = [x for x in group if x.get("proposed_value") is None]
+        for x in unstructured:
+            unstructured_recurring_notes.append({
+                "feedback_id": str(x["feedback_id"]),
+                "category": str(x.get("category") or ""),
+                "target_file": t_file,
+                "target_path": t_path,
+                "operation": op,
+                "note": _sanitize_text(str(x.get("note") or "")),
+            })
+
+        if len(structured) < max(1, min_occurrences):
             continue
         doc = docs_cache.get(t_file, {})
         before_val = _get_nested(doc, t_path)
-        fb_ids = [str(x["feedback_id"]) for x in group]
-        notes = [str(x["note"]) for x in group if x.get("note")]
+        fb_ids = [str(x["feedback_id"]) for x in structured]
+        notes = [_sanitize_text(str(x["note"])) for x in structured if x.get("note")]
 
         # Merge proposed values cleanly for append_unique/remove; take latest for set
-        vals = [x.get("proposed_value") for x in group if x.get("proposed_value") is not None]
-        if not vals:
-            continue
+        vals = [x.get("proposed_value") for x in structured if x.get("proposed_value") is not None]
         if op in {"append_unique", "remove"}:
             merged_items: List[Any] = []
             for v in vals:
@@ -389,13 +400,13 @@ def distill_preferences(
             "operation": op,
             "before": before_val,
             "after": after_val,
-            "occurrences": len(group),
+            "occurrences": len(structured),
             "feedback_ids": fb_ids,
             "notes": notes,
         })
         seq += 1
 
-        for x in group:
+        for x in structured:
             aft_txt = str(x.get("after") or "").strip()
             if aft_txt:
                 rag_candidates.append({
@@ -430,6 +441,14 @@ def distill_preferences(
             for s in added:
                 rag_candidates.append({"feedback_id": "script_diff", "category": "prefer_phrase", "text": _sanitize_text(s)})
 
+    warning = None
+    if unstructured_recurring_notes:
+        warning = (
+            f"{len(unstructured_recurring_notes)} recurring feedback record(s) lack a structured "
+            "proposed_value and were skipped from patch changes; inspect unstructured_recurring_notes "
+            "or re-record with --proposed-value."
+        )
+
     patch = {
         "schema_version": "1.0",
         "patch_type": "conversational_dna_preference_patch",
@@ -439,18 +458,25 @@ def distill_preferences(
         "recurring_entries_matched": len(recurring_pending),
         "changes": changes,
         "rag_candidates": rag_candidates,
+        "unstructured_recurring_notes": unstructured_recurring_notes,
     }
+    if warning:
+        patch["warning"] = warning
     out_patch = out_patch.resolve()
     out_patch.parent.mkdir(parents=True, exist_ok=True)
     out_patch.write_text(json.dumps(patch, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    return {
+    res = {
         "ok": True,
         "out_patch": str(out_patch),
         "changes_count": len(changes),
         "ignored_one_off_count": len(ignored_one_off),
         "rag_candidates_count": len(rag_candidates),
+        "unstructured_recurring_notes": unstructured_recurring_notes,
         "patch": patch,
     }
+    if warning:
+        res["warning"] = warning
+    return res
 
 
 def apply_dna_patch(

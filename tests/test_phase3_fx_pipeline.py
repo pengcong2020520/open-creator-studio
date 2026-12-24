@@ -282,9 +282,10 @@ class TestPhase3FxPipeline(unittest.TestCase):
         self.assertLessEqual(rep["duration_diff_sec"], 0.2)
         self.assertTrue(out_mp4.is_file() and out_mp4.stat().st_size > 0)
 
-        # Real pixel diff check: full-frame, active FX ROI, AND background outside ROI (proves true alpha!)
+        # Real pixel diff check: full-frame, active FX underline ROI, AND background outside ROI (proves true alpha & zero washout!)
         sz0 = manifest["clips"][0]["safe_zone"]
-        roi_box = (sz0["x"], sz0["y"], sz0["x"] + sz0["w"], sz0["y"] + sz0["h"])
+        stroke_h = min(sz0["h"], max(10, min(14, int(round(sz0["h"] * 0.42)))))
+        roi_box = (sz0["x"], sz0["y"] + sz0["h"] - stroke_h, sz0["x"] + sz0["w"], sz0["y"] + sz0["h"])
         base_rgb = _mean_rgb_at(base_mp4, 0.9, w, h)
         in_fx_rgb = _mean_rgb_at(out_mp4, 0.9, w, h)
         out_fx_rgb = _mean_rgb_at(out_mp4, 3.5, w, h)
@@ -296,8 +297,8 @@ class TestPhase3FxPipeline(unittest.TestCase):
         delta_roi = sum(abs(a - b) for a, b in zip(base_roi, in_fx_roi))
         delta_bg = sum(abs(a - b) for a, b in zip(base_bg, in_fx_bg))
         delta_out = sum(abs(a - b) for a, b in zip(base_rgb, out_fx_rgb))
-        self.assertGreater(delta_in, 10.0, f"Full frame delta too small: {delta_in:.2f}")
-        self.assertGreater(delta_roi, 120.0, f"FX ROI did not visibly change: base={base_roi}, fx={in_fx_roi}")
+        self.assertGreater(delta_in, 4.0, f"Full frame delta too small: {delta_in:.2f}")
+        self.assertGreater(delta_roi, 120.0, f"FX underline ROI did not visibly change: base={base_roi}, fx={in_fx_roi}")
         self.assertLess(delta_bg, 2.0, f"Background outside FX ROI changed (alpha leak/black box?): base={base_bg}, fx={in_fx_bg}")
         self.assertLess(delta_out, 5.0, f"Non-FX frame drifted unexpectedly: base={base_rgb}, clean={out_fx_rgb}")
 

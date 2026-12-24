@@ -286,12 +286,29 @@ def build_fx_plan(
             local_rec = select_local_recipe(fx_tag, recipe_hint, motion_fx["fx_family"], polarity=polarity)
             recipe_card_id = local_rec["recipe_card_id"]
             sfx_cue = str(s.get("sfx_cue") or local_rec["sfx_cue"])
-            safe_zone = compute_safe_zone(
-                local_rec["box_norm"],
-                width=canvas_width,
-                height=canvas_height,
-                has_avatar_circle=has_avatar_circle,
-            )
+            tb = s.get("target_box")
+            if tb is not None:
+                from .fx_engine import check_safe_zone_box  # local import avoids cycle
+                ok_tb, viols_tb = check_safe_zone_box(tb, width=canvas_width, height=canvas_height, has_avatar_circle=has_avatar_circle)
+                if not ok_tb:
+                    raise ValueError(f"Shot {sid} target_box violates safe zone: {viols_tb}")
+                safe_zone = {
+                    "x": int(round(float(tb["x"]))),
+                    "y": int(round(float(tb["y"]))),
+                    "w": int(round(float(tb["w"]))),
+                    "h": int(round(float(tb["h"]))),
+                    "canvas_width": canvas_width,
+                    "canvas_height": canvas_height,
+                    "avoids_bottom_caption": True,
+                    "avoids_avatar_circle": True,
+                }
+            else:
+                safe_zone = compute_safe_zone(
+                    local_rec["box_norm"],
+                    width=canvas_width,
+                    height=canvas_height,
+                    has_avatar_circle=has_avatar_circle,
+                )
             sc_match = (
                 match_shotcraft_card(
                     shotcraft_cards, fx_tag, recipe_card_id, motion_fx["fx_family"],

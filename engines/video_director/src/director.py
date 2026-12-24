@@ -17,6 +17,43 @@ BAD_OPENINGS = ("之前我录过一期", "上期回顾", "大家好欢迎来到"
 _CUE_RE = re.compile(r"【[^】]*】")
 
 
+_YAML_KEY_RE = re.compile(r"^[A-Za-z0-9_.-]+[ \t]*:")
+_YAML_CONT_RE = re.compile(r"^[ \t]+(?:-\s|\S)")
+_HR_RE = re.compile(r"^[-*_]{3,}$")
+
+
+def _strip_yaml_frontmatter(text: str) -> str:
+    """Strictly strip leading YAML frontmatter only when all inner non-empty/comment lines are valid YAML."""
+    lines = text.splitlines(keepends=True)
+    if not lines or lines[0].rstrip("\r\n").rstrip(" \t") != "---":
+        return text
+    close_idx: Optional[int] = None
+    saw_key = False
+    has_content = False
+    for idx in range(1, len(lines)):
+        raw = lines[idx].rstrip("\r\n")
+        stripped_end = raw.rstrip(" \t")
+        if stripped_end in ("---", "..."):
+            close_idx = idx
+            break
+        s = raw.strip()
+        if not s or s.startswith("#"):
+            continue
+        has_content = True
+        if _YAML_KEY_RE.match(raw):
+            saw_key = True
+        elif _YAML_CONT_RE.match(raw):
+            continue
+        else:
+            # Encountered plain prose before closing delimiter — NOT frontmatter!
+            return text
+    if close_idx is None:
+        return text
+    if has_content and not saw_key:
+        return text
+    return "".join(lines[close_idx + 1 :])
+
+
 def _resolve_public_dir(profile_dir: Path) -> Path:
     p = profile_dir.resolve()
     if p.name == "public" and p.is_dir():
@@ -131,10 +168,14 @@ def build_plan(
     ap["mode"] = avatar_mode
     target_cps = float(sd["pacing"]["target_chars_per_sec"])
 
+    raw_script = _strip_yaml_frontmatter(script_path.read_text(encoding="utf-8-sig"))
     raw_lines = [
         ln.strip()
-        for ln in script_path.read_text(encoding="utf-8").splitlines()
-        if ln.strip() and not ln.strip().startswith("#") and _CUE_RE.sub("", ln).strip()
+        for ln in raw_script.splitlines()
+        if ln.strip()
+        and not ln.strip().startswith("#")
+        and not _HR_RE.fullmatch(ln.strip())
+        and _CUE_RE.sub("", ln).strip()
     ]
     if not raw_lines:
         raise ValueError("Script contains no speakable lines.")

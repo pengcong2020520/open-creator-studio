@@ -300,6 +300,79 @@ class TestPhase3TenSkillDNAE2E(unittest.TestCase):
             self.assertEqual((pub_dir / "style_dna.json").read_bytes(), orig_bytes["style_dna.json"])
             self.assertEqual((pub_dir / "edit_grammar.json").read_bytes(), orig_bytes["edit_grammar.json"])
 
+    def test_distill_warns_on_unstructured_recurring_feedback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            prof_dir = td / "prof"
+            shutil.copytree(self.warm, prof_dir)
+            rec = record_feedback(
+                prof_dir,
+                stage="script",
+                category="tone",
+                scope="recurring",
+                note="多用平实汇报语气，少用主持人报幕词",
+            )
+            self.assertIsNone(rec["record"]["proposed_value"])
+            dist = distill_preferences(prof_dir, td / "unstructured_patch.json")
+            self.assertTrue(dist["ok"])
+            self.assertEqual(dist["changes_count"], 0)
+            self.assertEqual(len(dist["unstructured_recurring_notes"]), 1)
+            self.assertEqual(
+                dist["unstructured_recurring_notes"][0]["feedback_id"],
+                rec["record"]["feedback_id"],
+            )
+            self.assertIn("proposed_value", dist["warning"])
+            self.assertIn("warning", dist["patch"])
+
+    def test_distill_mixed_group_and_pii_defense_in_depth(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            prof_dir = td / "prof"
+            shutil.copytree(self.warm, prof_dir)
+            r_struct = record_feedback(
+                prof_dir,
+                stage="script",
+                category="avoid_phrase",
+                scope="recurring",
+                note="禁用空泛词",
+                proposed_value="总而言之",
+            )
+            r_unstruct = record_feedback(
+                prof_dir,
+                stage="script",
+                category="avoid_phrase",
+                scope="recurring",
+                note="手工补充备注",
+            )
+            # Inject raw PII into the unstructured log record simulating manual edit/import
+            log_fp = prof_dir / "private" / "feedback" / "feedback_log.jsonl"
+            rows = [json.loads(ln) for ln in log_fp.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            raw_phone = "138" + "0013" + "8000"
+            raw_email = "test" + "@" + "example.com"
+            raw_path = "/" + "Users" + "/alice/secret.txt"
+            rows[1]["note"] = f"备注 {raw_phone} {raw_email} {raw_path}"
+            log_fp.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in rows) + "\n", encoding="utf-8")
+
+            patch_fp = td / "mixed_patch.json"
+            dist = distill_preferences(prof_dir, patch_fp)
+            self.assertTrue(dist["ok"])
+            self.assertEqual(dist["changes_count"], 1)
+            self.assertEqual(dist["patch"]["changes"][0]["feedback_ids"], [r_struct["record"]["feedback_id"]])
+            self.assertEqual(len(dist["unstructured_recurring_notes"]), 1)
+            self.assertEqual(dist["unstructured_recurring_notes"][0]["feedback_id"], r_unstruct["record"]["feedback_id"])
+            sanitized_note = dist["unstructured_recurring_notes"][0]["note"]
+            self.assertNotIn(raw_phone, sanitized_note)
+            self.assertNotIn(raw_email, sanitized_note)
+            self.assertNotIn(raw_path, sanitized_note)
+            self.assertIn("warning", dist)
+
+            # Applying confirmed patch must promote ONLY the structured entry, keeping unstructured pending!
+            apply_dna_patch(prof_dir, patch_fp, confirm=True)
+            after_rows = [json.loads(ln) for ln in log_fp.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            status_map = {r["feedback_id"]: r["status"] for r in after_rows}
+            self.assertEqual(status_map[r_struct["record"]["feedback_id"]], "promoted")
+            self.assertEqual(status_map[r_unstruct["record"]["feedback_id"]], "pending")
+
     def test_pr13_round1_security_idempotency_and_bounds(self) -> None:
         """Regression tests for PR #13 Neon Round 1 findings (P0-1, P0-2, P1-2, P1-3, P2-1)."""
         with tempfile.TemporaryDirectory() as tmp:
