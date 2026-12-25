@@ -17,6 +17,75 @@ VALID_VISUAL_KINDS = {
 }
 STATIC_KINDS = {"static_text_card", "still_image"}
 ALLOWED_KINDS = VALID_VISUAL_KINDS | STATIC_KINDS
+
+REAL_MEDIA_MEDIUMS = {
+    "real_ai_video",
+    "real_ai_image",
+    "real_screencast",
+    "real_webpage_capture",
+    "real_before_after_media",
+    "real_camera_footage",
+    "real_audio_waveform",
+}
+SAAS_TEXT_CARD_MEDIUMS = {"saas_text_card", "static_text_card", "text_card", "bullet_card"}
+MOCK_UI_MEDIUMS = {"mock_ui_demo", "mock_ui", "fake_ui_demo"}
+PLACEHOLDER_BRIEFS = {"", "tbd", "todo", "n/a", "na", "none", "null", "placeholder", "...", "-"}
+VALID_ASSET_GAP_TYPES = {
+    "ai_video_generation",
+    "ai_image_generation",
+    "real_browser_recording",
+    "screen_capture",
+    "real_camera_footage",
+    "audio_sample",
+    "reference_document",
+    "custom",
+}
+_ASSET_GAP_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+_FULFILLED_GAP_STATUSES = {"fulfilled", "resolved", "provided", "ready", "done", "verified"}
+
+_VISUAL_KIND_TO_DEFAULT_MEDIUM = {
+    "screencast": "real_screencast",
+    "pagecam_evidence": "real_webpage_capture",
+    "before_after": "real_before_after_media",
+    "terminal_gate": "real_screencast",
+    "audio_wave_stage": "real_audio_waveform",
+    "avatar_full_open": "real_camera_footage",
+    "outro_card": "kinetic_title_card",
+    "static_text_card": "saas_text_card",
+    "still_image": "real_ai_image",
+    "motion_card": "saas_text_card",
+}
+
+_VISUAL_KIND_CANDIDATE_MEDIUMS: Dict[str, List[str]] = {
+    "avatar_full_open": ["real_camera_footage", "real_ai_video"],
+    "audio_wave_stage": ["real_audio_waveform"],
+    "before_after": ["real_before_after_media", "loupe_annotation", "real_ai_image", "real_screencast"],
+    "pagecam_evidence": ["real_webpage_capture", "real_screencast", "loupe_annotation", "real_before_after_media"],
+    "screencast": ["real_screencast", "real_webpage_capture", "loupe_annotation", "real_before_after_media"],
+    "terminal_gate": ["real_screencast", "real_webpage_capture", "bespoke_kinetic_diagram", "real_before_after_media"],
+    "outro_card": ["kinetic_title_card", "real_ai_image", "real_screencast"],
+    "motion_card": [
+        "real_ai_video",
+        "real_ai_image",
+        "bespoke_kinetic_diagram",
+        "filmstrip_relay",
+        "real_screencast",
+        "loupe_annotation",
+    ],
+}
+
+_FALLBACK_MEDIUM_POOL: List[str] = [
+    "real_ai_video",
+    "real_ai_image",
+    "real_screencast",
+    "real_webpage_capture",
+    "real_before_after_media",
+    "loupe_annotation",
+    "filmstrip_relay",
+    "bespoke_kinetic_diagram",
+    "kinetic_title_card",
+]
+
 _CUE_RE = re.compile(r"【[^】]*】")
 _YAML_KEY_RE = re.compile(r"^[A-Za-z0-9_.-]+[ \t]*:")
 _YAML_CONT_RE = re.compile(r"^[ \t]+(?:-\s|\S)")
@@ -214,6 +283,269 @@ def _resolve_section_label(
     return str(phase_labels.get("body", "Body"))
 
 
+def _resolve_shot_medium(shot: Dict[str, Any]) -> str:
+    explicit = str(shot.get("visual_medium") or "").strip()
+    if explicit:
+        return explicit
+    vkind = str(shot.get("visual_kind") or "").strip()
+    return _VISUAL_KIND_TO_DEFAULT_MEDIUM.get(vkind, "saas_text_card")
+
+
+def _is_shot_real_media(shot: Dict[str, Any], medium: str) -> bool:
+    if isinstance(shot.get("is_real_media"), bool):
+        return bool(shot["is_real_media"])
+    if medium in MOCK_UI_MEDIUMS or shot.get("is_mock_ui") is True:
+        return False
+    if medium in REAL_MEDIA_MEDIUMS or medium.startswith("real_"):
+        return True
+    if str(shot.get("media_source") or "").strip().lower() == "real":
+        return True
+    if str(shot.get("real_media_path") or "").strip():
+        return True
+    return False
+
+
+def _is_brief_missing_or_placeholder(brief: Any) -> bool:
+    s = str(brief or "").strip()
+    if s.lower() in PLACEHOLDER_BRIEFS:
+        return True
+    compact = re.sub(r"\s+", "", s)
+    return len(compact) < 4
+
+
+def _collect_unfulfilled_p0_gaps(
+    shotlist: Dict[str, Any],
+    asset_manifest: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
+    fulfilled_ids: set[str] = set()
+    if isinstance(asset_manifest, dict):
+        for gid in asset_manifest.get("fulfilled_gap_ids") or []:
+            if str(gid).strip():
+                fulfilled_ids.add(str(gid).strip())
+        assets_map = asset_manifest.get("assets")
+        if isinstance(assets_map, dict):
+            for k, v in assets_map.items():
+                if isinstance(v, dict):
+                    st = str(v.get("status") or "").strip().lower()
+                    if v.get("fulfilled") is True or st in _FULFILLED_GAP_STATUSES or str(v.get("path") or v.get("resolved_path") or "").strip():
+                        fulfilled_ids.add(str(k).strip())
+                elif isinstance(v, str) and v.strip():
+                    fulfilled_ids.add(str(k).strip())
+        elif isinstance(assets_map, list):
+            for entry in assets_map:
+                if not isinstance(entry, dict):
+                    continue
+                gid = str(entry.get("gap_id") or entry.get("shot_id") or "").strip()
+                st = str(entry.get("status") or "").strip().lower()
+                if gid and (entry.get("fulfilled") is True or st in _FULFILLED_GAP_STATUSES or str(entry.get("path") or entry.get("resolved_path") or "").strip()):
+                    fulfilled_ids.add(gid)
+
+    unfulfilled: List[Dict[str, Any]] = []
+    seen_keys: set[str] = set()
+
+    for gap in (shotlist.get("asset_gap_list") or []):
+        if not isinstance(gap, dict):
+            continue
+        prio = str(gap.get("priority") or "P0").strip().upper()
+        if prio != "P0":
+            continue
+        gid = str(gap.get("gap_id") or gap.get("id") or "").strip()
+        sid = str(gap.get("shot_id") or "").strip()
+        st = str(gap.get("status") or "pending").strip().lower()
+        resolved = str(gap.get("resolved_path") or gap.get("asset_path") or "").strip()
+        is_done = (
+            bool(gap.get("fulfilled"))
+            or st in _FULFILLED_GAP_STATUSES
+            or bool(resolved)
+            or (gid and gid in fulfilled_ids)
+            or (sid and sid in fulfilled_ids)
+        )
+        if not is_done:
+            key = gid or sid or json.dumps(gap, sort_keys=True, ensure_ascii=False)
+            if key not in seen_keys:
+                seen_keys.add(key)
+                unfulfilled.append(gap)
+
+    for raw in (shotlist.get("unfulfilled_p0_asset_gaps") or []):
+        if isinstance(raw, dict):
+            gid = str(raw.get("gap_id") or raw.get("id") or "").strip()
+            sid = str(raw.get("shot_id") or "").strip()
+            if (gid and gid in fulfilled_ids) or (sid and sid in fulfilled_ids):
+                continue
+            key = gid or sid or json.dumps(raw, sort_keys=True, ensure_ascii=False)
+            if key not in seen_keys:
+                seen_keys.add(key)
+                unfulfilled.append(raw)
+        elif str(raw).strip():
+            sraw = str(raw).strip()
+            if sraw not in fulfilled_ids and sraw not in seen_keys:
+                seen_keys.add(sraw)
+                unfulfilled.append({"gap_id": sraw, "priority": "P0", "status": "pending"})
+
+    return unfulfilled
+
+
+def compute_shotlist_media_metrics(
+    shotlist: Dict[str, Any],
+    asset_manifest: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Compute duration-weighted real-media, diversity, monotony, brief, and P0 gap metrics."""
+    shots = list(shotlist.get("shots") or [])
+    total_dur = 0.0
+    real_dur = 0.0
+    saas_dur = 0.0
+    medium_durs: Dict[str, float] = {}
+    max_consec = 0
+    cur_consec = 0
+    prev_medium: Optional[str] = None
+    missing_brief_shots: List[str] = []
+    mock_ui_shots: List[str] = []
+
+    for idx, s in enumerate(shots):
+        sid = str(s.get("shot_id") or f"S{idx + 1:02d}")
+        if s.get("duration_sec") is not None:
+            dur = max(0.0, float(s["duration_sec"]))
+        elif s.get("t_start") is not None and s.get("t_end") is not None:
+            dur = max(0.0, float(s["t_end"]) - float(s["t_start"]))
+        else:
+            dur = 1.0
+        eff_dur = dur if dur > 0.0 else 1.0
+        total_dur += eff_dur
+
+        medium = _resolve_shot_medium(s)
+        medium_durs[medium] = medium_durs.get(medium, 0.0) + eff_dur
+
+        if medium == prev_medium:
+            cur_consec += 1
+        else:
+            prev_medium = medium
+            cur_consec = 1
+        if cur_consec > max_consec:
+            max_consec = cur_consec
+
+        if _is_shot_real_media(s, medium):
+            real_dur += eff_dur
+
+        is_saas = (
+            bool(s["is_saas_text_card"])
+            if isinstance(s.get("is_saas_text_card"), bool)
+            else (medium in SAAS_TEXT_CARD_MEDIUMS)
+        )
+        if is_saas:
+            saas_dur += eff_dur
+
+        if medium in MOCK_UI_MEDIUMS or s.get("is_mock_ui") is True:
+            mock_ui_shots.append(sid)
+
+        if _is_brief_missing_or_placeholder(s.get("bespoke_motion_brief")):
+            missing_brief_shots.append(sid)
+
+    denom = max(1e-9, total_dur)
+    dominant_medium = None
+    max_single_ratio = 0.0
+    for med, mdur in medium_durs.items():
+        r = mdur / denom
+        if r > max_single_ratio:
+            max_single_ratio = r
+            dominant_medium = med
+
+    unfulfilled_p0 = _collect_unfulfilled_p0_gaps(shotlist, asset_manifest=asset_manifest)
+
+    return {
+        "shot_count": len(shots),
+        "total_duration_sec": round(total_dur, 3),
+        "real_media_ratio": round(real_dur / denom, 4) if shots else 0.0,
+        "saas_text_card_ratio": round(saas_dur / denom, 4) if shots else 0.0,
+        "max_single_visual_medium_ratio": round(max_single_ratio, 4) if shots else 0.0,
+        "dominant_visual_medium": dominant_medium,
+        "distinct_visual_media_count": len(medium_durs),
+        "medium_distribution": {k: round(v / denom, 4) for k, v in sorted(medium_durs.items())},
+        "max_consecutive_same_medium": max_consec,
+        "missing_bespoke_brief_shots": missing_brief_shots,
+        "missing_bespoke_brief_count": len(missing_brief_shots),
+        "mock_ui_demo_shots": mock_ui_shots,
+        "mock_ui_demo_count": len(mock_ui_shots),
+        "unfulfilled_p0_asset_gaps": unfulfilled_p0,
+        "unfulfilled_p0_asset_gaps_count": len(unfulfilled_p0),
+    }
+
+
+def _build_bespoke_brief(medium: str, excerpt: str, i18n: Dict[str, Any]) -> str:
+    templates = i18n.get("bespoke_brief_templates") or {}
+    tpl = str(templates.get(medium) or templates.get("default") or "Line-driven visual for: {excerpt}")
+    snippet = re.sub(r"\s+", " ", excerpt).strip()[:48]
+    return tpl.format(excerpt=snippet or medium)
+
+
+def _select_balanced_visual_medium(
+    vkind: str,
+    dur: float,
+    total_dur_est: float,
+    total_shots_est: int,
+    medium_durs: Dict[str, float],
+    prev_mediums: List[str],
+    real_dur_so_far: float,
+    vis_auth_policy: Optional[Dict[str, Any]],
+    bespoke_policy: Optional[Dict[str, Any]],
+    loop_flywheel: bool = False,
+) -> str:
+    max_consec = int((bespoke_policy or {}).get("max_consecutive_same_medium", 2))
+    max_single_ratio = float((bespoke_policy or {}).get("max_single_visual_medium_ratio", 0.45))
+    min_distinct = int((bespoke_policy or {}).get("min_distinct_visual_media", 4))
+    eff_min_distinct = min(min_distinct, max(1, total_shots_est))
+    min_real_ratio = float((vis_auth_policy or {}).get("min_real_media_duration_ratio", 0.55)) if vis_auth_policy else 0.0
+
+    preferred = list(_VISUAL_KIND_CANDIDATE_MEDIUMS.get(vkind, ["real_ai_video", "bespoke_kinetic_diagram"]))
+    if loop_flywheel and "bespoke_kinetic_diagram" in preferred:
+        preferred.remove("bespoke_kinetic_diagram")
+        preferred.insert(0, "bespoke_kinetic_diagram")
+    elif loop_flywheel:
+        preferred.insert(0, "bespoke_kinetic_diagram")
+
+    candidates = list(dict.fromkeys(preferred + _FALLBACK_MEDIUM_POOL))
+    denom = max(0.1, total_dur_est)
+    need_real = (real_dur_so_far / denom) < (min_real_ratio + 0.05)
+    need_new_medium = len(medium_durs) < eff_min_distinct
+
+    best_cand = candidates[0]
+    best_score = -1e9
+    for idx, cand in enumerate(candidates):
+        score = 100.0 - idx * 3.0
+        # Avoid exceeding max_consecutive_same_medium
+        consec_tail = 0
+        for pm in reversed(prev_mediums):
+            if pm == cand:
+                consec_tail += 1
+            else:
+                break
+        if consec_tail >= max_consec:
+            score -= 500.0
+        elif consec_tail > 0:
+            score -= 12.0 * consec_tail
+
+        # Avoid exceeding max_single_visual_medium_ratio when total_shots >= 3
+        projected_ratio = (medium_durs.get(cand, 0.0) + dur) / denom
+        if total_shots_est >= 3 and projected_ratio > max_single_ratio - 1e-6:
+            score -= 220.0 + (projected_ratio - max_single_ratio) * 100.0
+
+        # Reward unseen mediums until min_distinct is met
+        if need_new_medium and cand not in medium_durs:
+            score += 45.0
+
+        # Reward real media when real_media_ratio needs headroom
+        is_real = cand in REAL_MEDIA_MEDIUMS or cand.startswith("real_")
+        if need_real:
+            score += 35.0 if is_real else -20.0
+
+        # Prefer under-used mediums slightly for balanced pacing
+        score -= (medium_durs.get(cand, 0.0) / denom) * 25.0
+
+        if score > best_score:
+            best_score = score
+            best_cand = cand
+    return best_cand
+
+
 def build_plan(
     profile_dir: Path,
     script_path: Path,
@@ -248,6 +580,9 @@ def build_plan(
     layout_grammar = dict(eg["layout_grammar"]) if isinstance(eg.get("layout_grammar"), dict) else None
     card_surface_style = dict(bv["card_surface_style"]) if isinstance(bv.get("card_surface_style"), dict) else None
     chapter_taxonomy = dict(eg["chapter_taxonomy"]) if isinstance(eg.get("chapter_taxonomy"), dict) else None
+    vis_auth_policy = dict(eg["visual_authenticity_policy"]) if isinstance(eg.get("visual_authenticity_policy"), dict) else None
+    bespoke_policy = dict(eg["bespoke_motion_policy"]) if isinstance(eg.get("bespoke_motion_policy"), dict) else None
+    track_bespoke_media = (vis_auth_policy is not None) or (bespoke_policy is not None)
 
     forbid_code_terminal = bool((layout_grammar or {}).get("forbid_code_and_dark_terminal", False))
     split_enabled = bool((layout_grammar or {}).get("split_theory_demo_enabled", False))
@@ -321,8 +656,13 @@ def build_plan(
             dur = max(round(min_beat_est, 2), round(len(re.sub(r"\s+", "", clean_line)) / max(1.5, target_cps), 2))
         est_durations.append(dur)
     insert_default_dur = float(eg.get("shot_rhythm", {}).get("avg_shot_sec", 3.0))
-    standalone_dur_total = insert_default_dur * sum(len(v) for v in standalone_inserts_after.values())
+    standalone_count = sum(len(v) for v in standalone_inserts_after.values())
+    standalone_dur_total = insert_default_dur * standalone_count
     total_est = sum(est_durations) + standalone_dur_total
+    total_shots_est = total_lines + standalone_count
+    planned_medium_durs: Dict[str, float] = {}
+    planned_prev_mediums: List[str] = []
+    planned_real_dur = 0.0
 
     avatar_time_used = 0.0
     avatar_budget = total_est * float(ap.get("max_ratio", 0.0)) if avatar_mode != "none" else 0.0
@@ -347,13 +687,14 @@ def build_plan(
         circle_target_indices = {max(1, total_lines // 2)}
 
     def _emit_standalone_inserts(after_beat_num: int) -> None:
-        nonlocal cursor
+        nonlocal cursor, planned_real_dur
         for ins in standalone_inserts_after.get(after_beat_num, []):
             dur_ins = round(insert_default_dur, 3)
             ts_ins = round(cursor, 3)
             te_ins = round(cursor + dur_ins, 3)
             cursor = te_ins
-            shots.append({
+            ins_excerpt = str(ins.get("text") or "PAUSE_CLICK_PLAY")[:120]
+            ins_entry: Dict[str, Any] = {
                 "shot_id": f"S{len(shots) + 1:02d}",
                 "phase": "insert",
                 "t_start": ts_ins,
@@ -361,7 +702,7 @@ def build_plan(
                 "duration_sec": dur_ins,
                 "visual_kind": "audio_wave_stage",
                 "is_static": False,
-                "narration_excerpt": str(ins.get("text") or "PAUSE_CLICK_PLAY")[:120],
+                "narration_excerpt": ins_excerpt,
                 "viewer_gain": str(ui.get("viewer_gain_insert", "Audio insert comparison on clean waveform stage")),
                 "relevance_proof": "standalone_audio_insert_cue",
                 "avatar_role": "none",
@@ -375,7 +716,16 @@ def build_plan(
                 "highlight_style": hl_style,
                 "transition": tr_style,
                 "bgm_energy": bgm_energy,
-            })
+            }
+            if track_bespoke_media:
+                ins_med = "real_audio_waveform"
+                ins_entry["visual_medium"] = ins_med
+                ins_entry["is_real_media"] = True
+                ins_entry["bespoke_motion_brief"] = _build_bespoke_brief(ins_med, ins_excerpt, i18n)
+                planned_medium_durs[ins_med] = planned_medium_durs.get(ins_med, 0.0) + dur_ins
+                planned_prev_mediums.append(ins_med)
+                planned_real_dur += dur_ins
+            shots.append(ins_entry)
 
     _emit_standalone_inserts(0)
     fx_enabled_indices: set[int] = set()
@@ -469,6 +819,27 @@ def build_plan(
             shot_entry["loop_visual_hint"] = "circular_flywheel"
         if hud_enabled:
             shot_entry["skill_scope_hud"] = _resolve_section_label(shot_entry, idx, total_lines, chapter_taxonomy, i18n)
+        if track_bespoke_media:
+            chosen_medium = _select_balanced_visual_medium(
+                vkind,
+                dur,
+                total_est,
+                total_shots_est,
+                planned_medium_durs,
+                planned_prev_mediums,
+                planned_real_dur,
+                vis_auth_policy,
+                bespoke_policy,
+                loop_flywheel=(is_loop_beat and require_flywheel),
+            )
+            is_real_med = chosen_medium in REAL_MEDIA_MEDIUMS or chosen_medium.startswith("real_")
+            shot_entry["visual_medium"] = chosen_medium
+            shot_entry["is_real_media"] = is_real_med
+            shot_entry["bespoke_motion_brief"] = _build_bespoke_brief(chosen_medium, clean_line, i18n)
+            planned_medium_durs[chosen_medium] = planned_medium_durs.get(chosen_medium, 0.0) + dur
+            planned_prev_mediums.append(chosen_medium)
+            if is_real_med:
+                planned_real_dur += dur
         shots.append(shot_entry)
         _emit_standalone_inserts(idx + 1)
 
@@ -478,8 +849,8 @@ def build_plan(
 
     avoid_openings = list((sd.get("deai_rules") or {}).get("avoid_openings") or [])
     shotlist: Dict[str, Any] = {
-        "schema_version": "1.2",
-        "director_version": "2.5",
+        "schema_version": "1.2.2",
+        "director_version": "2.6",
         "mode": mode,
         "profile_id": prof["profile_id"],
         "language": language,
@@ -490,6 +861,9 @@ def build_plan(
         "layout_grammar": layout_grammar,
         "card_surface_style": card_surface_style,
         "chapter_taxonomy": chapter_taxonomy,
+        "visual_authenticity_policy": vis_auth_policy,
+        "bespoke_motion_policy": bespoke_policy,
+        "asset_gap_list": [],
         "fx_ratio": actual_fx_ratio,
         "theme": {
             "theme_name": bv["theme_name"],
@@ -549,6 +923,16 @@ def validate_shotlist(shotlist: Dict[str, Any], profile_dir: Optional[Path] = No
     ap_rule = dict(shotlist.get("avatar_policy") or {})
     lg_rule = dict(shotlist.get("layout_grammar") or {}) if isinstance(shotlist.get("layout_grammar"), dict) else {}
     card_rule = dict(shotlist.get("card_surface_style") or {}) if isinstance(shotlist.get("card_surface_style"), dict) else {}
+    vis_auth_rule = (
+        dict(shotlist["visual_authenticity_policy"])
+        if isinstance(shotlist.get("visual_authenticity_policy"), dict)
+        else {}
+    )
+    bespoke_rule = (
+        dict(shotlist["bespoke_motion_policy"])
+        if isinstance(shotlist.get("bespoke_motion_policy"), dict)
+        else {}
+    )
     avoid_openings: Optional[List[str]] = (
         [str(x) for x in shotlist["avoid_openings"] if str(x).strip()]
         if isinstance(shotlist.get("avoid_openings"), list)
@@ -568,6 +952,16 @@ def validate_shotlist(shotlist: Dict[str, Any], profile_dir: Optional[Path] = No
             eg_rhythm = dict(eg.get("shot_rhythm") or eg_rhythm)
             ap_rule = dict(eg.get("avatar_policy") or ap_rule)
             lg_rule = dict(eg["layout_grammar"]) if isinstance(eg.get("layout_grammar"), dict) else {}
+            vis_auth_rule = (
+                dict(eg["visual_authenticity_policy"])
+                if isinstance(eg.get("visual_authenticity_policy"), dict)
+                else {}
+            )
+            bespoke_rule = (
+                dict(eg["bespoke_motion_policy"])
+                if isinstance(eg.get("bespoke_motion_policy"), dict)
+                else {}
+            )
         bv_fp = pub / "brand_visual.json"
         if bv_fp.exists():
             bv = json.loads(bv_fp.read_text(encoding="utf-8"))
@@ -588,8 +982,11 @@ def validate_shotlist(shotlist: Dict[str, Any], profile_dir: Optional[Path] = No
     max_static_hold = float(eg_rhythm["max_static_hold_sec"]) if "max_static_hold_sec" in eg_rhythm else 6.0
     max_still_ratio = float(eg_rhythm["max_still_ratio"]) if "max_still_ratio" in eg_rhythm else 0.15
 
-    def fail(gate: str, code: str, detail: str) -> None:
-        errors.append({"gate": gate, "code": code, "detail": detail})
+    def fail(gate: str, code: str, detail: str, severity: Optional[str] = None) -> None:
+        entry: Dict[str, str] = {"gate": gate, "code": code, "detail": detail}
+        if severity:
+            entry["severity"] = severity
+        errors.append(entry)
 
     shots = shotlist.get("shots")
     if not isinstance(shots, list) or not shots:
@@ -682,13 +1079,111 @@ def validate_shotlist(shotlist: Dict[str, Any], profile_dir: Optional[Path] = No
             if av_ratio > max_ratio + 1e-6:
                 fail("avatar_budget", "E_AVATAR_RATIO_TOO_HIGH", f"avatar_ratio={av_ratio:.3f} > max {max_ratio:.3f}")
 
+    # Validate optional asset_gap_list item slugs
+    for idx_g, gap in enumerate(shotlist.get("asset_gap_list") or []):
+        if isinstance(gap, dict) and gap.get("gap_type") is not None:
+            gtype = str(gap["gap_type"]).strip()
+            if not _ASSET_GAP_SLUG_RE.fullmatch(gtype):
+                fail(
+                    "visual_authenticity",
+                    "E_INVALID_ASSET_GAP_TYPE",
+                    f"asset_gap_list[{idx_g}].gap_type {gtype!r} must be a lowercase slug (e.g. 'ai_video_generation')",
+                )
+
+    media_metrics = compute_shotlist_media_metrics(shotlist)
+    gates_checked = 5
+
+    # Opt-In Gate 6: visual_authenticity_policy (only when explicitly declared in DNA/shotlist)
+    if vis_auth_rule:
+        gates_checked += 1
+        req_real = bool(vis_auth_rule.get("require_real_media_for_visual_topics", True))
+        if req_real and "min_real_media_duration_ratio" in vis_auth_rule:
+            min_real = float(vis_auth_rule["min_real_media_duration_ratio"])
+            if media_metrics["real_media_ratio"] < min_real - 1e-9:
+                fail(
+                    "visual_authenticity",
+                    "E_MISSING_REQUIRED_REAL_MEDIA",
+                    f"real_media_ratio={media_metrics['real_media_ratio']:.3f} < DNA min {min_real:.3f}",
+                    severity="P0",
+                )
+        if bool(vis_auth_rule.get("forbid_mock_ui_as_real_demo", False)) and media_metrics["mock_ui_demo_shots"]:
+            fail(
+                "visual_authenticity",
+                "E_MOCK_UI_AS_REAL_DEMO",
+                f"mock UI demo forbidden by DNA on shots {media_metrics['mock_ui_demo_shots']}",
+                severity="P0",
+            )
+        if bool(vis_auth_rule.get("block_render_on_unfulfilled_p0_gaps", False)) and media_metrics["unfulfilled_p0_asset_gaps"]:
+            gap_ids = [
+                str(g.get("gap_id") or g.get("shot_id") or "P0_GAP")
+                for g in media_metrics["unfulfilled_p0_asset_gaps"]
+                if isinstance(g, dict)
+            ]
+            fail(
+                "visual_authenticity",
+                "E_UNFULFILLED_P0_ASSET_GAP",
+                f"unfulfilled P0 asset gaps block render: {gap_ids}",
+                severity="P0",
+            )
+
+    # Opt-In Gate 7: bespoke_motion_policy (only when explicitly declared in DNA/shotlist)
+    if bespoke_rule:
+        gates_checked += 1
+        if "max_saas_text_card_ratio" in bespoke_rule:
+            max_saas = float(bespoke_rule["max_saas_text_card_ratio"])
+            if media_metrics["saas_text_card_ratio"] > max_saas + 1e-9:
+                fail(
+                    "bespoke_motion",
+                    "E_SINGLE_TEMPLATE_MONOTONY",
+                    f"saas_text_card_ratio={media_metrics['saas_text_card_ratio']:.3f} > DNA max {max_saas:.3f}",
+                    severity="P0",
+                )
+        if "max_single_visual_medium_ratio" in bespoke_rule and len(shots) >= 3:
+            max_single = float(bespoke_rule["max_single_visual_medium_ratio"])
+            if media_metrics["max_single_visual_medium_ratio"] > max_single + 1e-9:
+                fail(
+                    "bespoke_motion",
+                    "E_SINGLE_TEMPLATE_MONOTONY",
+                    f"max_single_visual_medium_ratio={media_metrics['max_single_visual_medium_ratio']:.3f} "
+                    f"({media_metrics['dominant_visual_medium']}) > DNA max {max_single:.3f}",
+                    severity="P0",
+                )
+        if "min_distinct_visual_media" in bespoke_rule and len(shots) >= 2:
+            eff_min_distinct = min(int(bespoke_rule["min_distinct_visual_media"]), len(shots))
+            if media_metrics["distinct_visual_media_count"] < eff_min_distinct:
+                fail(
+                    "bespoke_motion",
+                    "E_SINGLE_TEMPLATE_MONOTONY",
+                    f"distinct_visual_media_count={media_metrics['distinct_visual_media_count']} < required {eff_min_distinct}",
+                    severity="P0",
+                )
+        if "max_consecutive_same_medium" in bespoke_rule:
+            max_consec = int(bespoke_rule["max_consecutive_same_medium"])
+            if media_metrics["max_consecutive_same_medium"] > max_consec:
+                fail(
+                    "bespoke_motion",
+                    "E_CONSECUTIVE_SAME_MEDIUM",
+                    f"max_consecutive_same_medium={media_metrics['max_consecutive_same_medium']} > DNA max {max_consec}",
+                    severity="P0",
+                )
+        if bool(bespoke_rule.get("require_line_driven_visual_brief", False)) and media_metrics["missing_bespoke_brief_shots"]:
+            fail(
+                "bespoke_motion",
+                "E_MISSING_BESPOKE_MOTION_BRIEF",
+                f"missing or placeholder bespoke_motion_brief on shots {media_metrics['missing_bespoke_brief_shots']}",
+                severity="P0",
+            )
+
+    p0_count = sum(1 for e in errors if e.get("severity") == "P0")
     return {
         "ok": len(errors) == 0,
-        "gates_checked": 5,
+        "gates_checked": gates_checked,
         "error_count": len(errors),
+        "p0_count": p0_count,
         "total_duration_sec": round(total_dur, 3),
         "still_ratio": round(static_dur / max(0.001, total_dur), 3),
         "avatar_ratio": round(avatar_dur / max(0.001, total_dur), 3),
+        "media_authenticity_metrics": media_metrics,
         "errors": errors,
     }
 
@@ -1563,3 +2058,330 @@ def render_storyboard_html(shotlist: Dict[str, Any], out_html: Path, report: Opt
     out_html.parent.mkdir(parents=True, exist_ok=True)
     out_html.write_text(doc, encoding="utf-8")
     return out_html
+
+
+def export_asset_copyboard(
+    shotlist: Dict[str, Any],
+    out_html: Path,
+    *,
+    out_md: Optional[Path] = None,
+    profile_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Export a zero-CDN, tool-agnostic offline creator asset copyboard (HTML + optional Markdown).
+
+    Tool names are read strictly from shotlist.asset_gap_list[].tool_name; all bilingual labels
+    are loaded from presets/i18n/*.json and colors from DNA theme / theme_defaults.json.
+    """
+    theme = dict(shotlist.get("theme") or {})
+    language = str(shotlist.get("language") or "en-US")
+    if profile_dir is not None:
+        ctx = _load_profile(profile_dir)
+        language = str(ctx["profile"].get("language") or language)
+        bv = ctx["brand_visual"]
+        if not theme.get("palette"):
+            theme = {
+                "theme_name": bv.get("theme_name"),
+                "polarity": bv.get("polarity"),
+                "palette": bv.get("palette"),
+                "typography": bv.get("typography"),
+            }
+
+    pal = theme.get("palette") or {}
+    typo = theme.get("typography") or {}
+    polarity = str(theme.get("polarity") or "light").lower()
+    is_dark = polarity == "dark"
+
+    i18n = _load_i18n(language)
+    cb = i18n.get("copyboard") or {}
+    gap_type_labels = i18n.get("asset_gap_type_labels") or {}
+    defaults_all = _load_theme_defaults()
+    td = defaults_all["dark" if is_dark else "light"]
+
+    bg = str(pal.get("bg") or td["bg"])
+    surface = str(pal.get("surface") or td["surface"])
+    text_primary = str(pal.get("text_primary") or td["text_primary"])
+    text_secondary = str(pal.get("text_secondary") or td["text_secondary"])
+    accent = str(pal.get("accent") or td["accent"])
+    accent_soft = str(pal.get("accent_soft") or td["accent_soft"])
+    border = str(pal.get("border") or td["border"])
+    ok_fg = str(pal.get("status_good") or td["ok_fg"])
+    ok_bg = str(td["ok_bg"])
+    err_fg = str(pal.get("status_bad") or td["err_fg"])
+    err_bg = str(td["err_bg"])
+    font_sans = str(typo.get("body_font_stack") or "system-ui, -apple-system, sans-serif")
+    font_mono = str(typo.get("mono_font_stack") or "ui-monospace, Menlo, monospace")
+
+    unspecified_tool = str(cb.get("unspecified_tool") or "Creator-Chosen Tool")
+    raw_gaps = [g for g in (shotlist.get("asset_gap_list") or []) if isinstance(g, dict)]
+    normalized_gaps: List[Dict[str, Any]] = []
+    tools_referenced: List[str] = []
+
+    for idx, g in enumerate(raw_gaps, start=1):
+        gid = str(g.get("gap_id") or g.get("id") or f"G{idx:02d}")
+        sid = str(g.get("shot_id") or "-")
+        prio = str(g.get("priority") or "P0").strip().upper()
+        gtype = str(g.get("gap_type") or "custom").strip()
+        gtype_label = str(gap_type_labels.get(gtype) or gtype)
+        tool_name = str(g.get("tool_name") or "").strip() or unspecified_tool
+        if tool_name not in tools_referenced:
+            tools_referenced.append(tool_name)
+        st_raw = str(g.get("status") or "pending").strip().lower()
+        resolved = str(g.get("resolved_path") or g.get("asset_path") or "").strip()
+        is_fulfilled = bool(g.get("fulfilled")) or st_raw in _FULFILLED_GAP_STATUSES or bool(resolved)
+        prompt_text = str(g.get("prompt") or g.get("capture_instruction") or "").strip()
+        notes_text = str(g.get("notes") or "").strip()
+        normalized_gaps.append({
+            "gap_id": gid,
+            "shot_id": sid,
+            "priority": prio,
+            "gap_type": gtype,
+            "gap_type_label": gtype_label,
+            "tool_name": tool_name,
+            "fulfilled": is_fulfilled,
+            "status_label": str(cb.get("status_fulfilled", "Fulfilled") if is_fulfilled else cb.get("status_pending", "Pending")),
+            "target_aspect": str(g.get("target_aspect") or ""),
+            "target_duration_sec": g.get("target_duration_sec"),
+            "target_filename": str(g.get("target_filename") or ""),
+            "prompt": prompt_text,
+            "notes": notes_text,
+        })
+
+    unfulfilled_p0_count = sum(1 for g in normalized_gaps if g["priority"] == "P0" and not g["fulfilled"])
+    page_title = str(cb.get("title") or "Creator Asset Capture Copyboard")
+    if shotlist.get("title"):
+        page_title = f"{page_title} · {shotlist['title']}"
+    page_sub = str(cb.get("subtitle") or "Offline one-click checklist for required real media assets")
+
+    cards_html: List[str] = []
+    for idx, g in enumerate(normalized_gaps):
+        meta_bits = [
+            f"{html.escape(str(cb.get('shot_prefix', 'Shot')))}: <strong>{html.escape(g['shot_id'])}</strong>",
+            f"{html.escape(str(cb.get('tool_prefix', 'Tool')))}: <strong>{html.escape(g['tool_name'])}</strong>",
+            f"{html.escape(str(cb.get('type_prefix', 'Type')))}: <strong>{html.escape(g['gap_type_label'])}</strong>",
+        ]
+        if g["target_aspect"]:
+            meta_bits.append(f"{html.escape(str(cb.get('aspect_prefix', 'Aspect')))}: <strong>{html.escape(g['target_aspect'])}</strong>")
+        if g["target_duration_sec"] is not None:
+            meta_bits.append(f"{html.escape(str(cb.get('duration_prefix', 'Duration')))}: <strong>{html.escape(str(g['target_duration_sec']))}s</strong>")
+        if g["target_filename"]:
+            meta_bits.append(f"{html.escape(str(cb.get('filename_prefix', 'Target File')))}: <code>{html.escape(g['target_filename'])}</code>")
+
+        badge_cls = "badge-ok" if g["fulfilled"] else ("badge-p0" if g["priority"] == "P0" else "badge-pending")
+        notes_block = (
+            f"<div class='notes'><strong>{html.escape(str(cb.get('notes_label', 'Notes')))}:</strong> {html.escape(g['notes'])}</div>"
+            if g["notes"]
+            else ""
+        )
+        cards_html.append(
+            f"<article class='card' data-prio='{html.escape(g['priority'])}' data-fulfilled='{'1' if g['fulfilled'] else '0'}'>"
+            f"<div class='card-head'>"
+            f"<div class='card-id'>{html.escape(g['gap_id'])} · {html.escape(g['tool_name'])}</div>"
+            f"<div class='badges'><span class='badge {badge_cls}'>{html.escape(g['priority'])} · {html.escape(g['status_label'])}</span></div>"
+            f"</div>"
+            f"<div class='meta'>{' · '.join(meta_bits)}</div>"
+            f"<div class='prompt-wrap'>"
+            f"<div class='prompt-head'><span>{html.escape(str(cb.get('prompt_label', 'Prompt')))}</span>"
+            f"<button type='button' class='copy-btn' data-idx='{idx}'>{html.escape(str(cb.get('btn_copy', 'Copy Prompt')))}</button></div>"
+            f"<pre class='prompt-box' id='prompt-{idx}'>{html.escape(g['prompt'])}</pre>"
+            f"</div>"
+            f"{notes_block}"
+            f"</article>"
+        )
+
+    cards_markup = (
+        "\n".join(cards_html)
+        if cards_html
+        else f"<div class='empty'>{html.escape(str(cb.get('empty_state', 'No asset gaps recorded.')))}</div>"
+    )
+    btn_copy_js = _safe_json_for_script(str(cb.get("btn_copy", "Copy Prompt")))
+    btn_copied_js = _safe_json_for_script(str(cb.get("btn_copied", "Copied")))
+
+    html_doc = f"""<!doctype html>
+<html lang="{html.escape(language)}">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>{html.escape(page_title)}</title>
+<style>
+  :root {{
+    --bg: {bg};
+    --surface: {surface};
+    --fg: {text_primary};
+    --muted: {text_secondary};
+    --accent: {accent};
+    --accent-soft: {accent_soft};
+    --border: {border};
+    --ok-fg: {ok_fg};
+    --ok-bg: {ok_bg};
+    --err-fg: {err_fg};
+    --err-bg: {err_bg};
+  }}
+  * {{ box-sizing: border-box; }}
+  body {{
+    margin: 0;
+    padding: 28px 20px 60px;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: {font_sans};
+    line-height: 1.55;
+  }}
+  .wrap {{ max-width: 980px; margin: 0 auto; }}
+  header {{ margin-bottom: 20px; }}
+  h1 {{ margin: 0 0 6px; font-size: 24px; }}
+  .sub {{ color: var(--muted); font-size: 14px; margin: 0 0 14px; }}
+  .stats {{ display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }}
+  .stat {{
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 8px 14px;
+    font-size: 13px;
+  }}
+  .filters {{ display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }}
+  .flt {{
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg);
+    border-radius: 999px;
+    padding: 6px 14px;
+    cursor: pointer;
+    font-size: 13px;
+  }}
+  .flt.is-active {{ background: var(--accent); color: var(--surface); border-color: var(--accent); }}
+  .card {{
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 16px 18px;
+    margin-bottom: 14px;
+  }}
+  .card.is-hidden {{ display: none; }}
+  .card-head {{ display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; }}
+  .card-id {{ font-weight: 700; font-size: 16px; }}
+  .badge {{ font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; }}
+  .badge-p0 {{ background: var(--err-bg); color: var(--err-fg); }}
+  .badge-ok {{ background: var(--ok-bg); color: var(--ok-fg); }}
+  .badge-pending {{ background: var(--accent-soft); color: var(--accent); }}
+  .meta {{ font-size: 13px; color: var(--muted); margin-bottom: 12px; }}
+  .prompt-wrap {{ background: var(--bg); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; }}
+  .prompt-head {{ display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--muted); margin-bottom: 6px; }}
+  .copy-btn {{
+    border: 0;
+    background: var(--accent);
+    color: var(--surface);
+    border-radius: 8px;
+    padding: 5px 12px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }}
+  .prompt-box {{
+    margin: 0;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-family: {font_mono};
+    font-size: 13px;
+    color: var(--fg);
+  }}
+  .notes {{ margin-top: 10px; font-size: 13px; color: var(--muted); }}
+  .empty {{ padding: 28px; text-align: center; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; color: var(--muted); }}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>{html.escape(page_title)}</h1>
+    <p class="sub">{html.escape(page_sub)}</p>
+    <div class="stats">
+      <div class="stat">{html.escape(str(cb.get('total_gaps_label', 'Total Gaps')))}: <strong>{len(normalized_gaps)}</strong></div>
+      <div class="stat">{html.escape(str(cb.get('p0_pending_label', 'Unfulfilled P0')))}: <strong>{unfulfilled_p0_count}</strong></div>
+      <div class="stat">{html.escape(str(cb.get('tools_label', 'Tools')))}: <strong>{html.escape(', '.join(tools_referenced) if tools_referenced else '-')}</strong></div>
+    </div>
+    <div class="filters">
+      <button type="button" class="flt is-active" data-filter="all">{html.escape(str(cb.get('filter_all', 'All Gaps')))}</button>
+      <button type="button" class="flt" data-filter="p0">{html.escape(str(cb.get('filter_p0', 'P0 Blockers')))}</button>
+      <button type="button" class="flt" data-filter="pending">{html.escape(str(cb.get('filter_pending', 'Pending Only')))}</button>
+    </div>
+  </header>
+  <main id="cards">{cards_markup}</main>
+</div>
+<script>
+(function() {{
+  const COPY_TXT = {btn_copy_js};
+  const COPIED_TXT = {btn_copied_js};
+  document.querySelectorAll('.copy-btn').forEach(function(btn) {{
+    btn.addEventListener('click', function() {{
+      const idx = btn.getAttribute('data-idx');
+      const box = document.getElementById('prompt-' + idx);
+      const txt = box ? box.textContent : '';
+      if (navigator.clipboard && navigator.clipboard.writeText) {{
+        navigator.clipboard.writeText(txt).catch(function() {{}});
+      }}
+      btn.textContent = COPIED_TXT;
+      setTimeout(function() {{ btn.textContent = COPY_TXT; }}, 1400);
+    }});
+  }});
+  document.querySelectorAll('.flt').forEach(function(btn) {{
+    btn.addEventListener('click', function() {{
+      document.querySelectorAll('.flt').forEach(function(b) {{ b.classList.remove('is-active'); }});
+      btn.classList.add('is-active');
+      const mode = btn.getAttribute('data-filter');
+      document.querySelectorAll('.card').forEach(function(card) {{
+        const prio = card.getAttribute('data-prio');
+        const done = card.getAttribute('data-fulfilled') === '1';
+        let show = true;
+        if (mode === 'p0') show = prio === 'P0';
+        else if (mode === 'pending') show = !done;
+        card.classList.toggle('is-hidden', !show);
+      }});
+    }});
+  }});
+}})();
+</script>
+</body>
+</html>
+"""
+    out_html = out_html.resolve()
+    out_html.parent.mkdir(parents=True, exist_ok=True)
+    out_html.write_text(html_doc, encoding="utf-8")
+
+    md_path_str: Optional[str] = None
+    if out_md is not None:
+        md_lines = [
+            f"# {cb.get('md_heading', 'Creator Asset Capture Checklist')}",
+            "",
+            f"- **{cb.get('total_gaps_label', 'Total Gaps')}**: {len(normalized_gaps)}",
+            f"- **{cb.get('p0_pending_label', 'Unfulfilled P0')}**: {unfulfilled_p0_count}",
+            f"- **{cb.get('tools_label', 'Tools')}**: {', '.join(tools_referenced) if tools_referenced else '-'}",
+            "",
+        ]
+        for g in normalized_gaps:
+            box = "x" if g["fulfilled"] else " "
+            md_lines.extend([
+                f"## [{box}] {g['gap_id']} ({g['priority']} · {g['shot_id']} · {g['tool_name']})",
+                f"- **{cb.get('type_prefix', 'Type')}**: `{g['gap_type']}` ({g['gap_type_label']})",
+            ])
+            if g["target_aspect"]:
+                md_lines.append(f"- **{cb.get('aspect_prefix', 'Aspect')}**: `{g['target_aspect']}`")
+            if g["target_duration_sec"] is not None:
+                md_lines.append(f"- **{cb.get('duration_prefix', 'Duration')}**: `{g['target_duration_sec']}s`")
+            if g["target_filename"]:
+                md_lines.append(f"- **{cb.get('filename_prefix', 'Target File')}**: `{g['target_filename']}`")
+            if g["prompt"]:
+                md_lines.extend(["", "```text", g["prompt"], "```"])
+            if g["notes"]:
+                md_lines.append(f"\n> {g['notes']}")
+            md_lines.append("")
+        out_md = out_md.resolve()
+        out_md.parent.mkdir(parents=True, exist_ok=True)
+        out_md.write_text("\n".join(md_lines), encoding="utf-8")
+        md_path_str = str(out_md)
+
+    return {
+        "ok": True,
+        "copyboard_html": str(out_html),
+        "copyboard_md": md_path_str,
+        "total_gaps": len(normalized_gaps),
+        "unfulfilled_p0_count": unfulfilled_p0_count,
+        "tools_referenced": tools_referenced,
+    }

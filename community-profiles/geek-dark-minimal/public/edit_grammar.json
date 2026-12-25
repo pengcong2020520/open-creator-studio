@@ -81,5 +81,19 @@
     "require_dual_independent_multimodal_review": false,
     "incremental_surgical_rerender": true,
     "dual_style_split_playback_enabled": false
+  },
+  "visual_authenticity_policy": {
+    "require_real_media_for_visual_topics": true,
+    "min_real_media_duration_ratio": 0.5,
+    "forbid_mock_ui_as_real_demo": true,
+    "block_render_on_unfulfilled_p0_gaps": true,
+    "require_creator_copyboard_for_web_tools": false
+  },
+  "bespoke_motion_policy": {
+    "require_line_driven_visual_brief": true,
+    "max_saas_text_card_ratio": 0.25,
+    "max_single_visual_medium_ratio": 0.5,
+    "max_consecutive_same_medium": 2,
+    "min_distinct_visual_media": 3
   }
 }

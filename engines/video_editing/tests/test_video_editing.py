@@ -14,7 +14,9 @@ if str(REPO_ROOT) not in sys.path:
 
 from engines.video_editing.src.editing import (
     audit_cover,
+    audit_real_media_and_variety_gate,
     audit_source_visual_gates,
+    build_fx_plan,
     build_master_plan,
     build_theme_tokens,
     package_delivery,
@@ -240,6 +242,109 @@ class TestVideoEditing(unittest.TestCase):
             self.assertAlmostEqual(vr["safe_bottom_min_pct"], 33.0)
             self.assertAlmostEqual(vr["endcard_hold_sec"], 3.2)
             self.assertAlmostEqual(vr["endcard_bgm_fadeout_sec"], 2.2)
+
+    def test_v122_real_media_variety_gate_and_p0_gap_fail_fast(self) -> None:
+        warm = REPO_ROOT / "community-profiles" / "tech-warm-paper"
+        blank = REPO_ROOT / "community-profiles" / "blank-neutral"
+
+        bad_sl = {
+            "asset_gap_list": [
+                {
+                    "gap_id": "G_VID_01",
+                    "shot_id": "S01",
+                    "priority": "P0",
+                    "gap_type": "ai_video_generation",
+                    "tool_name": "ExternalVideoGen",
+                    "status": "pending",
+                }
+            ],
+            "shots": [
+                {
+                    "shot_id": f"S0{i}",
+                    "t_start": float((i - 1) * 3),
+                    "t_end": float(i * 3),
+                    "duration_sec": 3.0,
+                    "visual_kind": "motion_card",
+                    "visual_medium": "saas_text_card",
+                    "fx_tag": "step",
+                    "fx_enabled": i == 1,
+                    "bespoke_motion_brief": "",
+                }
+                for i in range(1, 5)
+            ],
+        }
+
+        # 1. Opt-In by Presence: blank-neutral skips real_media_and_variety_gate & does not block fx-plan/master-plan
+        rep_blank = audit_real_media_and_variety_gate(bad_sl, profile_dir=blank)
+        self.assertTrue(rep_blank["ok"])
+        self.assertFalse(rep_blank["enforced"])
+        self.assertTrue(rep_blank["skipped"])
+        self.assertEqual(rep_blank["code"], "SKIPPED_NOT_IN_DNA")
+        fx_blank = build_fx_plan(blank, bad_sl)
+        self.assertTrue(fx_blank["ok"])
+
+        # 2. On tech-warm-paper: real_media_and_variety_gate rejects with P0 violations & render_blocked=True
+        rep_warm = audit_real_media_and_variety_gate(bad_sl, profile_dir=warm)
+        self.assertFalse(rep_warm["ok"])
+        self.assertTrue(rep_warm["enforced"])
+        self.assertEqual(rep_warm["verdict"], "REJECT")
+        self.assertTrue(rep_warm["render_blocked"])
+        codes = {v["code"] for v in rep_warm["violations"]}
+        for exp in (
+            "E_MISSING_REQUIRED_REAL_MEDIA",
+            "E_UNFULFILLED_P0_ASSET_GAP",
+            "E_SINGLE_TEMPLATE_MONOTONY",
+            "E_CONSECUTIVE_SAME_MEDIUM",
+            "E_MISSING_BESPOKE_MOTION_BRIEF",
+        ):
+            self.assertIn(exp, codes, f"Missing {exp} in {codes}")
+
+        # 3. Fail-Fast render block in build_fx_plan & build_master_plan when block_render_on_unfulfilled_p0_gaps=true
+        with self.assertRaisesRegex(ValueError, "E_UNFULFILLED_P0_ASSET_GAP"):
+            build_fx_plan(warm, bad_sl)
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            with self.assertRaisesRegex(ValueError, "E_UNFULFILLED_P0_ASSET_GAP"):
+                build_master_plan(warm, td / "base.mp4", td / "v.wav", None, td / "m", shotlist=bad_sl)
+
+            # Fulfilling P0 gap via asset_manifest unblocks fx-plan & master-plan
+            manifest = {"fulfilled_gap_ids": ["G_VID_01"]}
+            self.assertTrue(build_fx_plan(warm, bad_sl, asset_manifest=manifest)["ok"])
+            self.assertTrue(build_master_plan(warm, td / "base.mp4", td / "v.wav", None, td / "m2", shotlist=bad_sl, asset_manifest=manifest)["ok"])
+
+            # 4. Compliant multi-medium real-media shotlist passes real_media_and_variety_gate + audit_source_visual_gates
+            good_sl = {
+                "asset_gap_list": [
+                    {
+                        "gap_id": "G_VID_01",
+                        "shot_id": "S01",
+                        "priority": "P0",
+                        "gap_type": "ai_video_generation",
+                        "tool_name": "ExternalVideoGen",
+                        "status": "pending",
+                    }
+                ],
+                "shots": [
+                    {"shot_id": "S01", "duration_sec": 4.0, "visual_kind": "motion_card", "visual_medium": "real_ai_video", "bespoke_motion_brief": "Full-bleed real generated clip"},
+                    {"shot_id": "S02", "duration_sec": 4.0, "visual_kind": "before_after", "visual_medium": "real_before_after_media", "bespoke_motion_brief": "Real split comparison slider"},
+                    {"shot_id": "S03", "duration_sec": 4.0, "visual_kind": "screencast", "visual_medium": "real_screencast", "bespoke_motion_brief": "Live browser tool capture"},
+                    {"shot_id": "S04", "duration_sec": 4.0, "visual_kind": "motion_card", "visual_medium": "loupe_annotation", "bespoke_motion_brief": "Optical loupe detail highlight"},
+                ],
+            }
+            rep_good = audit_real_media_and_variety_gate(good_sl, profile_dir=warm, asset_manifest=manifest)
+            self.assertTrue(rep_good["ok"], rep_good)
+            self.assertEqual(rep_good["verdict"], "PASS")
+            self.assertEqual(rep_good["p0_count"], 0)
+            self.assertFalse(rep_good["render_blocked"])
+
+            clean_src = td / "clean_src"
+            clean_src.mkdir()
+            (clean_src / "Stage.tsx").write_text("export const Stage = () => <div style={{ transform: 'scale(1.08)' }} />;\n", encoding="utf-8")
+            combined_bad = audit_source_visual_gates(clean_src, profile_dir=warm, shotlist=bad_sl)
+            self.assertFalse(combined_bad["ok"])
+            self.assertFalse(combined_bad["real_media_and_variety_gate"]["ok"])
+            combined_good = audit_source_visual_gates(clean_src, profile_dir=warm, shotlist=good_sl, asset_manifest=manifest)
+            self.assertTrue(combined_good["ok"], combined_good)
 
 
 if __name__ == "__main__":

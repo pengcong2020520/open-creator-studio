@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from typing import List, Optional
 
-from .director import build_plan, render_storyboard_html, validate_shotlist
+from .director import build_plan, export_asset_copyboard, render_storyboard_html, validate_shotlist
 
 ENGINE_ROOT = Path(__file__).resolve().parents[1]
 
@@ -48,6 +48,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_sb.add_argument("--shotlist", required=True, help="Path to shotlist.json")
     p_sb.add_argument("--out", required=True, help="Output storyboard.html path")
 
+    p_cb = sub.add_parser("asset-copyboard", help="Export zero-CDN offline creator asset capture copyboard (HTML + optional MD)")
+    p_cb.add_argument("--shotlist", required=True, help="Path to shotlist.json containing asset_gap_list")
+    p_cb.add_argument("--out-html", required=True, help="Output asset_copyboard.html path")
+    p_cb.add_argument("--out-md", default=None, help="Optional output Markdown checklist path")
+    p_cb.add_argument("--profile", default=None, help="Optional creator profile directory for theme/i18n")
+
     sub.add_parser("test", help="Run video_director unit tests")
 
     args = parser.parse_args(argv)
@@ -83,6 +89,17 @@ def main(argv: Optional[List[str]] = None) -> int:
             sl = json.loads(Path(args.shotlist).read_text(encoding="utf-8"))
             out = render_storyboard_html(sl, Path(args.out))
             _print_json({"ok": True, "storyboard_html": str(out)})
+            return 0
+
+        if args.command == "asset-copyboard":
+            sl = json.loads(Path(args.shotlist).read_text(encoding="utf-8"))
+            res = export_asset_copyboard(
+                sl,
+                Path(args.out_html),
+                out_md=Path(args.out_md) if args.out_md else None,
+                profile_dir=Path(args.profile) if args.profile else None,
+            )
+            _print_json(res)
             return 0
 
         if args.command == "test":

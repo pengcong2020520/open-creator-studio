@@ -246,6 +246,28 @@
         "qa_contact_sheet_tile": { "type": "string", "pattern": "^\\d+x\\d+$" },
         "qa_max_single_jpg_kb": { "type": "integer", "minimum": 50, "maximum": 2048 }
       }
+    },
+    "visual_authenticity_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "require_real_media_for_visual_topics": { "type": "boolean" },
+        "min_real_media_duration_ratio": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "forbid_mock_ui_as_real_demo": { "type": "boolean" },
+        "block_render_on_unfulfilled_p0_gaps": { "type": "boolean" },
+        "require_creator_copyboard_for_web_tools": { "type": "boolean" }
+      }
+    },
+    "bespoke_motion_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "require_line_driven_visual_brief": { "type": "boolean" },
+        "max_saas_text_card_ratio": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "max_single_visual_medium_ratio": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "max_consecutive_same_medium": { "type": "integer", "minimum": 1, "maximum": 20 },
+        "min_distinct_visual_media": { "type": "integer", "minimum": 1, "maximum": 20 }
+      }
     }
   }
 }

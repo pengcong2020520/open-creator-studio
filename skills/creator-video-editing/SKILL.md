@@ -13,12 +13,13 @@ description: profile 驱动的自动化视频剪辑总装规划 Skill：DNA 驱�
 | --- | --- |
 | `subtitle-lint` | DNA 驱动字幕硬门禁（行长区间、口水垫话提醒、0 单字孤条、0 跨条断词、0 底部双字幕；未配置时按通用语义规则校验），产出 `.srt` 与 `subtitle_qa.json` |
 | `theme-tokens` | 导出动态双主题 CSS/JSON 动效 Token（含可选 `card_surface_style`、`layout_grammar`、`vertical_subtitle_policy`、`audio_playback_distinction`，以创作者 DNA 配置为准）、画幅安全区与下划线像素规则 |
-| `audit-source-gates` | DNA 驱动源码静态视觉门禁（Opt-In by Presence）：仅强制校验创作者 DNA 显式声明的 `card_surface_style`、`layout_grammar`、`BeforeAfterSlider` 规则，未声明项标注 `skipped: true` |
-| `fx-plan` | 按作者 DNA 的 `motion_fx_profile` 与 `shotlist.json` 生成逐镜特效配方、比例预算核验、安全区坐标盒与可选 `--shotcraft-lib` 外部配方卡匹配 |
+| `audit-source-gates` | DNA 驱动源码静态视觉门禁（Opt-In by Presence）：仅强制校验创作者 DNA 显式声明的 `card_surface_style`、`layout_grammar`、`BeforeAfterSlider` 规则，传入可选 `--shotlist` 时同步运行 `real_media_and_variety_gate`，未声明项标注 `skipped: true` |
+| `real-media-gate` | DNA 驱动的 Opt-In 真实媒体与视觉介质多样性门禁（`real_media_and_variety_gate`）：按 DNA 显式声明的 `visual_authenticity_policy` / `bespoke_motion_policy` 核查真实媒体占比、单一模板上限、连续同介质上限、`bespoke_motion_brief` 完备性及未履行 P0 素材缺口阻断 |
+| `fx-plan` | 按作者 DNA 的 `motion_fx_profile` 与 `shotlist.json` 生成逐镜特效配方、比例预算核验、安全区坐标盒与可选 `--shotcraft-lib` 外部配方卡匹配；当 DNA 开启 `block_render_on_unfulfilled_p0_gaps=true` 且存在未履行 P0 素材缺口时 Fail-Fast 阻断 |
 | `fx-generate` | 真实生成带透明通道的 RGBA `.mov` 动效叠层片段与可选本地合成音效 WAV（支持 `native` 默认后端与 `remotion-shotcraft` 只读适配器） |
 | `fx-insert` | 使用 `ffmpeg` `filter_complex` 将已渲染透明动效片段与可选音效按时间戳真实叠入底片时间轴，并校验安全区与时长偏差 |
 | `cover-audit` | 按创作者 DNA 的 `cover_grammar` 与可选 `cover_policy` 校验封面主体占比、对比度、标题字数/层级与热词合规（具体阈值以 DNA 为准） |
-| `master-plan` | 生成同源视频流（`-c:v copy`）带/无配乐双版 `ffmpeg` 母带方案（响度、压低 dB、竖屏大字幕与落版参数均从 DNA 读取，CLI 参数仅用于显式覆写）及 24MB 防卡死压缩拼图计划 |
+| `master-plan` | 生成同源视频流（`-c:v copy`）带/无配乐双版 `ffmpeg` 母带方案（响度、压低 dB、竖屏大字幕与落版参数均从 DNA 读取，CLI 参数仅用于显式覆写；传入 `--shotlist` 且 DNA 开启 `block_render_on_unfulfilled_p0_gaps=true` 时对未履行 P0 缺口 Fail-Fast 阻断）及 24MB 防卡死压缩拼图计划 |
 | `package-delivery` | 输出 `delivery_manifest.json` 与分平台洁净发布文案 `publish_copy.md` |
 | `test` | 运行 `video_editing` 回归单元测试 |
 
@@ -38,6 +39,12 @@ description: profile 驱动的自动化视频剪辑总装规划 Skill：DNA 驱�
   --profile ./my-profile \
   --out-json ./edit_out/theme_tokens.json \
   --out-css ./edit_out/theme_tokens.css
+
+# 2.4 Opt-In 真实媒体实证与去单一模板门禁（未在 DNA 声明时自动 skipped）
+./engines/video_editing/edit.sh real-media-gate \
+  --profile ./my-profile \
+  --shotlist ./director_out/shotlist.json \
+  --out ./edit_out/real_media_gate.json
 
 # 2.5 按作者 DNA 生成逐镜动效/特效清单（支持可选 --shotcraft-lib 兼容 video-shotcraft 镜头配方库）
 ./engines/video_editing/edit.sh fx-plan \

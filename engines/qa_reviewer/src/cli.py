@@ -52,6 +52,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_ver = sub.add_parser("verdict", help="Aggregate blind review scores with configurable circuit breaker")
     p_ver.add_argument("--scores", required=True, help="Scores JSON path with {'reviews': [...]}")
     p_ver.add_argument("--profile", default=None, help="Optional creator profile directory for QA policy thresholds")
+    p_ver.add_argument("--dna-audit", default=None, help="Optional dna_audit.json whose P0 blockers force REJECT")
     p_ver.add_argument("--round", type=int, default=1, help="Current review round")
     p_ver.add_argument("--min-score", type=float, default=None, help="Override minimum passing score (defaults to DNA)")
     p_ver.add_argument("--max-rounds", type=int, default=None, help="Override max repair rounds (defaults to DNA)")
@@ -97,6 +98,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 max_rounds=args.max_rounds,
                 out_path=Path(args.out) if args.out else None,
                 profile_dir=Path(args.profile) if args.profile else None,
+                dna_audit=_load_optional_json(args.dna_audit),
             )
             _print_json(res)
             return 0 if res["ok"] else 1

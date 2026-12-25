@@ -7,6 +7,8 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from engines.video_director.src.director import compute_shotlist_media_metrics
+
 from .fx_engine import (
     compute_safe_zone,
     load_shotcraft_library,
@@ -238,10 +240,207 @@ def _strip_source_comments(src_text: str) -> str:
     return re.sub(r"/\*[\s\S]*?\*/|//[^\n]*|\{/\*[\s\S]*?\*/\}", "", src_text)
 
 
+def _extract_media_policies(
+    dna: Optional[Dict[str, Any]] = None,
+    profile_dir: Optional[Path] = None,
+    shotlist: Optional[Dict[str, Any]] = None,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    eg: Dict[str, Any] = {}
+    has_explicit_dna_source = False
+    if profile_dir is not None:
+        has_explicit_dna_source = True
+        ctx = _load_profile(profile_dir)
+        eg = dict(ctx.get("edit_grammar") or {})
+    if isinstance(dna, dict):
+        has_explicit_dna_source = True
+        if isinstance(dna.get("edit_grammar"), dict):
+            eg.update(dna["edit_grammar"])
+        if isinstance(dna.get("visual_authenticity_policy"), dict):
+            eg["visual_authenticity_policy"] = dna["visual_authenticity_policy"]
+        if isinstance(dna.get("bespoke_motion_policy"), dict):
+            eg["bespoke_motion_policy"] = dna["bespoke_motion_policy"]
+    if not has_explicit_dna_source and isinstance(shotlist, dict):
+        if isinstance(shotlist.get("visual_authenticity_policy"), dict):
+            eg["visual_authenticity_policy"] = shotlist["visual_authenticity_policy"]
+        if isinstance(shotlist.get("bespoke_motion_policy"), dict):
+            eg["bespoke_motion_policy"] = shotlist["bespoke_motion_policy"]
+
+    vis_auth = dict(eg["visual_authenticity_policy"]) if isinstance(eg.get("visual_authenticity_policy"), dict) else {}
+    bespoke = dict(eg["bespoke_motion_policy"]) if isinstance(eg.get("bespoke_motion_policy"), dict) else {}
+    return vis_auth, bespoke
+
+
+def _enforce_unfulfilled_p0_gap_block(
+    eg: Dict[str, Any],
+    shotlist: Optional[Dict[str, Any]],
+    asset_manifest: Optional[Dict[str, Any]] = None,
+) -> None:
+    if shotlist is None:
+        return
+    vis_auth = eg.get("visual_authenticity_policy") if isinstance(eg.get("visual_authenticity_policy"), dict) else {}
+    if not bool(vis_auth.get("block_render_on_unfulfilled_p0_gaps", False)):
+        return
+    metrics = compute_shotlist_media_metrics(shotlist, asset_manifest=asset_manifest)
+    unfulfilled = metrics["unfulfilled_p0_asset_gaps"]
+    if unfulfilled:
+        gap_ids = [
+            str(g.get("gap_id") or g.get("shot_id") or "P0_GAP")
+            for g in unfulfilled
+            if isinstance(g, dict)
+        ]
+        raise ValueError(
+            f"[E_UNFULFILLED_P0_ASSET_GAP] Render blocked by DNA visual_authenticity_policy."
+            f"block_render_on_unfulfilled_p0_gaps: unfulfilled P0 asset gaps {gap_ids}"
+        )
+
+
+def audit_real_media_and_variety_gate(
+    shotlist: Dict[str, Any],
+    *,
+    dna: Optional[Dict[str, Any]] = None,
+    profile_dir: Optional[Path] = None,
+    asset_manifest: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Opt-In real-media authenticity, medium variety, bespoke brief, and P0 gap render-block gate."""
+    vis_auth, bespoke = _extract_media_policies(dna=dna, profile_dir=profile_dir, shotlist=shotlist)
+    metrics = compute_shotlist_media_metrics(shotlist, asset_manifest=asset_manifest)
+    enforced = bool(vis_auth or bespoke)
+
+    if not enforced:
+        return {
+            "ok": True,
+            "enforced": False,
+            "skipped": True,
+            "code": "SKIPPED_NOT_IN_DNA",
+            "verdict": "PASS",
+            "p0_count": 0,
+            "render_blocked": False,
+            **metrics,
+            "violations": [],
+        }
+
+    violations: List[Dict[str, Any]] = []
+
+    def add_p0(code: str, field: str, expected: Any, actual: Any, detail: str) -> None:
+        violations.append({
+            "code": code,
+            "severity": "P0",
+            "field": field,
+            "expected": expected,
+            "actual": actual,
+            "detail": detail,
+        })
+
+    block_p0_gaps = bool(vis_auth.get("block_render_on_unfulfilled_p0_gaps", False))
+    render_blocked = False
+
+    if vis_auth:
+        req_real = bool(vis_auth.get("require_real_media_for_visual_topics", True))
+        if req_real and "min_real_media_duration_ratio" in vis_auth:
+            min_real = float(vis_auth["min_real_media_duration_ratio"])
+            if metrics["real_media_ratio"] < min_real - 1e-9:
+                add_p0(
+                    "E_MISSING_REQUIRED_REAL_MEDIA",
+                    "visual_authenticity_policy.min_real_media_duration_ratio",
+                    f">={min_real}",
+                    metrics["real_media_ratio"],
+                    f"real_media_ratio={metrics['real_media_ratio']:.3f} < DNA min {min_real:.3f}",
+                )
+        if bool(vis_auth.get("forbid_mock_ui_as_real_demo", False)) and metrics["mock_ui_demo_shots"]:
+            add_p0(
+                "E_MOCK_UI_AS_REAL_DEMO",
+                "visual_authenticity_policy.forbid_mock_ui_as_real_demo",
+                0,
+                metrics["mock_ui_demo_shots"],
+                f"mock UI demo forbidden by DNA on shots {metrics['mock_ui_demo_shots']}",
+            )
+        if block_p0_gaps and metrics["unfulfilled_p0_asset_gaps"]:
+            render_blocked = True
+            gap_ids = [
+                str(g.get("gap_id") or g.get("shot_id") or "P0_GAP")
+                for g in metrics["unfulfilled_p0_asset_gaps"]
+                if isinstance(g, dict)
+            ]
+            add_p0(
+                "E_UNFULFILLED_P0_ASSET_GAP",
+                "visual_authenticity_policy.block_render_on_unfulfilled_p0_gaps",
+                [],
+                gap_ids,
+                f"unfulfilled P0 asset gaps block render: {gap_ids}",
+            )
+
+    shot_count = int(metrics["shot_count"])
+    if bespoke:
+        if "max_saas_text_card_ratio" in bespoke:
+            max_saas = float(bespoke["max_saas_text_card_ratio"])
+            if metrics["saas_text_card_ratio"] > max_saas + 1e-9:
+                add_p0(
+                    "E_SINGLE_TEMPLATE_MONOTONY",
+                    "bespoke_motion_policy.max_saas_text_card_ratio",
+                    f"<={max_saas}",
+                    metrics["saas_text_card_ratio"],
+                    f"saas_text_card_ratio={metrics['saas_text_card_ratio']:.3f} > DNA max {max_saas:.3f}",
+                )
+        if "max_single_visual_medium_ratio" in bespoke and shot_count >= 3:
+            max_single = float(bespoke["max_single_visual_medium_ratio"])
+            if metrics["max_single_visual_medium_ratio"] > max_single + 1e-9:
+                add_p0(
+                    "E_SINGLE_TEMPLATE_MONOTONY",
+                    "bespoke_motion_policy.max_single_visual_medium_ratio",
+                    f"<={max_single}",
+                    metrics["max_single_visual_medium_ratio"],
+                    f"max_single_visual_medium_ratio={metrics['max_single_visual_medium_ratio']:.3f} "
+                    f"({metrics['dominant_visual_medium']}) > DNA max {max_single:.3f}",
+                )
+        if "min_distinct_visual_media" in bespoke and shot_count >= 2:
+            eff_min = min(int(bespoke["min_distinct_visual_media"]), shot_count)
+            if metrics["distinct_visual_media_count"] < eff_min:
+                add_p0(
+                    "E_SINGLE_TEMPLATE_MONOTONY",
+                    "bespoke_motion_policy.min_distinct_visual_media",
+                    f">={eff_min}",
+                    metrics["distinct_visual_media_count"],
+                    f"distinct_visual_media_count={metrics['distinct_visual_media_count']} < required {eff_min}",
+                )
+        if "max_consecutive_same_medium" in bespoke:
+            max_consec = int(bespoke["max_consecutive_same_medium"])
+            if metrics["max_consecutive_same_medium"] > max_consec:
+                add_p0(
+                    "E_CONSECUTIVE_SAME_MEDIUM",
+                    "bespoke_motion_policy.max_consecutive_same_medium",
+                    f"<={max_consec}",
+                    metrics["max_consecutive_same_medium"],
+                    f"max_consecutive_same_medium={metrics['max_consecutive_same_medium']} > DNA max {max_consec}",
+                )
+        if bool(bespoke.get("require_line_driven_visual_brief", False)) and metrics["missing_bespoke_brief_shots"]:
+            add_p0(
+                "E_MISSING_BESPOKE_MOTION_BRIEF",
+                "bespoke_motion_policy.require_line_driven_visual_brief",
+                "non-empty bespoke_motion_brief on every shot",
+                metrics["missing_bespoke_brief_shots"],
+                f"missing or placeholder bespoke_motion_brief on shots {metrics['missing_bespoke_brief_shots']}",
+            )
+
+    p0_count = len(violations)
+    return {
+        "ok": p0_count == 0,
+        "enforced": True,
+        "skipped": False,
+        "code": "PASS" if p0_count == 0 else violations[0]["code"],
+        "verdict": "REJECT" if p0_count > 0 else "PASS",
+        "p0_count": p0_count,
+        "render_blocked": render_blocked,
+        **metrics,
+        "violations": violations,
+    }
+
+
 def audit_source_visual_gates(
     source_dir: Path,
     dna: Optional[Dict[str, Any]] = None,
     profile_dir: Optional[Path] = None,
+    shotlist: Optional[Dict[str, Any]] = None,
+    asset_manifest: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Opt-in DNA-driven static source visual gates: only enforces rules explicitly declared in Creator DNA."""
     src_root = source_dir.resolve()
@@ -337,8 +536,19 @@ def audit_source_visual_gates(
     gate_3c_passed = (not gate_3c_enforced) or ((len(zoom_violations) == 0) and ((not enforce_contain) or len(cover_fit_hits) == 0))
     slider_passed = (not slider_enforced) or (len(slider_violations) == 0)
 
-    return {
-        "ok": gate_3b_passed and gate_3c_passed and slider_passed,
+    rm_gate: Optional[Dict[str, Any]] = None
+    rm_ok = True
+    if shotlist is not None:
+        rm_gate = audit_real_media_and_variety_gate(
+            shotlist,
+            dna=dna,
+            profile_dir=profile_dir,
+            asset_manifest=asset_manifest,
+        )
+        rm_ok = bool(rm_gate["ok"])
+
+    res: Dict[str, Any] = {
+        "ok": gate_3b_passed and gate_3c_passed and slider_passed and rm_ok,
         "files_scanned": files_scanned,
         "gate_3b": {
             "enforced": forbid_left_stripe,
@@ -376,6 +586,9 @@ def audit_source_visual_gates(
             "violations": slider_violations,
         },
     }
+    if rm_gate is not None:
+        res["real_media_and_variety_gate"] = rm_gate
+    return res
 
 
 def build_theme_tokens(profile_dir: Path, out_json: Optional[Path] = None, out_css: Optional[Path] = None) -> Dict[str, Any]:
@@ -493,11 +706,13 @@ def build_fx_plan(
     shotcraft_lib: Optional[Path] = None,
     canvas_width: int = 1920,
     canvas_height: int = 1080,
+    asset_manifest: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Generate DNA-driven per-shot motion/FX recipes, Shotcraft matches, safe zones & density check."""
     canvas_width, canvas_height = validate_canvas_spec(canvas_width, canvas_height)
     ctx = _load_profile(profile_dir)
     eg = ctx["edit_grammar"]
+    _enforce_unfulfilled_p0_gap_block(eg, shotlist, asset_manifest=asset_manifest)
     bv = ctx["brand_visual"]
     polarity = str(bv.get("polarity") or "light")
     motion_fx = dict(eg["motion_fx_profile"]) if isinstance(eg.get("motion_fx_profile"), dict) else {}
@@ -706,11 +921,14 @@ def build_master_plan(
     platform: Optional[str] = None,
     target_lufs: Optional[float] = None,
     true_peak_dbtp: Optional[float] = None,
+    shotlist: Optional[Dict[str, Any]] = None,
+    asset_manifest: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     ctx = _load_profile(profile_dir)
     bv = ctx["brand_visual"]
     eg = ctx["edit_grammar"]
     ch = ctx["channel_dna"]
+    _enforce_unfulfilled_p0_gap_block(eg, shotlist, asset_manifest=asset_manifest)
     bgm_prof = bv["bgm_profile"]
     motion_fx = dict(eg["motion_fx_profile"]) if isinstance(eg.get("motion_fx_profile"), dict) else {}
     vertical_sub = dict(bv["vertical_subtitle_policy"]) if isinstance(bv.get("vertical_subtitle_policy"), dict) else None

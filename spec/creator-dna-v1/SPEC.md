@@ -80,3 +80,22 @@
 - 引擎代码不内置特定创作者审美默认值、特定平台分支或特定厂商模型代号；DNA 未声明的可选策略在引擎端自动跳过（`enforced: false`）。
 - 单字段取值范围由 `spec/creator-dna-v1/*.schema.json` 单一真相源管控，`validator.py` 仅负责跨字段逻辑不变量校验。
 - `profile.language` 支持任意 BCP-47 语种标签以及 `bilingual` / `multilingual`。
+
+## Baseline v1.2.2 可选扩展字段（真实媒体实证与去单一模板定制动效门禁）
+
+在完全保持 v1.0–v1.2.1 向后兼容与 `Opt-In by Presence` 原则的前提下，于 `edit_grammar.json` 新增两组可选策略对象（空白档案 `blank-neutral` 默认不声明，声明后才在导演、剪辑与独立质检链路生效）：
+
+- **`visual_authenticity_policy`**：真实媒体实证门禁
+  - `require_real_media_for_visual_topics`（boolean）：视觉/生图/生视频等题材要求真实媒体实证；
+  - `min_real_media_duration_ratio`（number，`[0, 1]`）：真实媒体镜头时长占比下限；
+  - `forbid_mock_ui_as_real_demo`（boolean）：禁止用模拟假网页/假界面冒充真实工具演示；
+  - `block_render_on_unfulfilled_p0_gaps`（boolean）：存在未履行的 `P0` 必选素材缺口时在渲染/剪辑前 Fail-Fast 阻断；
+  - `require_creator_copyboard_for_web_tools`（boolean）：涉及外部网页工具采集时导出通用离线一键采集看板（工具名称从 `asset_gap_list[].tool_name` 读取，零硬编码）。
+- **`bespoke_motion_policy`**：去单一模板与台词驱动定制动效门禁
+  - `require_line_driven_visual_brief`（boolean）：要求每镜提供非空、非占位的台词驱动视觉/动效简报（`bespoke_motion_brief`）；
+  - `max_saas_text_card_ratio`（number，`[0, 1]`）：通用文字信息卡片占比上限；
+  - `max_single_visual_medium_ratio`（number，`[0, 1]`）：单一视觉介质时长占比上限；
+  - `max_consecutive_same_medium`（integer，`>= 1`）：同一视觉介质连续出现镜头数上限；
+  - `min_distinct_visual_media`（integer，`>= 1`）：整片最少覆盖的不同视觉介质种类数。
+
+当 DNA 显式声明上述策略且产物违背任一红线时，`creator-qa-reviewer` 将其升格为 `severity: "P0"` 一票否决项，强制裁决为 `REJECT`。
