@@ -10,6 +10,7 @@ from typing import List, Optional
 
 from .editing import (
     audit_cover,
+    audit_real_media_and_variety_gate,
     audit_source_visual_gates,
     build_fx_plan,
     build_master_plan,
@@ -56,6 +57,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_fx.add_argument("--max-ratio-drift", type=float, default=None, help="Override FX density drift threshold")
     p_fx.add_argument("--width", type=int, default=1920)
     p_fx.add_argument("--height", type=int, default=1080)
+    p_fx.add_argument("--asset-manifest", default=None, help="Optional asset_manifest.json resolving P0 gaps")
     p_fx.add_argument("--out", default=None, help="Output fx_plan.json path")
 
     p_fxg = sub.add_parser("fx-generate", help="Generate transparent RGBA FX overlay clips (native or remotion-shotcraft adapter)")
@@ -88,7 +90,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_sg = sub.add_parser("audit-source-gates", help="Run DNA-driven Gate 3B (left stripe) & Gate 3C (max zoom/contain) on TSX/CSS sources")
     p_sg.add_argument("--source-dir", required=True, help="Source directory to scan")
     p_sg.add_argument("--profile", required=True, help="Creator profile directory")
+    p_sg.add_argument("--shotlist", default=None, help="Optional shotlist.json to also evaluate real_media_and_variety_gate")
+    p_sg.add_argument("--asset-manifest", default=None, help="Optional asset_manifest.json resolving P0 gaps")
     p_sg.add_argument("--out", default=None, help="Optional JSON report path")
+
+    p_rm = sub.add_parser("real-media-gate", help="Run Opt-In real-media authenticity, medium variety & P0 gap block gate")
+    p_rm.add_argument("--profile", required=True, help="Creator profile directory")
+    p_rm.add_argument("--shotlist", required=True, help="Input shotlist.json path")
+    p_rm.add_argument("--asset-manifest", default=None, help="Optional asset_manifest.json resolving P0 gaps")
+    p_rm.add_argument("--out", default=None, help="Optional JSON report path")
 
     p_mp = sub.add_parser("master-plan", help="Emit deterministic dual-version ffmpeg master & 24MB QA frame plan")
     p_mp.add_argument("--profile", required=True, help="Creator profile directory")
@@ -98,6 +108,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_mp.add_argument("--platform", default=None, help="Target platform slug (defaults to first platform in channel_dna)")
     p_mp.add_argument("--lufs", type=float, default=None, help="Override target LUFS (defaults to DNA)")
     p_mp.add_argument("--true-peak", type=float, default=None, help="Override true peak dBTP (defaults to DNA)")
+    p_mp.add_argument("--shotlist", default=None, help="Optional shotlist.json for Fail-Fast P0 asset gap check")
+    p_mp.add_argument("--asset-manifest", default=None, help="Optional asset_manifest.json resolving P0 gaps")
     p_mp.add_argument("--out-dir", required=True)
 
     p_del = sub.add_parser("package-delivery", help="Generate delivery_manifest.json and clean publish_copy.md")
@@ -138,6 +150,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         if args.command == "fx-plan":
             sl = json.loads(Path(args.shotlist).read_text(encoding="utf-8"))
+            am = json.loads(Path(args.asset_manifest).read_text(encoding="utf-8")) if args.asset_manifest else None
             res = build_fx_plan(
                 Path(args.profile),
                 sl,
@@ -146,6 +159,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 shotcraft_lib=Path(args.shotcraft_lib) if args.shotcraft_lib else None,
                 canvas_width=args.width,
                 canvas_height=args.height,
+                asset_manifest=am,
             )
             _print_json(res["plan"])
             return 0
@@ -189,7 +203,29 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0 if res["ok"] else 1
 
         if args.command == "audit-source-gates":
-            res = audit_source_visual_gates(Path(args.source_dir), profile_dir=Path(args.profile))
+            sl = json.loads(Path(args.shotlist).read_text(encoding="utf-8")) if args.shotlist else None
+            am = json.loads(Path(args.asset_manifest).read_text(encoding="utf-8")) if args.asset_manifest else None
+            res = audit_source_visual_gates(
+                Path(args.source_dir),
+                profile_dir=Path(args.profile),
+                shotlist=sl,
+                asset_manifest=am,
+            )
+            if args.out:
+                out_fp = Path(args.out).resolve()
+                out_fp.parent.mkdir(parents=True, exist_ok=True)
+                out_fp.write_text(json.dumps(res, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            _print_json(res)
+            return 0 if res["ok"] else 1
+
+        if args.command == "real-media-gate":
+            sl = json.loads(Path(args.shotlist).read_text(encoding="utf-8"))
+            am = json.loads(Path(args.asset_manifest).read_text(encoding="utf-8")) if args.asset_manifest else None
+            res = audit_real_media_and_variety_gate(
+                sl,
+                profile_dir=Path(args.profile),
+                asset_manifest=am,
+            )
             if args.out:
                 out_fp = Path(args.out).resolve()
                 out_fp.parent.mkdir(parents=True, exist_ok=True)
@@ -198,6 +234,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0 if res["ok"] else 1
 
         if args.command == "master-plan":
+            sl = json.loads(Path(args.shotlist).read_text(encoding="utf-8")) if args.shotlist else None
+            am = json.loads(Path(args.asset_manifest).read_text(encoding="utf-8")) if args.asset_manifest else None
             res = build_master_plan(
                 Path(args.profile),
                 Path(args.base_video),
@@ -207,6 +245,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 platform=args.platform,
                 target_lufs=args.lufs,
                 true_peak_dbtp=args.true_peak,
+                shotlist=sl,
+                asset_manifest=am,
             )
             _print_json({"ok": True, "plan_path": res["plan_path"]})
             return 0

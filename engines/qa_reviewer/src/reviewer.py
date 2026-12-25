@@ -6,6 +6,8 @@ import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from engines.video_director.src.director import compute_shotlist_media_metrics
+
 VALID_STAGES = {"script", "voice", "director", "avatar", "editing", "all"}
 
 
@@ -49,6 +51,8 @@ def build_rubric(
     acp = dict(eg.get("avatar_crop_policy") or {})
     lg = dict(eg.get("layout_grammar") or {})
     qa_pol = dict(eg.get("qa_and_delivery_policy") or {})
+    vis_auth = dict(eg.get("visual_authenticity_policy") or {})
+    bespoke = dict(eg.get("bespoke_motion_policy") or {})
     rhythm = dict(eg.get("shot_rhythm") or {})
     sub = dict(bv.get("subtitle_style") or {})
     bgm_prof = dict(bv.get("bgm_profile") or {})
@@ -75,6 +79,12 @@ def build_rubric(
     target_cps = pacing.get("target_chars_per_sec")
     max_av_ratio = ap.get("max_ratio")
     max_av_str = f"{float(max_av_ratio):.0%}" if max_av_ratio is not None else "DNA max_ratio"
+    min_real_ratio = vis_auth.get("min_real_media_duration_ratio")
+    min_real_str = f">={float(min_real_ratio):.0%}" if min_real_ratio is not None else "creator DNA visual_authenticity_policy"
+    max_saas_ratio = bespoke.get("max_saas_text_card_ratio")
+    max_saas_str = f"<={float(max_saas_ratio):.0%}" if max_saas_ratio is not None else "creator DNA bespoke_motion_policy"
+    min_distinct_media = bespoke.get("min_distinct_visual_media")
+    min_distinct_str = f">={int(min_distinct_media)} distinct media" if min_distinct_media is not None else "diverse non-monotonous visual media"
 
     stage_rubrics: Dict[str, Dict[str, Any]] = {
         "script": {
@@ -113,10 +123,14 @@ def build_rubric(
             "transition_style": fx.get("transition_style"),
             "layout_grammar": lg,
             "card_surface_style": card_style,
+            "visual_authenticity_policy": vis_auth,
+            "bespoke_motion_policy": bespoke,
             "criteria": [
-                {"key": "fx_dna_alignment", "weight": 35, "check": f"FX family={fx_fam or 'none'}, target density={fx_ratio_str}"},
-                {"key": "rhythm_fidelity", "weight": 30, "check": f"Average shot length aligns with {avg_shot}s"},
-                {"key": "cold_open_and_single_sub", "weight": 35, "check": "Strong opening, visual relevance, and single caption track"},
+                {"key": "real_media_evidence_coverage", "weight": 25, "check": f"Core visual topic real-media coverage ({min_real_str}) with zero unfulfilled P0 gaps or mock-UI demos"},
+                {"key": "visual_medium_diversity_and_bespoke_motion", "weight": 25, "check": f"Avoid single text-card template ({max_saas_str}, {min_distinct_str}) with line-driven bespoke_motion_brief"},
+                {"key": "fx_dna_alignment", "weight": 20, "check": f"FX family={fx_fam or 'none'}, target density={fx_ratio_str}"},
+                {"key": "rhythm_fidelity", "weight": 15, "check": f"Average shot length aligns with {avg_shot}s"},
+                {"key": "cold_open_and_single_sub", "weight": 15, "check": "Strong opening, visual relevance, and single caption track"},
             ],
         },
         "avatar": {
@@ -144,17 +158,21 @@ def build_rubric(
             "vertical_subtitle_policy": vsub_pol,
             "layout_grammar": lg,
             "qa_and_delivery_policy": qa_pol,
+            "visual_authenticity_policy": vis_auth,
+            "bespoke_motion_policy": bespoke,
             "criteria": [
-                {"key": "visual_fx_dna_consistency", "weight": 35, "check": f"Palette/highlight={fx.get('highlight_style') or 'none'}/BGM={fx.get('bgm_energy') or 'none'} matches DNA"},
-                {"key": "subtitle_concise_single", "weight": 30, "check": f"Single-track subtitle range {sub_range_str}"},
-                {"key": "loudness_and_dual_export", "weight": 35, "check": f"{lufs_str} master export & DNA delivery policy"},
+                {"key": "real_media_evidence_coverage", "weight": 25, "check": f"Real-media evidence coverage ({min_real_str}) and fulfilled P0 assets (P0 veto on violation)"},
+                {"key": "visual_medium_diversity_and_bespoke_motion", "weight": 25, "check": f"Visual medium variety ({max_saas_str}, {min_distinct_str}) with bespoke line-driven motion (P0 veto on single-template monotony)"},
+                {"key": "visual_fx_dna_consistency", "weight": 20, "check": f"Palette/highlight={fx.get('highlight_style') or 'none'}/BGM={fx.get('bgm_energy') or 'none'} matches DNA"},
+                {"key": "subtitle_concise_single", "weight": 15, "check": f"Single-track subtitle range {sub_range_str}"},
+                {"key": "loudness_and_dual_export", "weight": 15, "check": f"{lufs_str} master export & DNA delivery policy"},
             ],
         },
     }
 
     selected = stage_rubrics if stage == "all" else {stage: stage_rubrics[stage]}
     rubric = {
-        "schema_version": "1.2.1",
+        "schema_version": "1.2.2",
         "profile_id": prof["profile_id"],
         "theme_name": bv["theme_name"],
         "polarity": bv["polarity"],
@@ -167,6 +185,8 @@ def build_rubric(
         "forbid_left_accent_stripe": bool(card_style.get("forbid_left_accent_stripe", False)),
         "max_zoom_scale": lg.get("max_zoom_scale"),
         "require_4d_source_evidence": bool(qa_pol.get("require_4d_source_evidence", False)),
+        "visual_authenticity_policy": vis_auth,
+        "bespoke_motion_policy": bespoke,
         "viral_genes_generation": int(vg.get("generation", 0)),
         "viral_genes": vg,
         "stage": stage,
@@ -206,6 +226,8 @@ def audit_dna_alignment(
     expected_acp = dict(eg.get("avatar_crop_policy") or {})
     expected_lg = dict(eg.get("layout_grammar") or {})
     expected_qa_pol = dict(eg.get("qa_and_delivery_policy") or {})
+    expected_vis_auth = dict(eg.get("visual_authenticity_policy") or {})
+    expected_bespoke = dict(eg.get("bespoke_motion_policy") or {})
     expected_nl = dict(sd.get("narrative_logic") or {})
     expected_sub = dict(bv.get("subtitle_style") or {})
     expected_card = dict(bv.get("card_surface_style") or {})
@@ -230,6 +252,132 @@ def audit_dna_alignment(
             "actual": actual,
             "detail": detail,
         })
+
+    def add_p0(stage_name: str, code: str, field: str, expected: Any, actual: Any, detail: str) -> None:
+        drifts.append({
+            "code": code,
+            "severity": "P0",
+            "stage": stage_name,
+            "field": field,
+            "expected": expected,
+            "actual": actual,
+            "detail": detail,
+        })
+
+    def audit_media_and_bespoke(
+        stage_name: str,
+        payload: Dict[str, Any],
+        *,
+        shot_count: Optional[int],
+    ) -> None:
+        if expected_vis_auth:
+            req_real = bool(expected_vis_auth.get("require_real_media_for_visual_topics", True))
+            if req_real and "min_real_media_duration_ratio" in expected_vis_auth and payload.get("real_media_ratio") is not None:
+                min_real = float(expected_vis_auth["min_real_media_duration_ratio"])
+                act_real = float(payload["real_media_ratio"])
+                if act_real < min_real - 1e-9:
+                    add_p0(
+                        stage_name,
+                        "E_MISSING_REQUIRED_REAL_MEDIA",
+                        "visual_authenticity_policy.min_real_media_duration_ratio",
+                        f">={min_real}",
+                        act_real,
+                        f"real_media_ratio={act_real:.3f} < DNA min {min_real:.3f}",
+                    )
+            if bool(expected_vis_auth.get("forbid_mock_ui_as_real_demo", False)):
+                mock_shots = payload.get("mock_ui_demo_shots")
+                mock_cnt = int(payload.get("mock_ui_demo_count", len(mock_shots) if isinstance(mock_shots, list) else 0))
+                if mock_cnt > 0:
+                    add_p0(
+                        stage_name,
+                        "E_MOCK_UI_AS_REAL_DEMO",
+                        "visual_authenticity_policy.forbid_mock_ui_as_real_demo",
+                        0,
+                        mock_shots if isinstance(mock_shots, list) and mock_shots else mock_cnt,
+                        "mock UI demo forbidden by DNA visual_authenticity_policy",
+                    )
+            if bool(expected_vis_auth.get("block_render_on_unfulfilled_p0_gaps", True)):
+                unfulfilled = payload.get("unfulfilled_p0_asset_gaps")
+                if isinstance(unfulfilled, list) and len(unfulfilled) > 0:
+                    add_p0(
+                        stage_name,
+                        "E_UNFULFILLED_P0_ASSET_GAP",
+                        "visual_authenticity_policy.unfulfilled_p0_asset_gaps",
+                        [],
+                        unfulfilled,
+                        f"{len(unfulfilled)} unfulfilled P0 asset gap(s) detected",
+                    )
+
+        if expected_bespoke:
+            if "max_saas_text_card_ratio" in expected_bespoke and payload.get("saas_text_card_ratio") is not None:
+                max_saas = float(expected_bespoke["max_saas_text_card_ratio"])
+                act_saas = float(payload["saas_text_card_ratio"])
+                if act_saas > max_saas + 1e-9:
+                    add_p0(
+                        stage_name,
+                        "E_SINGLE_TEMPLATE_MONOTONY",
+                        "bespoke_motion_policy.max_saas_text_card_ratio",
+                        f"<={max_saas}",
+                        act_saas,
+                        f"saas_text_card_ratio={act_saas:.3f} > DNA max {max_saas:.3f}",
+                    )
+            if (
+                "max_single_visual_medium_ratio" in expected_bespoke
+                and payload.get("max_single_visual_medium_ratio") is not None
+                and (shot_count is None or shot_count >= 3)
+            ):
+                max_single = float(expected_bespoke["max_single_visual_medium_ratio"])
+                act_single = float(payload["max_single_visual_medium_ratio"])
+                if act_single > max_single + 1e-9:
+                    add_p0(
+                        stage_name,
+                        "E_SINGLE_TEMPLATE_MONOTONY",
+                        "bespoke_motion_policy.max_single_visual_medium_ratio",
+                        f"<={max_single}",
+                        act_single,
+                        f"max_single_visual_medium_ratio={act_single:.3f} > DNA max {max_single:.3f}",
+                    )
+            if (
+                "min_distinct_visual_media" in expected_bespoke
+                and payload.get("distinct_visual_media_count") is not None
+                and (shot_count is None or shot_count >= 2)
+            ):
+                req_distinct = int(expected_bespoke["min_distinct_visual_media"])
+                eff_min = min(req_distinct, shot_count) if shot_count is not None else req_distinct
+                act_distinct = int(payload["distinct_visual_media_count"])
+                if act_distinct < eff_min:
+                    add_p0(
+                        stage_name,
+                        "E_SINGLE_TEMPLATE_MONOTONY",
+                        "bespoke_motion_policy.min_distinct_visual_media",
+                        f">={eff_min}",
+                        act_distinct,
+                        f"distinct_visual_media_count={act_distinct} < DNA min {eff_min}",
+                    )
+            if "max_consecutive_same_medium" in expected_bespoke and payload.get("max_consecutive_same_medium") is not None:
+                max_consec = int(expected_bespoke["max_consecutive_same_medium"])
+                act_consec = int(payload["max_consecutive_same_medium"])
+                if act_consec > max_consec:
+                    add_p0(
+                        stage_name,
+                        "E_CONSECUTIVE_SAME_MEDIUM",
+                        "bespoke_motion_policy.max_consecutive_same_medium",
+                        f"<={max_consec}",
+                        act_consec,
+                        f"max_consecutive_same_medium={act_consec} > DNA max {max_consec}",
+                    )
+            if bool(expected_bespoke.get("require_line_driven_visual_brief", False)):
+                miss_shots = payload.get("missing_bespoke_brief_shots")
+                miss_cnt = payload.get("missing_bespoke_brief_count")
+                if (isinstance(miss_shots, list) and len(miss_shots) > 0) or (miss_cnt is not None and int(miss_cnt) > 0):
+                    add_p0(
+                        stage_name,
+                        "E_MISSING_BESPOKE_MOTION_BRIEF",
+                        "bespoke_motion_policy.require_line_driven_visual_brief",
+                        "non-empty bespoke_motion_brief on every shot",
+                        miss_shots if isinstance(miss_shots, list) and miss_shots else int(miss_cnt or 0),
+                        "missing or placeholder bespoke_motion_brief detected",
+                    )
 
     if shotlist is not None:
         checks_run.append("shotlist")
@@ -293,6 +441,9 @@ def audit_dna_alignment(
             if expected_lg.get("forbid_code_and_dark_terminal") and s.get("visual_kind") == "terminal_gate":
                 add_drift("director", f"shots.{s.get('shot_id')}.visual_kind", "non-terminal", "terminal_gate", "terminal_gate forbidden by DNA")
                 break
+        if (expected_vis_auth or expected_bespoke) and (shotlist.get("shots") or shotlist.get("asset_gap_list") or shotlist.get("unfulfilled_p0_asset_gaps")):
+            sl_metrics = compute_shotlist_media_metrics(shotlist)
+            audit_media_and_bespoke("director", sl_metrics, shot_count=int(sl_metrics["shot_count"]))
 
     if fx_plan is not None:
         checks_run.append("fx_plan")
@@ -394,6 +545,14 @@ def audit_dna_alignment(
                 add_drift("editing", "layout_grammar.max_zoom_scale", f"<={lim}", obs, f"Gate 3C failed: scale {obs} > DNA max {lim}")
         if expected_lg.get("media_fit_mode") == "contain" and int(g3c.get("object_fit_cover_count", 0)) > 0:
             add_drift("editing", "layout_grammar.media_fit_mode", "contain (0 objectFit:cover)", int(g3c.get("object_fit_cover_count", 0)), "Gate 3C failed: objectFit:cover forbidden under contain mode")
+        if expected_vis_auth or expected_bespoke:
+            rm_src = (
+                source_gates_report.get("real_media_and_variety_gate")
+                if isinstance(source_gates_report.get("real_media_and_variety_gate"), dict)
+                else source_gates_report
+            )
+            sc_val = int(rm_src["shot_count"]) if rm_src.get("shot_count") is not None else None
+            audit_media_and_bespoke("editing", rm_src, shot_count=sc_val)
 
     if vertical_subtitle_spec is not None:
         checks_run.append("vertical_subtitle_spec")
@@ -486,11 +645,18 @@ def audit_dna_alignment(
             "detail": "Provide at least one stage artifact JSON to audit",
         })
 
+    p0_items = [d for d in drifts if d.get("severity") == "P0"]
+    p0_count = len(p0_items)
+    audit_verdict = "REJECT" if p0_count > 0 else ("PASS" if len(drifts) == 0 else "REPAIR_REQUIRED")
+
     report = {
         "ok": len(drifts) == 0,
+        "verdict": audit_verdict,
         "profile_id": prof["profile_id"],
         "checks_run": checks_run,
         "drift_count": len(drifts),
+        "p0_count": p0_count,
+        "p0_codes": sorted({str(d.get("code") or "") for d in p0_items}),
         "drifts": drifts,
     }
     if out_path is not None:
@@ -507,6 +673,7 @@ def evaluate_verdict(
     max_rounds: Optional[int] = None,
     out_path: Optional[Path] = None,
     profile_dir: Optional[Path] = None,
+    dna_audit: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     reviews = scores_payload.get("reviews")
     if not isinstance(reviews, list) or not reviews:
@@ -529,28 +696,59 @@ def evaluate_verdict(
     for idx, rev in enumerate(reviews, start=1):
         rid = str(rev.get("reviewer") or f"reviewer_{idx}")
         sc = float(rev.get("total_score", 0.0))
-        p0 = int(rev.get("p0_count", 0))
+        rev_p0_list = list(rev.get("p0_issues") or [])
+        p0 = max(int(rev.get("p0_count", 0)), len(rev_p0_list))
         totals.append(sc)
         total_p0 += p0
         if sc < eff_min_score or p0 > 0:
             low_reviewers.append({"reviewer": rid, "score": sc, "p0_count": p0})
             for iss in (rev.get("issues") or []):
                 action_items.append(f"[{rid}] {iss}")
+            for p0_iss in rev_p0_list:
+                action_items.append(f"[{rid}][P0] {p0_iss}")
+
+    for p0_top in (scores_payload.get("p0_issues") or []):
+        total_p0 += 1
+        action_items.append(f"[P0] {p0_top}")
+
+    eff_dna_audit = dna_audit if dna_audit is not None else scores_payload.get("dna_audit")
+    if isinstance(eff_dna_audit, dict):
+        audit_p0_drifts = [d for d in (eff_dna_audit.get("drifts") or []) if isinstance(d, dict) and d.get("severity") == "P0"]
+        audit_p0_cnt = max(int(eff_dna_audit.get("p0_count", 0)), len(audit_p0_drifts))
+        total_p0 += audit_p0_cnt
+        for d in audit_p0_drifts:
+            action_items.append(f"[dna_audit][P0][{d.get('code')}] {d.get('detail')}")
 
     avg_score = round(sum(totals) / len(totals), 2)
     min_actual = min(totals)
-    passed = (avg_score >= eff_min_score) and (min_actual >= eff_min_score) and (total_p0 == 0)
+    p0_veto = total_p0 > 0
+    passed = (avg_score >= eff_min_score) and (min_actual >= eff_min_score) and (not p0_veto)
 
-    if passed:
+    if p0_veto:
+        verdict = "REJECT"
+        repair_ticket = {
+            "schema_version": "1.1",
+            "round_num": round_num,
+            "max_rounds": eff_max_rounds,
+            "verdict": verdict,
+            "p0_veto": True,
+            "avg_score": avg_score,
+            "min_score_required": eff_min_score,
+            "total_p0": total_p0,
+            "low_reviewers": low_reviewers,
+            "action_items": action_items or ["P0 gate violation detected; verdict forced to REJECT until all P0 blockers are resolved."],
+        }
+    elif passed:
         verdict = "PASS"
         repair_ticket = None
     elif round_num >= eff_max_rounds:
         verdict = "ESCALATE_TO_OWNER"
         repair_ticket = {
-            "schema_version": "1.0",
+            "schema_version": "1.1",
             "round_num": round_num,
             "max_rounds": eff_max_rounds,
             "verdict": verdict,
+            "p0_veto": False,
             "avg_score": avg_score,
             "min_score_required": eff_min_score,
             "total_p0": total_p0,
@@ -560,10 +758,11 @@ def evaluate_verdict(
     else:
         verdict = "REPAIR_REQUIRED"
         repair_ticket = {
-            "schema_version": "1.0",
+            "schema_version": "1.1",
             "round_num": round_num,
             "max_rounds": eff_max_rounds,
             "verdict": verdict,
+            "p0_veto": False,
             "avg_score": avg_score,
             "min_score_required": eff_min_score,
             "total_p0": total_p0,
@@ -574,6 +773,7 @@ def evaluate_verdict(
     result = {
         "ok": passed,
         "verdict": verdict,
+        "p0_veto": p0_veto,
         "round_num": round_num,
         "max_rounds": eff_max_rounds,
         "min_score_required": eff_min_score,

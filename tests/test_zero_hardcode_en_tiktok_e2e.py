@@ -405,6 +405,35 @@ class TestZeroHardcodeEnTiktokE2E(unittest.TestCase):
             self.assertIn("E_PLATFORM_BRANCH", bad_rep["by_rule"])
             self.assertIn("E_DEPRECATED_SCHEMA_KEY", bad_rep["by_rule"])
 
+    def test_v122_blank_neutral_strict_opt_in_and_schema_bounds(self) -> None:
+        blank_eg = json.loads(
+            (REPO_ROOT / "community-profiles" / "blank-neutral" / "public" / "edit_grammar.json").read_text(encoding="utf-8")
+        )
+        self.assertNotIn("visual_authenticity_policy", blank_eg)
+        self.assertNotIn("bespoke_motion_policy", blank_eg)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            p_bad = _create_minimal_en_tiktok_profile(td / "bad-v122")
+            eg_fp = p_bad / "public" / "edit_grammar.json"
+            eg = json.loads(eg_fp.read_text(encoding="utf-8"))
+            eg["visual_authenticity_policy"] = {
+                "min_real_media_duration_ratio": 1.25,
+                "unknown_flag": True,
+            }
+            eg["bespoke_motion_policy"] = {
+                "max_consecutive_same_medium": 0,
+                "min_distinct_visual_media": 0,
+            }
+            eg_fp.write_text(json.dumps(eg, indent=2), encoding="utf-8")
+            val_bad = validate_profile(p_bad)
+            self.assertFalse(val_bad["ok"])
+            joined = "\n".join(val_bad["errors"])
+            self.assertIn("min_real_media_duration_ratio", joined)
+            self.assertIn("unknown_flag", joined)
+            self.assertIn("max_consecutive_same_medium", joined)
+            self.assertIn("min_distinct_visual_media", joined)
+
 
 if __name__ == "__main__":
     unittest.main()

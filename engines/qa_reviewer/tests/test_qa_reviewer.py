@@ -121,12 +121,31 @@ class TestQAReviewer(unittest.TestCase):
         self.assertIsNone(v_pass["repair_ticket"])
 
         v_repair = evaluate_verdict(
-            {"reviews": [{"reviewer": "r1", "total_score": 86, "p0_count": 1, "issues": ["fix hook"]}]},
+            {"reviews": [{"reviewer": "r1", "total_score": 86, "p0_count": 0, "issues": ["fix hook"]}]},
             round_num=2,
         )
         self.assertFalse(v_repair["ok"])
         self.assertEqual(v_repair["verdict"], "REPAIR_REQUIRED")
+        self.assertFalse(v_repair["p0_veto"])
         self.assertIsNotNone(v_repair["repair_ticket"])
+
+        # Any P0 item MUST force REJECT even with a 99/100 score on any round!
+        v_reject_r1 = evaluate_verdict(
+            {"reviews": [{"reviewer": "r1", "total_score": 99, "p0_count": 1, "issues": ["0 real media"]}]},
+            round_num=1,
+        )
+        self.assertFalse(v_reject_r1["ok"])
+        self.assertEqual(v_reject_r1["verdict"], "REJECT")
+        self.assertTrue(v_reject_r1["p0_veto"])
+        self.assertEqual(v_reject_r1["repair_ticket"]["verdict"], "REJECT")
+
+        v_reject_r3 = evaluate_verdict(
+            {"reviews": [{"reviewer": "r1", "total_score": 97, "p0_count": 1, "issues": ["single text-card monotony"]}]},
+            round_num=3,
+        )
+        self.assertFalse(v_reject_r3["ok"])
+        self.assertEqual(v_reject_r3["verdict"], "REJECT")
+        self.assertTrue(v_reject_r3["p0_veto"])
 
         v_esc = evaluate_verdict(
             {"reviews": [{"reviewer": "r1", "total_score": 88, "p0_count": 0, "issues": ["still flat"]}]},
@@ -193,6 +212,126 @@ class TestQAReviewer(unittest.TestCase):
             vertical_subtitle_spec={"source_mode": "shared_srt_restyle", "safe_bottom_min_pct": 28.0, "safe_right_max_pct": 84.0},
         )
         self.assertTrue(rep_dark["ok"], rep_dark)
+
+    def test_v122_real_media_bespoke_p0_veto_and_blank_neutral_opt_in(self) -> None:
+        blank = REPO_ROOT / "community-profiles" / "blank-neutral"
+
+        # 1. build_rubric exposes visual_authenticity_policy & bespoke_motion_policy + criteria in director & editing
+        rw = build_rubric(self.warm, stage="all")["rubric"]
+        rb = build_rubric(blank, stage="all")["rubric"]
+        self.assertEqual(rw["visual_authenticity_policy"]["min_real_media_duration_ratio"], 0.55)
+        self.assertEqual(rw["bespoke_motion_policy"]["max_saas_text_card_ratio"], 0.2)
+        self.assertEqual(rb["visual_authenticity_policy"], {})
+        self.assertEqual(rb["bespoke_motion_policy"], {})
+        for st in ("director", "editing"):
+            keys = {c["key"] for c in rw["rubrics"][st]["criteria"]}
+            self.assertIn("real_media_evidence_coverage", keys)
+            self.assertIn("visual_medium_diversity_and_bespoke_motion", keys)
+
+        # 2. Zero real media + all SaaS text cards + unfulfilled P0 gap + blank brief -> P0 REJECT on warm-paper
+        bad_shotlist = {
+            "theme": {"polarity": "light", "palette": {"bg": "#FAF7F2"}},
+            "motion_fx_profile": {
+                "fx_family": "editorial_paper_glide",
+                "transition_style": "soft_cross_dissolve",
+                "bgm_energy": "warm_lo_fi",
+            },
+            "narrative_logic": {"reasoning_pattern": "conversational_step_by_step"},
+            "fx_ratio": 0.38,
+            "asset_gap_list": [
+                {"gap_id": "G01", "shot_id": "S01", "priority": "P0", "gap_type": "ai_video_generation", "status": "pending"}
+            ],
+            "shots": [
+                {
+                    "shot_id": f"S0{i}",
+                    "duration_sec": 4.0,
+                    "visual_kind": "motion_card",
+                    "visual_medium": "saas_text_card",
+                    "avatar_role": "none",
+                    "bespoke_motion_brief": "",
+                }
+                for i in range(1, 5)
+            ],
+        }
+        bad_audit = audit_dna_alignment(self.warm, shotlist=bad_shotlist)
+        self.assertFalse(bad_audit["ok"])
+        self.assertEqual(bad_audit["verdict"], "REJECT")
+        self.assertGreaterEqual(bad_audit["p0_count"], 5)
+        p0_codes = {d["code"] for d in bad_audit["drifts"] if d.get("severity") == "P0"}
+        for exp in (
+            "E_MISSING_REQUIRED_REAL_MEDIA",
+            "E_UNFULFILLED_P0_ASSET_GAP",
+            "E_SINGLE_TEMPLATE_MONOTONY",
+            "E_CONSECUTIVE_SAME_MEDIUM",
+            "E_MISSING_BESPOKE_MOTION_BRIEF",
+        ):
+            self.assertIn(exp, p0_codes, f"Missing {exp} in {p0_codes}")
+
+        # 3. Feeding P0 dna_audit into evaluate_verdict forces REJECT even if reviewers scored 98/100 with p0_count=0!
+        high_score_verdict = evaluate_verdict(
+            {"reviews": [{"reviewer": "r1", "total_score": 98, "p0_count": 0}, {"reviewer": "r2", "total_score": 97, "p0_count": 0}]},
+            round_num=1,
+            profile_dir=self.warm,
+            dna_audit=bad_audit,
+        )
+        self.assertFalse(high_score_verdict["ok"])
+        self.assertEqual(high_score_verdict["verdict"], "REJECT")
+        self.assertTrue(high_score_verdict["p0_veto"])
+        self.assertGreaterEqual(high_score_verdict["total_p0"], 5)
+
+        # 4. Also catches P0 violations coming from source_gates_report directly
+        sg_audit = audit_dna_alignment(
+            self.warm,
+            source_gates_report={
+                "real_media_ratio": 0.10,
+                "unfulfilled_p0_asset_gaps": ["G01"],
+                "saas_text_card_ratio": 0.85,
+                "max_single_visual_medium_ratio": 0.85,
+                "distinct_visual_media_count": 1,
+                "max_consecutive_same_medium": 4,
+                "missing_bespoke_brief_shots": ["S01", "S02"],
+            },
+        )
+        self.assertFalse(sg_audit["ok"])
+        self.assertEqual(sg_audit["verdict"], "REJECT")
+        self.assertGreaterEqual(sg_audit["p0_count"], 5)
+
+        # 5. Opt-In by Presence: blank-neutral does NOT trigger P0 checks on the same monotonous payload
+        blank_sl = {
+            "theme": {"polarity": "light", "palette": {"bg": "#FFFFFF"}},
+            "asset_gap_list": bad_shotlist["asset_gap_list"],
+            "shots": bad_shotlist["shots"],
+        }
+        blank_audit = audit_dna_alignment(blank, shotlist=blank_sl)
+        self.assertTrue(blank_audit["ok"], blank_audit)
+        self.assertEqual(blank_audit["verdict"], "PASS")
+        self.assertEqual(blank_audit["p0_count"], 0)
+
+        # 6. Compliant multi-medium real-media shotlist with fulfilled P0 gaps passes cleanly
+        good_shotlist = dict(
+            bad_shotlist,
+            asset_gap_list=[
+                {"gap_id": "G01", "shot_id": "S01", "priority": "P0", "gap_type": "ai_video_generation", "status": "fulfilled", "resolved_path": "s01.mp4"}
+            ],
+            shots=[
+                {"shot_id": "S01", "duration_sec": 4.0, "visual_kind": "motion_card", "visual_medium": "real_ai_video", "avatar_role": "none", "bespoke_motion_brief": "Full-bleed generated video clip"},
+                {"shot_id": "S02", "duration_sec": 4.0, "visual_kind": "before_after", "visual_medium": "real_before_after_media", "avatar_role": "none", "bespoke_motion_brief": "Full-travel real comparison slider"},
+                {"shot_id": "S03", "duration_sec": 4.0, "visual_kind": "screencast", "visual_medium": "real_screencast", "avatar_role": "none", "bespoke_motion_brief": "Live browser tool walkthrough"},
+                {"shot_id": "S04", "duration_sec": 4.0, "visual_kind": "motion_card", "visual_medium": "filmstrip_relay", "avatar_role": "none", "bespoke_motion_brief": "Physical filmstrip last-frame handoff"},
+            ],
+        )
+        good_audit = audit_dna_alignment(self.warm, shotlist=good_shotlist)
+        self.assertTrue(good_audit["ok"], good_audit)
+        self.assertEqual(good_audit["verdict"], "PASS")
+        self.assertEqual(good_audit["p0_count"], 0)
+        good_verdict = evaluate_verdict(
+            {"reviews": [{"reviewer": "r1", "total_score": 95, "p0_count": 0}]},
+            round_num=1,
+            profile_dir=self.warm,
+            dna_audit=good_audit,
+        )
+        self.assertTrue(good_verdict["ok"])
+        self.assertEqual(good_verdict["verdict"], "PASS")
 
 
 if __name__ == "__main__":

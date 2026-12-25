@@ -11,7 +11,12 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from engines.video_director.src.director import build_plan, render_storyboard_html, validate_shotlist
+from engines.video_director.src.director import (
+    build_plan,
+    export_asset_copyboard,
+    render_storyboard_html,
+    validate_shotlist,
+)
 
 
 class TestVideoDirector(unittest.TestCase):
@@ -273,6 +278,154 @@ class TestVideoDirector(unittest.TestCase):
                 "E_TITLE_GRAMMAR_VIOLATION",
             ):
                 self.assertIn(exp, codes, f"Missing {exp} in {codes}")
+
+    def test_v122_real_media_bespoke_gates_copyboard_and_blank_opt_in(self) -> None:
+        warm = REPO_ROOT / "community-profiles" / "tech-warm-paper"
+        blank = REPO_ROOT / "community-profiles" / "blank-neutral"
+
+        # 1. Monotonous 0-real-media all-text-card shotlist with unfulfilled P0 ai_video_generation gap & blank brief -> BLOCKED on warm-paper
+        bad_sl = {
+            "language": "zh-CN",
+            "title": "视觉实证测试",
+            "avatar_policy": {"mode": "none", "max_ratio": 0.0, "fullscreen_open_max_sec": 0.0, "silent_listen_enabled": False},
+            "asset_gap_list": [
+                {
+                    "gap_id": "G01",
+                    "shot_id": "S02",
+                    "priority": "P0",
+                    "gap_type": "ai_video_generation",
+                    "tool_name": "CreatorVideoTool",
+                    "status": "pending",
+                    "target_aspect": "16:9",
+                    "target_duration_sec": 5,
+                    "target_filename": "s02_relay.mp4",
+                    "prompt": "Generate a 5s reference-to-video clip keeping the subject outfit and lighting locked.",
+                }
+            ],
+            "shots": [
+                {
+                    "shot_id": f"S0{i}",
+                    "t_start": float((i - 1) * 4),
+                    "t_end": float(i * 4),
+                    "duration_sec": 4.0,
+                    "visual_kind": "motion_card",
+                    "visual_medium": "mock_ui_demo" if i == 4 else "saas_text_card",
+                    "is_static": False,
+                    "narration_excerpt": f"第 {i} 句讲解画面一致性。",
+                    "viewer_gain": f"要点 {i}",
+                    "avatar_role": "none",
+                    "avatar_sec": 0.0,
+                    "bottom_caption_layers": 1,
+                    "bespoke_motion_brief": "TBD" if i == 1 else "",
+                }
+                for i in range(1, 5)
+            ],
+        }
+        rep_warm = validate_shotlist(bad_sl, profile_dir=warm)
+        self.assertFalse(rep_warm["ok"])
+        self.assertGreaterEqual(rep_warm["p0_count"], 5)
+        w_codes = {e["code"] for e in rep_warm["errors"]}
+        for exp in (
+            "E_MISSING_REQUIRED_REAL_MEDIA",
+            "E_MOCK_UI_AS_REAL_DEMO",
+            "E_UNFULFILLED_P0_ASSET_GAP",
+            "E_SINGLE_TEMPLATE_MONOTONY",
+            "E_CONSECUTIVE_SAME_MEDIUM",
+            "E_MISSING_BESPOKE_MOTION_BRIEF",
+        ):
+            self.assertIn(exp, w_codes, f"Missing {exp} in {w_codes}")
+
+        # 2. Same shotlist on blank-neutral passes Opt-In by Presence (no visual_authenticity_policy / bespoke_motion_policy)
+        rep_blank = validate_shotlist(bad_sl, profile_dir=blank)
+        self.assertTrue(rep_blank["ok"], rep_blank)
+        self.assertEqual(rep_blank["p0_count"], 0)
+
+        # 3. Compliant diverse real-media shotlist with fulfilled P0 ai_video_generation gap -> PASSES warm-paper
+        good_sl = {
+            "language": "zh-CN",
+            "title": "AI 视频角色一致性多介质实测全流程",
+            "avatar_policy": {"mode": "none", "max_ratio": 0.0, "fullscreen_open_max_sec": 0.0, "silent_listen_enabled": False},
+            "asset_gap_list": [
+                {
+                    "gap_id": "G01",
+                    "shot_id": "S01",
+                    "priority": "P0",
+                    "gap_type": "ai_video_generation",
+                    "tool_name": "CreatorVideoTool",
+                    "status": "fulfilled",
+                    "resolved_path": "assets/s01_relay.mp4",
+                    "prompt": "Reference-to-video clip",
+                }
+            ],
+            "shots": [
+                {
+                    "shot_id": "S01", "t_start": 0.0, "t_end": 4.0, "duration_sec": 4.0,
+                    "visual_kind": "motion_card", "visual_medium": "real_ai_video", "is_static": False,
+                    "narration_excerpt": "开场直接播放真实生成的角色一致性视频片段。",
+                    "viewer_gain": "真实结果实证", "avatar_role": "none", "avatar_sec": 0.0,
+                    "bottom_caption_layers": 1,
+                    "bespoke_motion_brief": "满屏直出真实生成视频片段并同步高能节拍切点。",
+                },
+                {
+                    "shot_id": "S02", "t_start": 4.0, "t_end": 8.0, "duration_sec": 4.0,
+                    "visual_kind": "before_after", "visual_medium": "real_before_after_media", "is_static": False,
+                    "narration_excerpt": "左右滑块对照无参考图与三视图定妆后的实测差异。",
+                    "viewer_gain": "直观对比差异", "avatar_role": "none", "avatar_sec": 0.0,
+                    "bottom_caption_layers": 1,
+                    "bespoke_motion_brief": "满行程滑块从失真样例扫过真实定妆生成帧。",
+                },
+                {
+                    "shot_id": "S03", "t_start": 8.0, "t_end": 12.0, "duration_sec": 4.0,
+                    "visual_kind": "screencast", "visual_medium": "real_screencast", "is_static": False,
+                    "narration_excerpt": "真实窗口录屏演示上传锚点图与参数锁定步骤。",
+                    "viewer_gain": "可复现操作步骤", "avatar_role": "none", "avatar_sec": 0.0,
+                    "bottom_caption_layers": 1,
+                    "bespoke_motion_brief": "完整浏览器录屏配合柔和局部聚焦框指示关键控件。",
+                },
+                {
+                    "shot_id": "S04", "t_start": 12.0, "t_end": 16.0, "duration_sec": 4.0,
+                    "visual_kind": "motion_card", "visual_medium": "filmstrip_relay", "is_static": False,
+                    "narration_excerpt": "抽取上一镜尾帧作为下一镜首帧完成长镜头接力。",
+                    "viewer_gain": "理解首尾帧接力原理", "avatar_role": "none", "avatar_sec": 0.0,
+                    "bottom_caption_layers": 1,
+                    "bespoke_motion_brief": "物理胶片条抽出尾帧滑入下一镜首帧槽位。",
+                },
+            ],
+        }
+        rep_good = validate_shotlist(good_sl, profile_dir=warm)
+        self.assertTrue(rep_good["ok"], rep_good)
+        self.assertEqual(rep_good["p0_count"], 0)
+        self.assertGreaterEqual(rep_good["media_authenticity_metrics"]["real_media_ratio"], 0.75)
+
+        # 4. Offline asset-copyboard reads tool_name dynamically from asset_gap_list, zero CDN, bilingual i18n
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            cb_zh = export_asset_copyboard(
+                bad_sl,
+                td / "copyboard_zh.html",
+                out_md=td / "copyboard_zh.md",
+                profile_dir=warm,
+            )
+            self.assertTrue(cb_zh["ok"])
+            self.assertEqual(cb_zh["unfulfilled_p0_count"], 1)
+            self.assertEqual(cb_zh["tools_referenced"], ["CreatorVideoTool"])
+            zh_html = (td / "copyboard_zh.html").read_text(encoding="utf-8")
+            self.assertIn("CreatorVideoTool", zh_html)
+            self.assertIn("创作者一键素材采集看板", zh_html)
+            self.assertIn("一键复制", zh_html)
+            self.assertNotIn("https://", zh_html)
+            self.assertNotIn("http://", zh_html)
+            zh_md = (td / "copyboard_zh.md").read_text(encoding="utf-8")
+            self.assertIn("ai_video_generation", zh_md)
+            self.assertIn("CreatorVideoTool", zh_md)
+
+            en_sl = dict(bad_sl, language="en-US")
+            cb_en = export_asset_copyboard(en_sl, td / "copyboard_en.html", profile_dir=blank)
+            self.assertTrue(cb_en["ok"])
+            en_html = (td / "copyboard_en.html").read_text(encoding="utf-8")
+            self.assertIn("Creator Asset Capture Copyboard", en_html)
+            self.assertIn("Copy Prompt", en_html)
+            self.assertIn("CreatorVideoTool", en_html)
 
 
 if __name__ == "__main__":
