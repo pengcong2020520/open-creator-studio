@@ -31,6 +31,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_plan.add_argument("--cues", default=None, help="Optional director_cues.json from script_style")
     p_plan.add_argument("--mode", default="review", choices=["review", "auto"])
     p_plan.add_argument("--open-mode", default="profile", choices=["profile", "hybrid_restrained", "circle_only", "none"], help="Override avatar opening mode (e.g. circle_only for L4 light mode)")
+    p_plan.add_argument("--title", default=None, help="Optional video title to validate against channel_dna.title_grammar")
+    p_plan.add_argument("--platform", default="bilibili", choices=["bilibili", "xiaohongshu", "douyin", "youtube"])
     p_plan.add_argument("--out-dir", required=True, help="Output directory")
 
     p_val = sub.add_parser("validate", help="Run all 5 executable hard gates on shotlist.json")
@@ -54,6 +56,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 mode=args.mode,
                 open_mode=args.open_mode,
                 out_dir=Path(args.out_dir),
+                title=args.title,
+                platform=args.platform,
             )
             _print_json({
                 "ok": res["ok"],

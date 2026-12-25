@@ -36,6 +36,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_lint.add_argument("--script", required=True, help="Script markdown/text path")
     p_lint.add_argument("--profile", default=None, help="Optional creator profile directory")
     p_lint.add_argument("--platform", default="bilibili", choices=["bilibili", "xiaohongshu", "douyin", "youtube"])
+    p_lint.add_argument("--title", default=None, help="Optional candidate title to validate against title_grammar")
     p_lint.add_argument("--round", dest="round_num", type=int, default=1)
     p_lint.add_argument("--max-rounds", type=int, default=3)
     p_lint.add_argument("--out-ticket", default=None, help="Optional path to save repair_ticket.json")
@@ -69,6 +70,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 platform=args.platform,
                 round_num=args.round_num,
                 max_rounds=args.max_rounds,
+                title=args.title,
             )
             if args.out_ticket:
                 tp = Path(args.out_ticket).resolve()

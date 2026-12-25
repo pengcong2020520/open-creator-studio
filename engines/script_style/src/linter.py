@@ -13,6 +13,26 @@ DEFAULT_CLICHES: Tuple[str, ...] = (
 DEFAULT_PATTERNS: Tuple[Tuple[str, str], ...] = (
     ("not_only_but_also", r"不仅.{1,30}更"),
 )
+TOC_OPENING_RE = re.compile(
+    r"(?:(?:今天|这期|本期|下面)(?:咱们|我们)?(?:过|聊|讲|看)(?:这)?[两三四五六几](?:件事|块|步|个部分|大块)|一块过[两三四五六几]件事)"
+)
+NOT_A_BUT_B_RE = re.compile(r"不是[^，。！？；\n]{1,24}[，,、]?\s*而是")
+MARKETING_SOUP_BRIDGES: Tuple[str, ...] = (
+    "心里就踏实多了",
+    "这样才做得长久",
+    "把底子搭稳以后再往下走",
+    "前面讲完了接下来看真家伙",
+    "干货满满",
+    "建议收藏转发",
+    "听完你就懂了",
+)
+TITLE_CLICKBAIT_PHRASES: Tuple[str, ...] = (
+    "免费开源！一条龙",
+    "一个人太累",
+    "全网最强",
+    "震惊",
+    "建议立刻收藏",
+)
 EXTREME_WORDS: Tuple[str, ...] = ("最好", "最强", "第一", "唯一", "100%", "彻底")
 DEFAULT_AVOID_OPENINGS: Tuple[str, ...] = ("之前我录过一期", "上期回顾", "大家好欢迎来到", "在开始今天的内容之前")
 CLEAN_PLATFORMS = {"xiaohongshu", "douyin"}
@@ -39,6 +59,9 @@ def _load_profile_rules(profile_dir: Optional[Path]) -> Dict[str, Any]:
         "min_particles_per_1k": 4.0,
         "sweet_spot_beat_chars": [45, 78],
         "max_beat_chars": 92,
+        "expression_guardrails": {},
+        "title_grammar": {},
+        "platform_compliance_gates": {},
     }
     if not profile_dir:
         return rules
@@ -71,6 +94,8 @@ def _load_profile_rules(profile_dir: Optional[Path]) -> Dict[str, Any]:
             rules["sweet_spot_beat_chars"] = pacing["sweet_spot_beat_chars"]
         if pacing.get("max_beat_chars"):
             rules["max_beat_chars"] = int(pacing["max_beat_chars"])
+        if isinstance(sd.get("expression_guardrails"), dict):
+            rules["expression_guardrails"] = dict(sd["expression_guardrails"])
 
     ch_fp = pub / "channel_dna.json"
     if ch_fp.exists():
@@ -78,7 +103,77 @@ def _load_profile_rules(profile_dir: Optional[Path]) -> Dict[str, Any]:
         tr = ch.get("title_rules") if isinstance(ch.get("title_rules"), dict) else {}
         if isinstance(tr.get("avoid_words"), list):
             rules["avoid_words"] = [str(w) for w in tr["avoid_words"] if str(w).strip()]
+        if isinstance(ch.get("title_grammar"), dict):
+            rules["title_grammar"] = dict(ch["title_grammar"])
+        if isinstance(ch.get("platform_compliance_gates"), dict):
+            rules["platform_compliance_gates"] = dict(ch["platform_compliance_gates"])
     return rules
+
+
+def lint_title(
+    title: str,
+    profile_dir: Optional[Path] = None,
+    platform: str = "bilibili",
+) -> Dict[str, Any]:
+    """Validate candidate video title against title_grammar and platform_compliance_gates."""
+    rules = _load_profile_rules(profile_dir)
+    tg = rules.get("title_grammar") or {}
+    pcg = rules.get("platform_compliance_gates") or {}
+    plat = platform.lower()
+    clean = title.strip()
+    length = len(clean)
+    findings: List[Dict[str, Any]] = []
+
+    def add(severity: str, code: str, detail: str) -> None:
+        findings.append({"severity": severity, "code": code, "detail": detail})
+
+    if not clean:
+        add("P0", "empty_title", "标题不能为空")
+
+    pcr = tg.get("preferred_char_range")
+    if isinstance(pcr, list) and len(pcr) == 2:
+        if length < int(pcr[0]):
+            add("P1", "title_too_short", f"标题长度 {length} 字 < 建议下限 {pcr[0]} 字")
+        if length > int(pcr[1]):
+            add("P1", "title_over_preferred_range", f"标题长度 {length} 字 > 建议上限 {pcr[1]} 字")
+
+    pmc = tg.get("platform_max_chars")
+    if isinstance(pmc, dict) and plat in pmc:
+        cap = int(pmc[plat])
+        if length > cap:
+            add("P0", "title_exceeds_platform_max", f"{plat} 标题长度 {length} 字 > 平台硬上限 {cap} 字")
+
+    if bool(tg.get("forbid_jargon_list_and_clickbait", False)):
+        for cb in TITLE_CLICKBAIT_PHRASES:
+            if cb in clean:
+                add("P1", "title_clickbait_forbidden", f"标题命中营销号/焦虑腔短语: {cb}")
+        if sum(clean.count(sep) for sep in ("·", "/", "+")) >= 3:
+            add("P1", "title_jargon_list_forbidden", "标题堆砌过多术语分隔清单，请收束为一句话核心大事件")
+
+    for ew in list(EXTREME_WORDS) + rules["avoid_words"]:
+        if ew and ew in clean:
+            add("P0", "title_extreme_word", f"标题命中极限/禁用词: {ew}")
+
+    if plat == "xiaohongshu":
+        if pcg.get("xiaohongshu_forbid_external_urls", True) and URL_RE.search(clean):
+            add("P0", "title_clean_platform_url", "小红书标题禁止出现外链 URL")
+        for term in pcg.get("xiaohongshu_strict_zero_terms") or []:
+            t = str(term).strip()
+            if not t:
+                continue
+            matched = (t.lower() in clean.lower()) if t.isascii() else (t in clean)
+            if matched:
+                add("P0", "title_platform_zero_term", f"小红书标题命中零容忍词: {t}")
+    elif plat in CLEAN_PLATFORMS and URL_RE.search(clean):
+        add("P0", "title_clean_platform_url", f"{plat} 标题禁止出现外链 URL")
+
+    return {
+        "ok": len(findings) == 0,
+        "title": clean,
+        "platform": plat,
+        "length": length,
+        "findings": findings,
+    }
 
 
 def lint_script(
@@ -87,8 +182,11 @@ def lint_script(
     platform: str = "bilibili",
     round_num: int = 1,
     max_rounds: int = 3,
+    title: Optional[str] = None,
 ) -> Dict[str, Any]:
     rules = _load_profile_rules(profile_dir)
+    eg_rules = rules.get("expression_guardrails") or {}
+    pcg = rules.get("platform_compliance_gates") or {}
     lines = script_text.splitlines()
     findings: List[Dict[str, Any]] = []
     plat = platform.lower()
@@ -133,6 +231,18 @@ def lint_script(
                 if opener in spoken:
                     add("P0", "slow_cold_open", lineno, f"开头命中慢热套话: {opener}", "0 秒直给结果、反差或真实痛点")
 
+        # v1.2 expression_guardrails (DNA-driven)
+        if non_empty_checked <= 3 and bool(eg_rules.get("forbid_table_of_contents_opening", False)):
+            if TOC_OPENING_RE.search(spoken):
+                add("P1", "toc_opening_forbidden", lineno, "开场命中目录提纲报幕腔", "删除提纲报幕，直接抛出核心场景或问题")
+        if bool(eg_rules.get("forbid_empty_not_a_but_b_parallelism", False)):
+            if NOT_A_BUT_B_RE.search(spoken):
+                add("P1", "empty_not_a_but_b", lineno, "命中空洞「不是……而是……」AI 排比句式", "改为直白具体事实陈述")
+        if bool(eg_rules.get("forbid_marketing_soup_and_host_bridges", False)):
+            for bridge in MARKETING_SOUP_BRIDGES:
+                if bridge in spoken:
+                    add("P1", "marketing_soup_or_host_bridge", lineno, f"命中营销鸡汤/主持人过场: {bridge}", f"删去或改写为自然口语过渡，替代 '{bridge}'")
+
         # Clichés & AI patterns
         for cliché in rules["banned_cliches"]:
             if cliché and cliché in spoken:
@@ -147,8 +257,18 @@ def lint_script(
             if ew and ew in spoken:
                 add("P0", "extreme_or_avoid_word", lineno, f"命中极限/禁用词: {ew}", f"替换为中性客观描述，移除 '{ew}'")
 
-        # Clean-platform external URL guard
-        if plat in CLEAN_PLATFORMS and URL_RE.search(spoken):
+        # Clean-platform external URL & strict zero-term guards
+        if plat == "xiaohongshu":
+            if pcg.get("xiaohongshu_forbid_external_urls", True) and URL_RE.search(spoken):
+                add("P0", "clean_platform_url", lineno, f"洁净平台 {plat} 稿件包含外链 URL", "移除 https:// 或 http:// 外链")
+            for zt in pcg.get("xiaohongshu_strict_zero_terms") or []:
+                t = str(zt).strip()
+                if not t or t in EXTREME_WORDS:
+                    continue
+                matched = (t.lower() in spoken.lower()) if t.isascii() else (t in spoken)
+                if matched:
+                    add("P0", "platform_strict_zero_term", lineno, f"小红书命中零容忍词: {t}", f"移除或替换为洁净平台合规表达，去掉 '{t}'")
+        elif plat in CLEAN_PLATFORMS and URL_RE.search(spoken):
             add("P0", "clean_platform_url", lineno, f"洁净平台 {plat} 稿件包含外链 URL", "移除 https:// 或 http:// 外链")
 
         # Beat max length check (for single spoken paragraphs)
@@ -191,6 +311,12 @@ def lint_script(
                 "参考 retrieve 召回片段补充自然连接与个人表达习惯",
             )
 
+    title_report: Optional[Dict[str, Any]] = None
+    if title is not None:
+        title_report = lint_title(title, profile_dir=profile_dir, platform=plat)
+        for tf in title_report["findings"]:
+            add(tf["severity"], tf["code"], 0, tf["detail"], "按 title_grammar 与平台规范调整标题")
+
     p0_count = sum(1 for f in findings if f["severity"] == "P0")
     p1_count = sum(1 for f in findings if f["severity"] == "P1")
     passed = (p0_count == 0 and p1_count == 0)
@@ -209,7 +335,7 @@ def lint_script(
         ],
     }
 
-    return {
+    out_result: Dict[str, Any] = {
         "ok": passed,
         "platform": plat,
         "spoken_chars": char_count,
@@ -221,3 +347,6 @@ def lint_script(
         "findings": findings,
         "repair_ticket": repair_ticket,
     }
+    if title_report is not None:
+        out_result["title_report"] = title_report
+    return out_result

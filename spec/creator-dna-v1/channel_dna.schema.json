@@ -127,6 +127,49 @@
           "items": { "type": "number", "minimum": 0.0, "maximum": 0.5 }
         }
       }
+    },
+    "title_grammar": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "benchmark_examples": {
+          "type": "array",
+          "maxItems": 12,
+          "items": { "type": "string", "minLength": 1, "maxLength": 80 }
+        },
+        "tone": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "preferred_char_range": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "integer", "minimum": 4, "maximum": 60 }
+        },
+        "platform_max_chars": {
+          "type": "object",
+          "additionalProperties": { "type": "integer", "minimum": 8, "maximum": 120 }
+        },
+        "forbid_jargon_list_and_clickbait": { "type": "boolean" },
+        "complement_cover_with_capabilities": { "type": "boolean" }
+      }
+    },
+    "platform_compliance_gates": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "xiaohongshu_forbid_external_urls": { "type": "boolean" },
+        "xiaohongshu_strict_zero_terms": {
+          "type": "array",
+          "maxItems": 60,
+          "items": { "type": "string", "minLength": 1, "maxLength": 40 }
+        },
+        "xiaohongshu_require_dedicated_sanitized_assets": { "type": "boolean" },
+        "douyin_highlight_duration_sec": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "integer", "minimum": 15, "maximum": 1800 }
+        }
+      }
     }
   }
 }

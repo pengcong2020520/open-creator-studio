@@ -10,6 +10,7 @@ from typing import List, Optional
 
 from .editing import (
     audit_cover,
+    audit_source_visual_gates,
     build_fx_plan,
     build_master_plan,
     build_theme_tokens,
@@ -77,6 +78,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_cov = sub.add_parser("cover-audit", help="Validate cover spec against contrast/face/keyword/compliance gates")
     p_cov.add_argument("--spec", required=True, help="Cover spec JSON path")
     p_cov.add_argument("--profile", required=True, help="Creator profile directory")
+
+    p_sg = sub.add_parser("audit-source-gates", help="Run DNA-driven Gate 3B (left stripe) & Gate 3C (max zoom/contain) on TSX/CSS sources")
+    p_sg.add_argument("--source-dir", required=True, help="Source directory to scan")
+    p_sg.add_argument("--profile", required=True, help="Creator profile directory")
+    p_sg.add_argument("--out", default=None, help="Optional JSON report path")
 
     p_mp = sub.add_parser("master-plan", help="Emit deterministic dual-version ffmpeg master & 24MB QA frame plan")
     p_mp.add_argument("--profile", required=True, help="Creator profile directory")
@@ -167,6 +173,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.command == "cover-audit":
             spec = json.loads(Path(args.spec).read_text(encoding="utf-8"))
             res = audit_cover(spec, Path(args.profile))
+            _print_json(res)
+            return 0 if res["ok"] else 1
+
+        if args.command == "audit-source-gates":
+            res = audit_source_visual_gates(Path(args.source_dir), profile_dir=Path(args.profile))
+            if args.out:
+                out_fp = Path(args.out).resolve()
+                out_fp.parent.mkdir(parents=True, exist_ok=True)
+                out_fp.write_text(json.dumps(res, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             _print_json(res)
             return 0 if res["ok"] else 1
 

@@ -65,6 +65,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_ov.add_argument("--canvas-w", type=int, default=1920)
     p_ov.add_argument("--canvas-h", type=int, default=1080)
     p_ov.add_argument("--diameter-px", type=int, default=252)
+    p_ov.add_argument("--profile", default=None, help="Optional creator profile directory to enforce avatar_crop_policy")
+    p_ov.add_argument("--src-w", type=int, default=None, help="Source avatar clip width for 1:1 square crop")
+    p_ov.add_argument("--src-h", type=int, default=None, help="Source avatar clip height for 1:1 square crop")
+    p_ov.add_argument("--start-sec", type=float, default=0.0, help="Timeline start offset in seconds (enforces alphamerge at t=0 before setpts)")
     p_ov.add_argument("--dry-run", action="store_true", help="Emit command & filter graph without checking disk files")
 
     sub.add_parser("test", help="Run digital_human unit tests")
@@ -128,6 +132,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                 canvas_h=args.canvas_h,
                 diameter_px=args.diameter_px,
                 dry_run=bool(args.dry_run),
+                profile_dir=Path(args.profile) if args.profile else None,
+                src_w=args.src_w,
+                src_h=args.src_h,
+                start_sec=args.start_sec,
             )
             _print_json(res)
             return 0

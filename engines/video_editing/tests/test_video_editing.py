@@ -14,6 +14,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from engines.video_editing.src.editing import (
     audit_cover,
+    audit_source_visual_gates,
     build_master_plan,
     build_theme_tokens,
     package_delivery,
@@ -149,6 +150,96 @@ class TestVideoEditing(unittest.TestCase):
             xhs2 = Path(pkg2["publish_copy_path"]).read_text(encoding="utf-8").split("## xiaohongshu")[1].split("## ")[0]
             self.assertNotIn("仓库地址", xhs2)
             self.assertNotIn("https://", xhs2)
+
+    def test_v12_theme_tokens_source_gates_cover_policy_and_douyin_recipe(self) -> None:
+        warm = REPO_ROOT / "community-profiles" / "tech-warm-paper"
+        dark = REPO_ROOT / "community-profiles" / "geek-dark-minimal"
+
+        # 1. theme-tokens emits v1.2 card_surface_style, layout_grammar, vertical_subtitle_policy, audio_playback_distinction
+        tw = build_theme_tokens(warm)
+        td_tok = build_theme_tokens(dark)
+        self.assertEqual(tw["tokens"]["card_surface_style"]["design_language"], "mac_minimal_solid_block")
+        self.assertEqual(td_tok["tokens"]["card_surface_style"]["design_language"], "dark_neon_frame")
+        self.assertAlmostEqual(tw["tokens"]["layout_grammar"]["max_zoom_scale"], 1.15)
+        self.assertAlmostEqual(td_tok["tokens"]["layout_grammar"]["max_zoom_scale"], 1.35)
+        self.assertEqual(tw["tokens"]["vertical_subtitle_policy"]["font_size_px"], 54)
+        self.assertIn("--ocs-card-language", tw["css"])
+        self.assertIn("--ocs-max-zoom-scale", tw["css"])
+
+        # 2. audit_source_visual_gates is DNA-driven: same TSX with borderLeft + zoom 1.25 FAILS warm-paper, PASSES geek-dark
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            src.mkdir()
+            (src / "Card.tsx").write_text(
+                "export const Card = () => <div style={{ borderLeft: '4px solid #38BDF8', transform: 'scale(1.25)' }} />;\n",
+                encoding="utf-8",
+            )
+            res_w = audit_source_visual_gates(src, profile_dir=warm)
+            self.assertFalse(res_w["ok"])
+            self.assertFalse(res_w["gate_3b"]["passed"])
+            self.assertEqual(res_w["gate_3b"]["code"], "E_LEFT_STRIPE_CARD_FOUND")
+            self.assertFalse(res_w["gate_3c"]["passed"])
+            self.assertEqual(res_w["gate_3c"]["code"], "E_ZOOM_OVER_LIMIT")
+
+            res_d = audit_source_visual_gates(src, profile_dir=dark)
+            self.assertTrue(res_d["ok"], res_d)
+            self.assertFalse(res_d["gate_3b"]["enforced"])
+            self.assertTrue(res_d["gate_3c"]["passed"])
+
+            # Slider & objectFit: cover violation on warm-paper
+            (src / "Slider.tsx").write_text(
+                "export const BeforeAfterSlider = () => { const sliderMinPct = 15; const centerGutterPx = 32; return <img style={{ objectFit: 'cover' }} />; };\n",
+                encoding="utf-8",
+            )
+            res_s = audit_source_visual_gates(src, profile_dir=warm)
+            self.assertFalse(res_s["slider_gate"]["passed"])
+            self.assertEqual(res_s["gate_3c"]["object_fit_cover_count"], 1)
+
+            # 3. cover_policy checks forbid_owner_face, forbid_wireframe_and_crosshair, max_headline_chars, max_text_layers
+            cov_bad = audit_cover(
+                {
+                    "headline": "AI 自动化工作流超长标题超过十二个字",
+                    "subject_area_ratio": 0.55,
+                    "has_owner_face": True,
+                    "has_wireframe": True,
+                    "text_layers": 5,
+                    "contrast_ratio_160px": 7.0,
+                },
+                warm,
+            )
+            self.assertFalse(cov_bad["ok"])
+            codes = {e["code"] for e in cov_bad["errors"]}
+            for exp in (
+                "E_COVER_OWNER_FACE_FORBIDDEN",
+                "E_COVER_WIREFRAME_FORBIDDEN",
+                "E_COVER_HEADLINE_TOO_LONG",
+                "E_COVER_TOO_MANY_TEXT_LAYERS",
+            ):
+                self.assertIn(exp, codes)
+
+            # Virtual avatar allowed when virtual_avatar_when_concept_needed=true on warm-paper
+            cov_virt = audit_cover(
+                {
+                    "headline": "AI 工作流实测",
+                    "subject_area_ratio": 0.55,
+                    "has_face": True,
+                    "is_virtual_avatar": True,
+                    "text_layers": 3,
+                    "contrast_ratio_160px": 7.0,
+                },
+                warm,
+            )
+            self.assertTrue(cov_virt["ok"], cov_virt)
+
+            # 4. Douyin 9:16 master plan emits dedicated nosub subtitle + endcard recipe
+            mp_dy = build_master_plan(warm, Path(tmp) / "base.mp4", Path(tmp) / "v.wav", None, Path(tmp) / "dy", platform="douyin")["plan"]
+            vr = mp_dy["vertical_9x16_recipe"]
+            self.assertIsNotNone(vr)
+            self.assertTrue(vr["requires_nosub_master"])
+            self.assertEqual(vr["subtitle_font_size_px"], 54)
+            self.assertAlmostEqual(vr["safe_bottom_min_pct"], 33.0)
+            self.assertAlmostEqual(vr["endcard_hold_sec"], 3.2)
+            self.assertAlmostEqual(vr["endcard_bgm_fadeout_sec"], 2.2)
 
 
 if __name__ == "__main__":

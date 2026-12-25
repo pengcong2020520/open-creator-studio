@@ -48,5 +48,33 @@
     "optimal_duration_sec": [300, 540],
     "effective_fx_density_range": [0.65, 0.9],
     "effective_avatar_ratio_range": [0.0, 0.0]
+  },
+  "title_grammar": {
+    "benchmark_examples": [
+      "3款模型延迟吞吐实测：真实成本差4倍"
+    ],
+    "tone": "objective_benchmark_data_first",
+    "preferred_char_range": [12, 26],
+    "platform_max_chars": {
+      "bilibili": 32,
+      "youtube": 60,
+      "douyin": 28
+    },
+    "forbid_jargon_list_and_clickbait": false,
+    "complement_cover_with_capabilities": false
+  },
+  "platform_compliance_gates": {
+    "xiaohongshu_forbid_external_urls": true,
+    "xiaohongshu_strict_zero_terms": [
+      "github",
+      "关注我",
+      "网盘",
+      "100%",
+      "最好",
+      "最强",
+      "唯一"
+    ],
+    "xiaohongshu_require_dedicated_sanitized_assets": false,
+    "douyin_highlight_duration_sec": [120, 180]
   }
 }

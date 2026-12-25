@@ -11,10 +11,10 @@ description: 基于 v2.3 实证标准的克制出镜数字人 Skill（~10% 配�
 
 | 子命令 | 核心作用 |
 | --- | --- |
-| `plan` | 按 `edit_grammar.avatar_policy` 规划 ~10% 克制出镜（`none` 模式拦截任何出镜；`hybrid_restrained` 锁 `full_open <= 3.5s` 与 `87f` 补零），输出 `avatar_plan.json` |
+| `plan` | 按 `edit_grammar.avatar_policy` 与 `avatar_crop_policy` 规划 ~10% 克制出镜（`none` 模式拦截任何出镜；`hybrid_restrained` 锁 `full_open <= 3.5s` 与 `87f` 补零），输出 `avatar_plan.json` |
 | `pack` | 产出 0 权重 `remote/` 四件套与 AST 全检通过的 Google Drive 持久化 Colab Notebook（`finally` 刷盘退卡，0 `files.download(`） |
-| `verify` | 执行 6 道硬门禁（音频 SHA/时长、`iod/252 ∈ [0.16, 0.21]`、停顿 MAR `<=0.12`、0 泄露、AV 同步 0 帧、分辨率/帧率）并生成 3 轮熔断 `repair_feedback.json` |
-| `compose-overlay` | 生成确定性 `ffmpeg` 等比圆窗叠层命令与滤镜图（支持 `--dry-run`，非 1080p 自动等比钳制，`0.24s` 利落淡出） |
+| `verify` | 执行 6 道硬门禁（音频 SHA/时长、`iod/252 ∈ [0.16, 0.21]`、停顿 MAR `<=0.12`、0 泄露、AV 同步 0 帧、分辨率/帧率）及可选 1:1 裁切零变形 / `loudnorm_before_silence_gate` 校验，生成 3 轮熔断 `repair_feedback.json` |
+| `compose-overlay` | 生成确定性 `ffmpeg` 圆窗叠层命令与滤镜图（按 `avatar_crop_policy` 强制非 1:1 源片人脸居中 1:1 正方裁切、`aspect_distortion` 断言、`alphamerge` 在 `t=0` 先于 `setpts` 执行与 `0.24s` 利落淡出） |
 | `test` | 运行 `digital_human` 回归单元测试 |
 
 ## 标准执行流程

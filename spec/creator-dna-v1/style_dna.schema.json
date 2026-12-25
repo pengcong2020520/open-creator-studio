@@ -154,6 +154,22 @@
           "adopted_at": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" }
         }
       }
+    },
+    "expression_guardrails": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "forbid_table_of_contents_opening": { "type": "boolean" },
+        "forbid_empty_not_a_but_b_parallelism": { "type": "boolean" },
+        "forbid_marketing_soup_and_host_bridges": { "type": "boolean" },
+        "forbid_internal_engineering_jargon_in_speech": { "type": "boolean" },
+        "closing_credits_policy": {
+          "type": "string",
+          "enum": ["light_acknowledgement_platform_aware", "full_links", "none"]
+        },
+        "sentence_break_pause_min_ms": { "type": "integer", "minimum": 80, "maximum": 600 },
+        "surgical_beat_reroll_lock_sha256": { "type": "boolean" }
+      }
     }
   }
 }

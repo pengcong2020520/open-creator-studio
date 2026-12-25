@@ -67,7 +67,43 @@ def _load_profile(profile_dir: Path) -> Dict[str, Any]:
     eg = json.loads((pub / "edit_grammar.json").read_text(encoding="utf-8"))
     sd = json.loads((pub / "style_dna.json").read_text(encoding="utf-8"))
     prof = json.loads((pub / "profile.json").read_text(encoding="utf-8"))
-    return {"profile": prof, "brand_visual": bv, "edit_grammar": eg, "style_dna": sd}
+    ch_fp = pub / "channel_dna.json"
+    ch = json.loads(ch_fp.read_text(encoding="utf-8")) if ch_fp.exists() else {}
+    return {"profile": prof, "brand_visual": bv, "edit_grammar": eg, "style_dna": sd, "channel_dna": ch}
+
+
+LOOP_KEYWORDS: Tuple[str, ...] = ("自循环", "闭环", "飞轮", "反哺", "双循环", "内循环", "外循环")
+
+
+def validate_title_against_grammar(
+    title: str,
+    channel_dna: Dict[str, Any],
+    platform: str = "bilibili",
+) -> Dict[str, Any]:
+    """Check candidate title against channel_dna.title_grammar (when configured)."""
+    tg = channel_dna.get("title_grammar") if isinstance(channel_dna.get("title_grammar"), dict) else {}
+    clean = title.strip()
+    length = len(clean)
+    issues: List[str] = []
+    if tg:
+        pcr = tg.get("preferred_char_range")
+        if isinstance(pcr, list) and len(pcr) == 2:
+            if length < int(pcr[0]):
+                issues.append(f"title length {length} < preferred_char_range[0] {pcr[0]}")
+            if length > int(pcr[1]):
+                issues.append(f"title length {length} > preferred_char_range[1] {pcr[1]}")
+        pmc = tg.get("platform_max_chars")
+        if isinstance(pmc, dict) and platform in pmc:
+            cap = int(pmc[platform])
+            if length > cap:
+                issues.append(f"title length {length} > platform_max_chars[{platform}] {cap}")
+    return {
+        "ok": len(issues) == 0,
+        "title": clean,
+        "platform": platform,
+        "length": length,
+        "issues": issues,
+    }
 
 
 DEFAULT_MOTION_FX: Dict[str, Any] = {
@@ -118,7 +154,14 @@ def _infer_fx_tag(idx: int, total: int, line: str, vkind: str) -> str:
     return "step"
 
 
-def _choose_visual_kind(idx: int, total: int, line: str, has_pause_play: bool, avatar_mode: str) -> str:
+def _choose_visual_kind(
+    idx: int,
+    total: int,
+    line: str,
+    has_pause_play: bool,
+    avatar_mode: str,
+    forbid_code_and_dark_terminal: bool = False,
+) -> str:
     if has_pause_play:
         return "audio_wave_stage"
     if idx == 0:
@@ -126,7 +169,7 @@ def _choose_visual_kind(idx: int, total: int, line: str, has_pause_play: bool, a
     if idx == total - 1:
         return "outro_card"
     if any(k in line for k in ("终端", "门禁", "测试", "命令", "CLI", "脚本")):
-        return "terminal_gate"
+        return "screencast" if forbid_code_and_dark_terminal else "terminal_gate"
     if any(k in line for k in ("对比", "之前", "之后", "差异", "效果")):
         return "before_after"
     if any(k in line for k in ("网页", "文档", "页面", "实测")):
@@ -144,6 +187,8 @@ def build_plan(
     mode: str = "review",
     open_mode: str = "profile",
     out_dir: Optional[Path] = None,
+    title: Optional[str] = None,
+    platform: str = "bilibili",
 ) -> Dict[str, Any]:
     if mode not in {"review", "auto"}:
         raise ValueError(f"Unsupported director mode: {mode} (use review or auto)")
@@ -155,10 +200,25 @@ def build_plan(
     eg = ctx["edit_grammar"]
     sd = ctx["style_dna"]
     prof = ctx["profile"]
+    ch = ctx.get("channel_dna") or {}
 
     ap = dict(eg["avatar_policy"])
     motion_fx = _resolve_motion_fx(eg)
     narrative_logic = dict(sd.get("narrative_logic") or {})
+    layout_grammar = dict(eg.get("layout_grammar") or {})
+    card_surface_style = dict(bv.get("card_surface_style") or {})
+    forbid_code_terminal = bool(layout_grammar.get("forbid_code_and_dark_terminal", False))
+    split_enabled = bool(layout_grammar.get("split_theory_demo_enabled", False))
+    split_ratios = [
+        float(layout_grammar.get("split_left_ratio", 0.35)),
+        float(layout_grammar.get("split_right_ratio", 0.65)),
+    ]
+    max_zoom_scale = float(layout_grammar.get("max_zoom_scale", 1.15))
+    media_fit_mode = str(layout_grammar.get("media_fit_mode", "contain"))
+    require_flywheel = bool(layout_grammar.get("require_circular_flywheel_for_loop", False))
+    hud_enabled = bool(layout_grammar.get("skill_scope_hud_enabled", False))
+    max_chars_per_card = int(card_surface_style.get("max_chars_per_card", 32))
+    card_design_lang = str(card_surface_style.get("design_language", "mac_minimal_solid_block"))
     fx_target_ratio = float(motion_fx["fx_density_ratio"])
     fx_tag_map = dict(motion_fx.get("cue_tag_map") or {})
     profile_avatar_mode = str(ap["mode"])
@@ -275,7 +335,10 @@ def build_plan(
     scored_fx_priority: List[Tuple[int, int]] = []
     for idx, raw_line in enumerate(raw_lines):
         clean_line = _CUE_RE.sub("", raw_line).strip()
-        vkind_est = _choose_visual_kind(idx, total_lines, clean_line, "PAUSE_CLICK_PLAY" in raw_line, avatar_mode)
+        vkind_est = _choose_visual_kind(
+            idx, total_lines, clean_line, "PAUSE_CLICK_PLAY" in raw_line, avatar_mode,
+            forbid_code_and_dark_terminal=forbid_code_terminal,
+        )
         tag = _infer_fx_tag(idx, total_lines, clean_line, vkind_est)
         prio = {"hook": 100, "contrast": 80, "metric": 75, "warning": 70, "walkthrough": 65, "summary": 60, "step": 30}.get(tag, 20)
         scored_fx_priority.append((-prio, idx))
@@ -291,7 +354,10 @@ def build_plan(
         t_end = round(cursor + dur, 3)
         cursor = t_end
 
-        vkind = _choose_visual_kind(idx, total_lines, clean_line, has_pause_play, avatar_mode)
+        vkind = _choose_visual_kind(
+            idx, total_lines, clean_line, has_pause_play, avatar_mode,
+            forbid_code_and_dark_terminal=forbid_code_terminal,
+        )
         phase = "hook" if idx == 0 else ("outro" if idx == total_lines - 1 else "body")
         fx_tag = _infer_fx_tag(idx, total_lines, clean_line, vkind)
         fx_on = (idx in fx_enabled_indices) or has_pause_play
@@ -309,7 +375,9 @@ def build_plan(
         if vkind == "avatar_full_open" and shot_avatar_role != "full_open":
             vkind = "motion_card"
 
-        shots.append({
+        is_demo_shot = vkind in {"screencast", "pagecam_evidence"}
+        is_loop_beat = any(kw in clean_line for kw in LOOP_KEYWORDS)
+        shot_entry: Dict[str, Any] = {
             "shot_id": f"S{len(shots) + 1:02d}",
             "phase": phase,
             "t_start": t_start,
@@ -331,19 +399,35 @@ def build_plan(
             "highlight_style": motion_fx["highlight_style"] if fx_on else "none",
             "transition": motion_fx["transition_style"],
             "bgm_energy": motion_fx["bgm_energy"],
-        })
+            "layout_mode": "split_theory_demo" if (split_enabled and is_demo_shot) else "full_frame",
+            "media_fit_mode": media_fit_mode,
+            "max_zoom_scale": max_zoom_scale,
+            "card_max_chars": max_chars_per_card,
+            "card_design_language": card_design_lang,
+        }
+        if split_enabled and is_demo_shot:
+            shot_entry["split_ratios"] = list(split_ratios)
+        if is_loop_beat and require_flywheel:
+            shot_entry["loop_visual_hint"] = "circular_flywheel"
+        if hud_enabled:
+            shot_entry["skill_scope_hud"] = _resolve_skill_label(shot_entry, idx, total_lines)
+        shots.append(shot_entry)
         _emit_standalone_inserts(idx + 1)
 
     fx_enabled_count = sum(1 for s in shots if s.get("fx_enabled"))
     actual_fx_ratio = round(fx_enabled_count / max(1, len(shots)), 3)
 
-    shotlist = {
+    title_check = validate_title_against_grammar(title, ch, platform=platform) if title else None
+
+    shotlist: Dict[str, Any] = {
         "schema_version": "1.0",
-        "director_version": "2.3",
+        "director_version": "2.4",
         "mode": mode,
         "profile_id": prof["profile_id"],
         "narrative_logic": narrative_logic,
         "motion_fx_profile": motion_fx,
+        "layout_grammar": layout_grammar,
+        "card_surface_style": card_surface_style,
         "fx_ratio": actual_fx_ratio,
         "theme": {
             "theme_name": bv["theme_name"],
@@ -357,6 +441,10 @@ def build_plan(
         "shot_count": len(shots),
         "shots": shots,
     }
+    if title:
+        shotlist["title"] = title
+        shotlist["platform"] = platform
+        shotlist["title_check"] = title_check
 
     report = validate_shotlist(shotlist, profile_dir=profile_dir)
     treatment_lines = [
@@ -396,6 +484,9 @@ def validate_shotlist(shotlist: Dict[str, Any], profile_dir: Optional[Path] = No
 
     eg_rhythm = {"max_static_hold_sec": 6.0, "max_still_ratio": 0.15}
     ap_rule = shotlist.get("avatar_policy") or {"mode": "none", "max_ratio": 0.0, "fullscreen_open_max_sec": 0.0, "silent_listen_enabled": False}
+    lg_rule = dict(shotlist.get("layout_grammar") or {})
+    card_rule = dict(shotlist.get("card_surface_style") or {})
+    ch_doc: Dict[str, Any] = {}
     if profile_dir is not None:
         pub = _resolve_public_dir(profile_dir)
         eg_fp = pub / "edit_grammar.json"
@@ -403,6 +494,16 @@ def validate_shotlist(shotlist: Dict[str, Any], profile_dir: Optional[Path] = No
             eg = json.loads(eg_fp.read_text(encoding="utf-8"))
             eg_rhythm = dict(eg.get("shot_rhythm") or eg_rhythm)
             ap_rule = dict(eg.get("avatar_policy") or ap_rule)
+            if isinstance(eg.get("layout_grammar"), dict):
+                lg_rule = dict(eg["layout_grammar"])
+        bv_fp = pub / "brand_visual.json"
+        if bv_fp.exists():
+            bv = json.loads(bv_fp.read_text(encoding="utf-8"))
+            if isinstance(bv.get("card_surface_style"), dict):
+                card_rule = dict(bv["card_surface_style"])
+        ch_fp = pub / "channel_dna.json"
+        if ch_fp.exists():
+            ch_doc = json.loads(ch_fp.read_text(encoding="utf-8"))
 
     def fail(gate: str, code: str, detail: str) -> None:
         errors.append({"gate": gate, "code": code, "detail": detail})
@@ -463,13 +564,31 @@ def validate_shotlist(shotlist: Dict[str, Any], profile_dir: Optional[Path] = No
             fail("avatar_budget", "E_SILENT_LISTEN_DISABLED", f"{sid}: silent_listen is disabled by edit_grammar")
         avatar_dur += a_sec
 
-        # Gate 5: Relevance & single bottom caption
+        # Gate 5: Relevance & single bottom caption + v1.2 DNA layout/card/loop guards
         if not str(s.get("viewer_gain") or "").strip():
             fail("relevance_single_caption", "E_MISSING_VIEWER_GAIN", f"{sid}: viewer_gain must be non-empty")
         if s.get("is_decorative_waveform") and vkind != "audio_wave_stage":
             fail("relevance_single_caption", "E_DECORATIVE_WAVEFORM_FILLER", f"{sid}: unrelated decorative waveform disallowed")
         if int(s.get("bottom_caption_layers", 1)) > 1:
             fail("relevance_single_caption", "E_DOUBLE_BOTTOM_CAPTION", f"{sid}: bottom_caption_layers > 1 disallowed")
+
+        if lg_rule:
+            if lg_rule.get("forbid_code_and_dark_terminal") and vkind == "terminal_gate":
+                fail("relevance_single_caption", "E_TERMINAL_FORBIDDEN_BY_DNA", f"{sid}: terminal_gate disallowed when forbid_code_and_dark_terminal=true")
+            if s.get("zoom_scale") is not None and lg_rule.get("max_zoom_scale") is not None:
+                if float(s["zoom_scale"]) > float(lg_rule["max_zoom_scale"]) + 1e-9:
+                    fail("anti_static_rhythm", "E_ZOOM_SCALE_EXCEEDED", f"{sid}: zoom_scale={s['zoom_scale']} > DNA max {lg_rule['max_zoom_scale']}")
+            if lg_rule.get("require_circular_flywheel_for_loop") and s.get("loop_visual_hint") == "static_linear":
+                fail("relevance_single_caption", "E_LOOP_REQUIRES_FLYWHEEL", f"{sid}: loop beat must use circular_flywheel, not static_linear")
+        if card_rule.get("max_chars_per_card") is not None and s.get("card_text"):
+            ct_len = len(str(s["card_text"]).strip())
+            if ct_len > int(card_rule["max_chars_per_card"]):
+                fail("relevance_single_caption", "E_CARD_TEXT_TOO_DENSE", f"{sid}: card_text length {ct_len} > max_chars_per_card {card_rule['max_chars_per_card']}")
+
+    if shotlist.get("title") and ch_doc:
+        tc = validate_title_against_grammar(str(shotlist["title"]), ch_doc, platform=str(shotlist.get("platform") or "bilibili"))
+        for iss in tc["issues"]:
+            fail("relevance_single_caption", "E_TITLE_GRAMMAR_VIOLATION", iss)
 
     if total_dur > 0:
         still_ratio = static_dur / total_dur

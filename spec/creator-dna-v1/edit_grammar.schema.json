@@ -126,6 +126,62 @@
           "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 64 }
         }
       }
+    },
+    "layout_grammar": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "split_theory_demo_enabled": { "type": "boolean" },
+        "split_left_ratio": { "type": "number", "minimum": 0.15, "maximum": 0.7 },
+        "split_right_ratio": { "type": "number", "minimum": 0.3, "maximum": 0.85 },
+        "media_fit_mode": { "type": "string", "enum": ["contain", "fit"] },
+        "max_zoom_scale": { "type": "number", "minimum": 1.0, "maximum": 2.0 },
+        "forbid_code_and_dark_terminal": { "type": "boolean" },
+        "require_circular_flywheel_for_loop": { "type": "boolean" },
+        "skill_scope_hud_enabled": { "type": "boolean" },
+        "slider_full_travel_pct": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "number", "minimum": 0, "maximum": 100 }
+        },
+        "slider_center_gutter_min_px": { "type": "integer", "minimum": 0, "maximum": 320 },
+        "safe_viewport_overflow_hidden": { "type": "boolean" }
+      }
+    },
+    "sync_and_capture_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "word_level_asr_sync": { "type": "boolean" },
+        "max_shared_sync_delta_ms": { "type": "integer", "minimum": 20, "maximum": 500 },
+        "prefer_real_browser_cu_recording": { "type": "boolean" },
+        "shotcraft_upstream_tsx_provenance": { "type": "boolean" },
+        "forbid_unrelated_archive_footage": { "type": "boolean" },
+        "max_static_ratio_nosub": { "type": "number", "minimum": 0.0, "maximum": 0.5 },
+        "max_consecutive_static_sec": { "type": "number", "minimum": 0.5, "maximum": 15.0 }
+      }
+    },
+    "avatar_crop_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "require_square_face_centered_crop": { "type": "boolean" },
+        "max_aspect_distortion": { "type": "number", "minimum": 0.0, "maximum": 0.1 },
+        "loudnorm_before_silence_gate": { "type": "boolean" },
+        "alphamerge_at_t0_before_setpts": { "type": "boolean" },
+        "post_audio_lock_only": { "type": "boolean" }
+      }
+    },
+    "qa_and_delivery_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "require_4d_source_evidence": { "type": "boolean" },
+        "require_dual_independent_neon_review": { "type": "boolean" },
+        "incremental_surgical_rerender": { "type": "boolean" },
+        "dual_style_split_playback_enabled": { "type": "boolean" }
+      }
     }
   }
 }

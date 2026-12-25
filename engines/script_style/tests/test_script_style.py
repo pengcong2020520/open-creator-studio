@@ -12,7 +12,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from engines.script_style.src.cues import strip_director_cues
-from engines.script_style.src.linter import lint_script
+from engines.script_style.src.linter import lint_script, lint_title
 from engines.script_style.src.retriever import retrieve_style_anchors
 from engines.script_style.src.review_gate import build_review_rubric, evaluate_review_gate
 
@@ -113,6 +113,43 @@ class TestScriptStyle(unittest.TestCase):
         }, max_rounds=3)
         self.assertFalse(fail_res["ok"])
         self.assertEqual(fail_res["status"], "CIRCUIT_BREAKER_TRIPPED")
+
+    def test_v12_expression_guardrails_title_grammar_and_platform_zero_terms(self) -> None:
+        warm = REPO_ROOT / "community-profiles" / "tech-warm-paper"
+        dark = REPO_ROOT / "community-profiles" / "geek-dark-minimal"
+
+        # 1. TOC opening blocked on warm-paper (forbid_table_of_contents_opening=true), allowed on geek-dark (false)
+        toc_script = "今天咱们过四件事，直接看结果。\n这套配置不是为了炫技，而是为了提效。\n这样才做得长久，心里就踏实多了。\n"
+        res_w = lint_script(toc_script, profile_dir=warm, platform="bilibili")
+        self.assertFalse(res_w["ok"])
+        codes_w = {f["code"] for f in res_w["findings"]}
+        self.assertIn("toc_opening_forbidden", codes_w)
+        self.assertIn("empty_not_a_but_b", codes_w)
+        self.assertIn("marketing_soup_or_host_bridge", codes_w)
+
+        res_d = lint_script("今天咱们过四件事，先看测试基线数据。\n", profile_dir=dark, platform="bilibili")
+        codes_d = {f["code"] for f in res_d["findings"]}
+        self.assertNotIn("toc_opening_forbidden", codes_d)
+
+        # 2. XHS strict zero terms blocked from channel_dna.platform_compliance_gates
+        xhs_bad = lint_script("代码开源在 GitHub 上，欢迎去 B站 关注我看完整版。\n", profile_dir=warm, platform="xiaohongshu")
+        self.assertFalse(xhs_bad["ok"])
+        self.assertTrue(any(f["code"] == "platform_strict_zero_term" for f in xhs_bad["findings"]))
+
+        # 3. lint_title enforces short-title grammar & platform limits
+        t_ok = lint_title("我搭了一套全自动视频工作流！实测", profile_dir=warm, platform="bilibili")
+        self.assertTrue(t_ok["ok"], t_ok)
+
+        t_bad = lint_title("免费开源！一条龙：选题·写稿·配音·剪辑去GitHub看", profile_dir=warm, platform="xiaohongshu")
+        self.assertFalse(t_bad["ok"])
+        t_codes = {f["code"] for f in t_bad["findings"]}
+        for exp in (
+            "title_exceeds_platform_max",
+            "title_clickbait_forbidden",
+            "title_jargon_list_forbidden",
+            "title_platform_zero_term",
+        ):
+            self.assertIn(exp, t_codes, f"Missing {exp} in {t_codes}")
 
 
 if __name__ == "__main__":

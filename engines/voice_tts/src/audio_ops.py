@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import cmath
+import hashlib
 import json
 import math
 import random
 import struct
 import wave
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 
 def read_wav_mono(path: Path) -> Tuple[List[float], int, int]:
@@ -402,4 +403,73 @@ def audit_wav(wav_path: Path, pace_plan_path: Optional[Path] = None) -> Dict[str
         "bit_depth": bit_depth,
         "duration_s": round(len(mono) / float(sr), 4),
         "checks": checks,
+    }
+
+
+def measure_acoustic_silence_ms(
+    samples: List[float],
+    sr: int,
+    threshold_dbfs: float = -36.0,
+    window_ms: float = 10.0,
+) -> float:
+    """Measure the longest contiguous low-energy acoustic pause window (ms) in mono samples."""
+    if not samples or sr <= 0:
+        return 0.0
+    step = max(1, int(round(sr * window_ms / 1000.0)))
+    best_run = 0
+    cur_run = 0
+    for idx in range(0, len(samples), step):
+        seg = samples[idx:idx + step]
+        if not seg:
+            continue
+        if _rms_db(seg) < threshold_dbfs:
+            cur_run += 1
+            if cur_run > best_run:
+                best_run = cur_run
+        else:
+            cur_run = 0
+    return round(best_run * (step / float(sr)) * 1000.0, 2)
+
+
+def sha256_file_map(paths_by_id: Dict[str, Path]) -> Dict[str, str]:
+    """Compute SHA-256 hex digests for a mapping of beat_id -> WAV path."""
+    out: Dict[str, str] = {}
+    for bid, fp in paths_by_id.items():
+        h = hashlib.sha256()
+        with Path(fp).open("rb") as fh:
+            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                h.update(chunk)
+        out[str(bid)] = h.hexdigest()
+    return out
+
+
+def verify_untouched_beats_sha256(
+    before_map: Dict[str, str],
+    after_map: Dict[str, str],
+    edited_ids: Iterable[str],
+) -> Dict[str, Any]:
+    """Surgical beat reroll bit-lock guard: assert all untouched beats keep identical SHA-256."""
+    edited = {str(x) for x in edited_ids}
+    drifted: List[Dict[str, str]] = []
+    missing: List[str] = []
+    checked = 0
+
+    for bid, prev_sha in sorted(before_map.items()):
+        if bid in edited:
+            continue
+        checked += 1
+        if bid not in after_map:
+            missing.append(bid)
+        elif str(after_map[bid]) != str(prev_sha):
+            drifted.append({"beat_id": bid, "before": str(prev_sha), "after": str(after_map[bid])})
+
+    passed = (len(drifted) == 0) and (len(missing) == 0)
+    return {
+        "ok": passed,
+        "code": "PASS" if passed else "E_UNTOUCHED_BEAT_DRIFT",
+        "checked_untouched_count": checked,
+        "edited_ids": sorted(edited),
+        "drifted_ids": [d["beat_id"] for d in drifted],
+        "drifted_details": drifted,
+        "missing_ids": missing,
     }

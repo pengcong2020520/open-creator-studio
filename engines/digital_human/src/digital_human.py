@@ -10,7 +10,7 @@ import struct
 import tarfile
 import wave
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 FORBIDDEN_TAR_SUFFIXES = (".pth", ".safetensors", ".ckpt", ".pt", ".onnx", ".gguf", ".bin")
 MAX_INPUTS_TAR_BYTES = 25 * 1024 * 1024
@@ -136,6 +136,52 @@ def _inspect_wav_silence_gate(
     }
 
 
+def compute_face_centered_square_crop(
+    src_w: int,
+    src_h: int,
+    face_cx: Optional[float] = None,
+    face_cy: Optional[float] = None,
+    max_aspect_distortion: float = 0.0,
+) -> Dict[str, Any]:
+    """Compute a 1:1 face-centered square crop box for non-square avatar sources with zero aspect distortion."""
+    if src_w <= 0 or src_h <= 0:
+        raise ValueError(f"Invalid source dimensions: {src_w}x{src_h}")
+    side = min(int(src_w), int(src_h))
+    cx = float(src_w) / 2.0 if face_cx is None else float(face_cx)
+    cy = float(src_h) / 2.0 if face_cy is None else float(face_cy)
+    x = int(round(max(0.0, min(float(src_w - side), cx - side / 2.0))))
+    y = int(round(max(0.0, min(float(src_h - side), cy - side / 2.0))))
+    aspect_distortion = abs((float(side) / float(side)) - 1.0)
+    if aspect_distortion > float(max_aspect_distortion) + 1e-9:
+        raise ValueError(
+            f"[E_AVATAR_ASPECT_DISTORTION] aspect_distortion={aspect_distortion:.6f} > max {max_aspect_distortion}"
+        )
+    return {
+        "src_w": int(src_w),
+        "src_h": int(src_h),
+        "crop_x": x,
+        "crop_y": y,
+        "crop_w": side,
+        "crop_h": side,
+        "aspect_distortion": round(aspect_distortion, 6),
+        "ffmpeg_crop_filter": f"crop={side}:{side}:{x}:{y}",
+    }
+
+
+def _resolve_avatar_crop_policy(eg: Dict[str, Any]) -> Dict[str, Any]:
+    raw = eg.get("avatar_crop_policy")
+    out = {
+        "require_square_face_centered_crop": False,
+        "max_aspect_distortion": 0.01,
+        "loudnorm_before_silence_gate": False,
+        "alphamerge_at_t0_before_setpts": False,
+        "post_audio_lock_only": True,
+    }
+    if isinstance(raw, dict):
+        out.update(raw)
+    return out
+
+
 def _check_master_segment_limit(segments: List[Dict[str, Any]], max_segment_sec: Optional[float]) -> None:
     if max_segment_sec is None or max_segment_sec <= 0:
         return
@@ -167,6 +213,7 @@ def plan_avatar(
     eg = json.loads((pub / "edit_grammar.json").read_text(encoding="utf-8"))
     prof = json.loads((pub / "profile.json").read_text(encoding="utf-8"))
     ap = eg["avatar_policy"]
+    crop_policy = _resolve_avatar_crop_policy(eg)
     profile_mode = str(ap["mode"])
     if profile_mode == "none" and open_mode not in {"profile", "none"}:
         raise ValueError("[E_AVATAR_DISABLED_IN_PROFILE] edit_grammar.avatar_policy.mode == 'none' forbids avatar override.")
@@ -191,6 +238,7 @@ def plan_avatar(
             "max_ratio": 0.0,
             "silent_listen_enabled": False,
             "registry_loaded": has_registry,
+            "avatar_crop_policy": crop_policy,
             "segments": [],
         }
         if out_path is not None:
@@ -360,6 +408,10 @@ def plan_avatar(
                 })
 
     _check_master_segment_limit(segments, max_segment_sec)
+    if crop_policy.get("require_square_face_centered_crop") or crop_policy.get("loudnorm_before_silence_gate") or crop_policy.get("alphamerge_at_t0_before_setpts"):
+        for seg in segments:
+            if seg.get("role") == "round_corner":
+                seg["crop_policy"] = dict(crop_policy)
 
     av_dur = round(sum(s["duration_sec"] for s in segments), 3)
     av_ratio = round(av_dur / max(0.001, total_duration_sec), 4)
@@ -377,6 +429,7 @@ def plan_avatar(
         "max_ratio": max_ratio,
         "silent_listen_enabled": bool(enable_silent_listen),
         "registry_loaded": has_registry,
+        "avatar_crop_policy": crop_policy,
         "segments": segments,
     }
     if out_path is not None:
@@ -720,6 +773,15 @@ def verify_avatar_outputs(
     height = int(metrics.get("height_px", 0))
     check("resolution_fps", fps == 25 and height >= 704, {"fps": fps, "height_px": height}, "fps==25 & height>=704", "CHECK_RENDER_ENCODING")
 
+    # Optional v1.2 avatar_crop_policy checks when present in metrics
+    if "aspect_distortion" in metrics:
+        max_dist = float(metrics.get("max_aspect_distortion", 0.0))
+        ad = abs(float(metrics["aspect_distortion"]))
+        check("square_crop_aspect_distortion", ad <= max_dist + 1e-9, ad, f"<= {max_dist}", "APPLY_FACE_CENTERED_1TO1_SQUARE_CROP")
+    if "loudnorm_before_silence_gate" in metrics:
+        ln_ok = bool(metrics["loudnorm_before_silence_gate"])
+        check("loudnorm_before_silence_gate", ln_ok, ln_ok, "== True", "RUN_LOUDNORM_BEFORE_WHISPER_SILENCE_GATE")
+
     passed = len(defects) == 0
     tripped = (not passed) and (round_num >= max_rounds)
 
@@ -751,16 +813,33 @@ def build_compose_overlay_command(
     diameter_px: int = 252,
     fade_sec: float = 0.24,
     dry_run: bool = True,
+    profile_dir: Optional[Path] = None,
+    src_w: Optional[int] = None,
+    src_h: Optional[int] = None,
+    face_center: Optional[Tuple[float, float]] = None,
+    start_sec: float = 0.0,
+    loudnorm_applied_before_silence_gate: Optional[bool] = None,
 ) -> Dict[str, Any]:
-    """Build deterministic ffmpeg circle PIP overlay command with RGBA circular alpha mask & dynamic fade-out."""
+    """Build deterministic ffmpeg circle PIP overlay command with 1:1 face-centered square crop & t=0 alphamerge before setpts."""
     resolved_clip: Optional[Path] = clip_path
     resolved_dur: Optional[float] = clip_duration_sec
     manifest_segments: List[Dict[str, Any]] = []
+    manifest_circle_crop: Optional[Dict[str, Any]] = None
+    crop_policy: Dict[str, Any] = _resolve_avatar_crop_policy({})
+    if profile_dir is not None:
+        pub, _ = _resolve_profile_paths(profile_dir)
+        eg_fp = pub / "edit_grammar.json"
+        if eg_fp.exists():
+            crop_policy = _resolve_avatar_crop_policy(json.loads(eg_fp.read_text(encoding="utf-8")))
 
     if manifest_path is not None:
         if manifest_path.suffix.lower() == ".json":
             if manifest_path.exists():
                 mdata = json.loads(manifest_path.read_text(encoding="utf-8"))
+                if isinstance(mdata.get("circle_crop"), dict):
+                    manifest_circle_crop = dict(mdata["circle_crop"])
+                if loudnorm_applied_before_silence_gate is None and "loudnorm_before_silence_gate" in mdata:
+                    loudnorm_applied_before_silence_gate = bool(mdata["loudnorm_before_silence_gate"])
                 segs = list(mdata.get("segments") or [])
                 if segs:
                     manifest_segments = segs
@@ -768,6 +847,8 @@ def build_compose_overlay_command(
                         resolved_clip = Path(str(segs[0]["clip_path"]))
                     if resolved_dur is None and segs[0].get("duration_sec") is not None:
                         resolved_dur = float(segs[0]["duration_sec"])
+                    if manifest_circle_crop is None and isinstance(segs[0].get("circle_crop"), dict):
+                        manifest_circle_crop = dict(segs[0]["circle_crop"])
                 elif resolved_clip is None and mdata.get("clip_path"):
                     resolved_clip = Path(str(mdata["clip_path"]))
                 if resolved_dur is None and mdata.get("duration_sec") is not None:
@@ -786,6 +867,42 @@ def build_compose_overlay_command(
         if not resolved_clip.exists():
             raise FileNotFoundError(f"Avatar overlay clip not found: {resolved_clip}")
 
+    if crop_policy.get("loudnorm_before_silence_gate") and loudnorm_applied_before_silence_gate is False:
+        raise ValueError(
+            "[E_LOUDNORM_ORDER_VIOLATION] avatar_crop_policy.loudnorm_before_silence_gate requires loudnorm before Whisper silence gate."
+        )
+
+    # Validate / compute 1:1 square face-centered crop
+    max_dist = float(crop_policy.get("max_aspect_distortion", 0.01))
+    square_crop_info: Optional[Dict[str, Any]] = None
+    aspect_distortion = 0.0
+    if manifest_circle_crop is not None and "crop_w" in manifest_circle_crop and "crop_h" in manifest_circle_crop:
+        cw = float(manifest_circle_crop["crop_w"])
+        ch = float(manifest_circle_crop["crop_h"])
+        if cw <= 0 or ch <= 0:
+            raise ValueError("[E_AVATAR_ASPECT_DISTORTION] Invalid circle_crop dimensions.")
+        aspect_distortion = round(abs((cw / ch) - 1.0), 6)
+        if crop_policy.get("require_square_face_centered_crop") and aspect_distortion > max_dist + 1e-9:
+            raise ValueError(
+                f"[E_AVATAR_ASPECT_DISTORTION] circle_crop {int(cw)}x{int(ch)} has aspect_distortion={aspect_distortion} > max {max_dist}"
+            )
+        cx_crop = int(manifest_circle_crop.get("crop_x", 0))
+        cy_crop = int(manifest_circle_crop.get("crop_y", 0))
+        square_crop_info = {
+            "crop_x": cx_crop,
+            "crop_y": cy_crop,
+            "crop_w": int(cw),
+            "crop_h": int(ch),
+            "aspect_distortion": aspect_distortion,
+            "ffmpeg_crop_filter": f"crop={int(cw)}:{int(ch)}:{cx_crop}:{cy_crop}",
+        }
+    elif src_w is not None and src_h is not None:
+        fcx, fcy = face_center if face_center is not None else (None, None)
+        square_crop_info = compute_face_centered_square_crop(
+            src_w, src_h, face_cx=fcx, face_cy=fcy, max_aspect_distortion=max_dist
+        )
+        aspect_distortion = float(square_crop_info["aspect_distortion"])
+
     # Scale circle proportionally and clamp cleanly for non-1080p canvases
     scale_factor = min(canvas_w / 1920.0, canvas_h / 1080.0)
     eff_d = max(96, min(min(canvas_w, canvas_h) // 2, int(round(diameter_px * scale_factor))))
@@ -801,13 +918,29 @@ def build_compose_overlay_command(
         fade_out_start = round(max(0.0, float(resolved_dur) - fade_sec), 3)
         fade_filter = f",fade=t=out:st={fade_out_start:.3f}:d={fade_sec:.2f}:alpha=1"
 
-    filter_complex = (
-        f"[1:v]scale={eff_d}:{eff_d}:force_original_aspect_ratio=increase,"
-        f"crop={eff_d}:{eff_d},format=rgba,"
-        f"geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='{alpha_expr}'"
-        f"{fade_filter}[pip];"
-        f"[0:v][pip]overlay={cx - eff_d // 2}:{cy - eff_d // 2}:eof_action=pass[outv]"
-    )
+    if square_crop_info is not None:
+        crop_scale_chain = f"{square_crop_info['ffmpeg_crop_filter']},scale={eff_d}:{eff_d}"
+    else:
+        crop_scale_chain = f"scale={eff_d}:{eff_d}:force_original_aspect_ratio=increase,crop={eff_d}:{eff_d}"
+
+    use_alphamerge_before_setpts = bool(crop_policy.get("alphamerge_at_t0_before_setpts")) or (float(start_sec) > 0.0)
+    if use_alphamerge_before_setpts:
+        # Apply circular alpha mask (alphamerge) & fade strictly at t=0 BEFORE shifting PTS!
+        setpts_expr = f"setpts=PTS-STARTPTS+{float(start_sec):.3f}/TB" if float(start_sec) > 0.0 else "setpts=PTS-STARTPTS"
+        filter_complex = (
+            f"[1:v]{crop_scale_chain},format=rgba[av_rgb];"
+            f"color=c=black:s={eff_d}x{eff_d}:r={FPS},format=gray,"
+            f"geq=lum='{alpha_expr}'[av_mask];"
+            f"[av_rgb][av_mask]alphamerge{fade_filter},{setpts_expr}[pip];"
+            f"[0:v][pip]overlay={cx - eff_d // 2}:{cy - eff_d // 2}:eof_action=pass[outv]"
+        )
+    else:
+        filter_complex = (
+            f"[1:v]{crop_scale_chain},format=rgba,"
+            f"geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='{alpha_expr}'"
+            f"{fade_filter}[pip];"
+            f"[0:v][pip]overlay={cx - eff_d // 2}:{cy - eff_d // 2}:eof_action=pass[outv]"
+        )
     cmd = [
         "ffmpeg", "-y", "-hide_banner",
         "-i", str(base_video),
@@ -823,12 +956,17 @@ def build_compose_overlay_command(
         "canvas": [canvas_w, canvas_h],
         "clip_path": str(resolved_clip),
         "clip_duration_sec": resolved_dur,
+        "start_sec": round(float(start_sec), 3),
         "fade_out_start_sec": fade_out_start,
         "circle_diameter_px": eff_d,
         "circle_center": [cx, cy],
         "fade_out_sec": fade_sec,
         "manifest_segment_count": len(manifest_segments),
         "circular_alpha_mask": True,
+        "square_crop": square_crop_info,
+        "aspect_distortion": aspect_distortion,
+        "alphamerge_before_setpts": use_alphamerge_before_setpts,
+        "loudnorm_before_silence_gate_ok": (loudnorm_applied_before_silence_gate is not False),
         "filter_complex": filter_complex,
         "command": cmd,
     }

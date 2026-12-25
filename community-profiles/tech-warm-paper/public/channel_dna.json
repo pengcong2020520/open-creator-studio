@@ -53,5 +53,40 @@
     "optimal_duration_sec": [240, 420],
     "effective_fx_density_range": [0.28, 0.48],
     "effective_avatar_ratio_range": [0.06, 0.12]
+  },
+  "title_grammar": {
+    "benchmark_examples": [
+      "我搭了一套全自动视频工作流！",
+      "开源工具三步跑通实测！"
+    ],
+    "tone": "first_person_builder_share_excitement",
+    "preferred_char_range": [15, 28],
+    "platform_max_chars": {
+      "bilibili": 30,
+      "xiaohongshu": 20,
+      "douyin": 28
+    },
+    "forbid_jargon_list_and_clickbait": true,
+    "complement_cover_with_capabilities": true
+  },
+  "platform_compliance_gates": {
+    "xiaohongshu_forbid_external_urls": true,
+    "xiaohongshu_strict_zero_terms": [
+      "github",
+      "B站",
+      "bilibili",
+      "关注我",
+      "支持作者",
+      "简介",
+      "网盘",
+      "100%",
+      "最好",
+      "最强",
+      "唯一",
+      "零穿帮",
+      "彻底解决"
+    ],
+    "xiaohongshu_require_dedicated_sanitized_assets": true,
+    "douyin_highlight_duration_sec": [120, 180]
   }
 }

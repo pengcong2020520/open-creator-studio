@@ -12,12 +12,13 @@ description: profile 驱动的自动化视频剪辑总装规划 Skill：永久�
 | 子命令 | 核心作用 |
 | --- | --- |
 | `subtitle-lint` | 精简字幕硬门禁（6–14 字/单行、口水垫话提醒、0 单字孤条、0 跨条断词、0 底部双字幕），产出 `.srt` 与 `subtitle_qa.json` |
-| `theme-tokens` | 导出动态双主题 CSS/JSON 动效 Token、三画幅安全区与下划线像素规则（`bottom + 5..8px`） |
+| `theme-tokens` | 导出动态双主题 CSS/JSON 动效 Token（含 `card_surface_style`、`layout_grammar`、`vertical_subtitle_policy`、`audio_playback_distinction`）、三画幅安全区与下划线像素规则（`bottom + 5..8px`） |
+| `audit-source-gates` | DNA 驱动源码静态视觉门禁：Gate 3B（`forbid_left_accent_stripe` 零左竖条）、Gate 3C（`max_zoom_scale` 缩放上限与 `contain` 零裁边）及 `BeforeAfterSlider` 行程/中缝校验 |
 | `fx-plan` | 按作者 DNA 的 `motion_fx_profile` 与 `shotlist.json` 生成逐镜特效配方、比例预算核验、安全区坐标盒与可选 `--shotcraft-lib` 外部配方卡匹配 |
 | `fx-generate` | 真实生成带透明通道的 RGBA `.mov` 动效叠层片段与可选本地合成音效 WAV（支持 `native` 默认后端与 `remotion-shotcraft` 只读适配器） |
 | `fx-insert` | 使用 `ffmpeg` `filter_complex` 将已渲染透明动效片段与可选音效按时间戳真实叠入底片时间轴，并校验安全区与时长偏差 |
-| `cover-audit` | 封面主体占比（`>=45%`）、零出镜约束、极简字数、160px 对比度与热词合规校验 |
-| `master-plan` | 生成同源视频流（`-c:v copy`）带/无配乐 `-11 LUFS` 双版 `ffmpeg` 母带方案与 24MB 防卡死压缩拼图计划 |
+| `cover-audit` | 封面主体占比（`>=45%`）、零出镜与 `cover_policy`（`forbid_owner_face`、零线框/十字线、字数/层级上限）、160px 对比度与热词合规校验 |
+| `master-plan` | 生成同源视频流（`-c:v copy`）带/无配乐 `-11 LUFS` 双版 `ffmpeg` 母带方案、竖屏 9:16 独立安全带大字幕与落版收尾参数（`vertical_subtitle_policy`）及 24MB 防卡死压缩拼图计划 |
 | `package-delivery` | 输出 `delivery_manifest.json` 与分平台洁净发布文案 `publish_copy.md` |
 | `test` | 运行 `video_editing` 回归单元测试 |
 

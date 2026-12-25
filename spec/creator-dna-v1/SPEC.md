@@ -51,3 +51,23 @@
 1. `edit_grammar.json -> motion_fx_profile`：`fx_family`、`fx_density_ratio`（`0.05..0.95`）、`highlight_style`、`transition_style`、`subtitle_motion`、`bgm_energy`、`cue_tag_map`（语义标签到作者专属特效配方的映射）；
 2. `style_dna.json -> narrative_logic`：`reasoning_pattern`、`hook_style`、`density_level`；
 3. `channel_dna.json -> viral_genes`：`generation`（随迭代自增）、`winning_hook_patterns`、`winning_title_formulas`、`proven_topic_angles`、`optimal_duration_sec`、`effective_fx_density_range`、`effective_avatar_ratio_range`。
+
+## Baseline v1.2 可选扩展字段（生产级视觉/同步/圆窗/合规硬门禁）
+
+在完全保持 v1.0 / v1.1 向后兼容的前提下，新增 11 组可选顶层扩展对象，由作者个人 DNA 动态开关各生产级门禁（不同风格预设可启用不同规则，绝不强行一刀切）：
+
+- **`brand_visual.json`**：
+  - `card_surface_style`：卡片视觉语法（如 `mac_minimal_solid_block` vs `dark_neon_frame`、`forbid_left_accent_stripe`、`corner_radius_px`、`max_chars_per_card`、`window_chrome`）；
+  - `cover_policy`：封面约束（`forbid_owner_face`、`forbid_wireframe_and_crosshair`、`max_text_layers`、`max_headline_chars`、`required_ratios`、`thumbnail_blind_test_px`）；
+  - `vertical_subtitle_policy`：竖屏 9:16 独立大字幕与落版卡规范（`source_mode`、`font_size_px`、`safe_bottom_min_pct >= 20`、`safe_right_max_pct <= 90`、`endcard_hold_sec`、`endcard_bgm_fadeout_sec`）；
+  - `audio_playback_distinction`：成片响度上限与双风格视频回放声场区分参数。
+- **`edit_grammar.json`**：
+  - `layout_grammar`：左右分屏（`split_left_ratio + split_right_ratio ≈ 1.0`）、`media_fit_mode`、`max_zoom_scale`（`1.0..2.0`）、`forbid_code_and_dark_terminal`、`require_circular_flywheel_for_loop`、`skill_scope_hud_enabled`、对比滑块行程与安全视口；
+  - `sync_and_capture_policy`：词级 ASR 声画同步、真实浏览器录屏、动效源码溯源与防静态占比门槛；
+  - `avatar_crop_policy`：圆窗 1:1 人脸居中裁切与零变形阈值、`loudnorm_before_silence_gate`、`alphamerge_at_t0_before_setpts` 与音锁后置渲染策略；
+  - `qa_and_delivery_policy`：4 维源码实证交付、独立多模态复检与增量外科重渲开关。
+- **`style_dna.json`**：
+  - `expression_guardrails`：禁用提纲目录开场、空洞「不是……而是……」排比、营销鸡汤过场、句间物理停顿底线（`sentence_break_pause_min_ms`）与单拍重配 SHA-256 锁定。
+- **`channel_dna.json`**：
+  - `title_grammar`：短标题字数区间（`preferred_char_range`）、分平台字数上限（`platform_max_chars`）与禁用词表清单；
+  - `platform_compliance_gates`：洁净平台外链拦截、平台零词表（`xiaohongshu_strict_zero_terms`）与竖屏精华时长区间（`douyin_highlight_duration_sec`）。

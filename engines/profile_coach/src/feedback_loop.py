@@ -296,6 +296,43 @@ def record_feedback(
     return {"ok": True, "feedback_log_path": str(log_path), "record": rec}
 
 
+def record_feedback_batch(
+    profile_dir: Path,
+    items: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Batch-record multi-item episode retrospective feedback, separating recurring vs one_off cleanly."""
+    recorded: List[Dict[str, Any]] = []
+    recurring_count = 0
+    one_off_count = 0
+    for item in items:
+        res = record_feedback(
+            profile_dir,
+            stage=str(item["stage"]),
+            category=str(item["category"]),
+            note=str(item["note"]),
+            scope=str(item.get("scope", "recurring")),
+            before=item.get("before"),
+            after=item.get("after"),
+            target_file=item.get("target_file"),
+            target_path=item.get("target_path"),
+            operation=item.get("operation"),
+            proposed_value=item.get("proposed_value"),
+        )
+        rec = res["record"]
+        recorded.append(rec)
+        if rec["scope"] == "recurring":
+            recurring_count += 1
+        else:
+            one_off_count += 1
+    return {
+        "ok": True,
+        "recorded_count": len(recorded),
+        "recurring_count": recurring_count,
+        "one_off_count": one_off_count,
+        "records": recorded,
+    }
+
+
 def _extract_draft_diff_phrases(draft_text: str, final_text: str) -> Tuple[List[str], List[str]]:
     def split_clauses(t: str) -> List[str]:
         return [c.strip() for c in re.split(r"[。！？!?；;，,\n]+", re.sub(r"【[^】]*】", "", t)) if len(c.strip()) >= 2]

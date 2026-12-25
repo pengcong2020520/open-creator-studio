@@ -218,6 +218,62 @@ class TestVideoDirector(unittest.TestCase):
             with self.assertRaises(ValueError):
                 build_plan(warm, s4, mode="auto")
 
+    def test_v12_layout_grammar_flywheel_hud_and_title_validation(self) -> None:
+        warm = REPO_ROOT / "community-profiles" / "tech-warm-paper"
+        dark = REPO_ROOT / "community-profiles" / "geek-dark-minimal"
+        with tempfile.TemporaryDirectory() as tmp:
+            sc = Path(tmp) / "loop_script.md"
+            sc.write_text(
+                "直接看结果，这套流程三步自动出片。\n"
+                "先演示实操步骤，打开窗口完成参数配置。\n"
+                "再跑一遍终端命令核对门禁输出。\n"
+                "线上数据反哺个人档案，形成自循环闭环迭代。\n"
+                "最后总结核心收获，方便照着复现。\n",
+                encoding="utf-8",
+            )
+            res_w = build_plan(warm, sc, mode="auto", title="我搭了一套全自动视频生产的工作流！", platform="bilibili")
+            self.assertTrue(res_w["ok"], res_w["report"])
+            sl_w = res_w["shotlist"]
+            # Warm-paper forbids terminal_gate -> maps to screencast with split_theory_demo
+            self.assertFalse(any(s["visual_kind"] == "terminal_gate" for s in sl_w["shots"]))
+            demo_shots = [s for s in sl_w["shots"] if s["visual_kind"] == "screencast"]
+            self.assertTrue(demo_shots)
+            self.assertEqual(demo_shots[0]["layout_mode"], "split_theory_demo")
+            self.assertAlmostEqual(demo_shots[0]["max_zoom_scale"], 1.15)
+            self.assertEqual(demo_shots[0]["card_max_chars"], 28)
+            self.assertIn("skill_scope_hud", demo_shots[0])
+            # Self-loop beat gets circular_flywheel hint
+            loop_shots = [s for s in sl_w["shots"] if s.get("loop_visual_hint") == "circular_flywheel"]
+            self.assertEqual(len(loop_shots), 1)
+
+            # Geek-dark allows terminal_gate and disables split_theory_demo & skill_scope_hud
+            res_d = build_plan(dark, sc, mode="auto")
+            self.assertTrue(res_d["ok"], res_d["report"])
+            sl_d = res_d["shotlist"]
+            self.assertTrue(any(s["visual_kind"] == "terminal_gate" for s in sl_d["shots"]))
+            self.assertTrue(all(s["layout_mode"] == "full_frame" for s in sl_d["shots"]))
+            self.assertTrue(all("skill_scope_hud" not in s for s in sl_d["shots"]))
+
+            # validate_shotlist catches v1.2 violations against warm-paper DNA
+            bad_sl = dict(sl_w)
+            bad_sl["title"] = "这是一个远远超过小红书二十字硬上限的冗长测试标题文本内容"
+            bad_sl["platform"] = "xiaohongshu"
+            bad_sl["shots"] = [
+                dict(sl_w["shots"][0], zoom_scale=1.5, card_text="这是一段远远超过二十八个字符上限的密集卡片文字内容用来触发测试拦截"),
+                dict(sl_w["shots"][1], visual_kind="terminal_gate", loop_visual_hint="static_linear"),
+            ]
+            rep = validate_shotlist(bad_sl, profile_dir=warm)
+            self.assertFalse(rep["ok"])
+            codes = {e["code"] for e in rep["errors"]}
+            for exp in (
+                "E_ZOOM_SCALE_EXCEEDED",
+                "E_CARD_TEXT_TOO_DENSE",
+                "E_TERMINAL_FORBIDDEN_BY_DNA",
+                "E_LOOP_REQUIRES_FLYWHEEL",
+                "E_TITLE_GRAMMAR_VIOLATION",
+            ):
+                self.assertIn(exp, codes, f"Missing {exp} in {codes}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

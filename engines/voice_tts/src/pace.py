@@ -3,9 +3,42 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 FAST_CLAUSE_VOICED_THR = 5.9
+DEFAULT_SENTENCE_BREAK_PAUSE_MIN_MS = 180
+
+
+def _resolve_sentence_pause_min_ms(profile_dir: Optional[Path]) -> int:
+    if profile_dir is None:
+        return DEFAULT_SENTENCE_BREAK_PAUSE_MIN_MS
+    p = profile_dir.resolve()
+    pub = p if (p.name == "public" and p.is_dir()) else (p / "public")
+    sd_fp = pub / "style_dna.json"
+    if sd_fp.exists():
+        sd = json.loads(sd_fp.read_text(encoding="utf-8"))
+        eg = sd.get("expression_guardrails")
+        if isinstance(eg, dict) and eg.get("sentence_break_pause_min_ms") is not None:
+            return int(eg["sentence_break_pause_min_ms"])
+    return DEFAULT_SENTENCE_BREAK_PAUSE_MIN_MS
+
+
+def check_sentence_break_pause(
+    pause_ms: float,
+    min_ms: Optional[int] = None,
+    profile_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Verify physical sentence-break pause meets DNA sentence_break_pause_min_ms (default 180ms)."""
+    resolved_min = int(min_ms) if min_ms is not None else _resolve_sentence_pause_min_ms(profile_dir)
+    val = round(float(pause_ms), 2)
+    passed = val >= float(resolved_min)
+    return {
+        "ok": passed,
+        "code": "PASS" if passed else "E_SENTENCE_BREAK_PAUSE_TOO_SHORT",
+        "pause_ms": val,
+        "min_ms": resolved_min,
+        "deficit_ms": round(max(0.0, float(resolved_min) - val), 2),
+    }
 
 
 def compute_safe_tempo(

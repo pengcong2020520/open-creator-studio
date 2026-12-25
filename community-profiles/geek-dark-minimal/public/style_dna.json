@@ -79,5 +79,14 @@
       "growth_direction": "建立公开可复现的基准测试集，形成长期追踪榜单与跨版本横评资产。",
       "adopted_at": "2026-12-23"
     }
-  ]
+  ],
+  "expression_guardrails": {
+    "forbid_table_of_contents_opening": false,
+    "forbid_empty_not_a_but_b_parallelism": true,
+    "forbid_marketing_soup_and_host_bridges": true,
+    "forbid_internal_engineering_jargon_in_speech": false,
+    "closing_credits_policy": "full_links",
+    "sentence_break_pause_min_ms": 150,
+    "surgical_beat_reroll_lock_sha256": true
+  }
 }

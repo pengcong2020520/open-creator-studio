@@ -12,7 +12,7 @@ description: 宿主 Agent 原生、0 外部 LLM API Key 强绑的口播稿风格
 | 子命令 | 核心作用 |
 | --- | --- |
 | `retrieve` | 基于 BM25 从 `private/corpus/rag_chunks.jsonl` 召回风格锚点（无私有语料时自动回退至 `public/style_dna.json`） |
-| `lint` | 执行确定性去 AI 味、极限词、洁净平台外链、单拍长度与括号闭合校验，产出带行号的 `repair_ticket.json`（3 轮熔断） |
+| `lint` | 执行确定性去 AI 味（含 `expression_guardrails` 目录提纲开场/空洞「不是……而是……」排比/营销鸡汤过场）、`title_grammar` 短标题校验、`platform_compliance_gates` 分平台零词表、极限词、洁净平台外链与括号闭合校验，产出带行号的 `repair_ticket.json`（3 轮熔断） |
 | `strip-cues` | 剥离全部 `【...】` 导演指令并导出 `director_cues.json`，硬断言纯文本 0 残留 |
 | `review-gate` | 生成盲评评分 Rubric 或核验多视角盲评分数是否达到 `>=90%` 且 `0 P0` |
 | `test` | 运行 `script_style` 回归单元测试 |

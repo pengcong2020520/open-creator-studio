@@ -188,6 +188,184 @@ def _resolve_motion_fx(eg: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+DEFAULT_CARD_SURFACE: Dict[str, Any] = {
+    "design_language": "mac_minimal_solid_block",
+    "forbid_left_accent_stripe": False,
+    "corner_radius_px": 18,
+    "surface_tokens": ["#FAF7F2", "#F4EFE6", "#EFE7DB"],
+    "max_chars_per_card": 32,
+    "window_chrome": "macos_traffic_lights",
+}
+
+DEFAULT_LAYOUT_GRAMMAR: Dict[str, Any] = {
+    "split_theory_demo_enabled": False,
+    "split_left_ratio": 0.35,
+    "split_right_ratio": 0.65,
+    "media_fit_mode": "contain",
+    "max_zoom_scale": 1.15,
+    "forbid_code_and_dark_terminal": False,
+    "require_circular_flywheel_for_loop": False,
+    "skill_scope_hud_enabled": False,
+    "slider_full_travel_pct": [0, 100],
+    "slider_center_gutter_min_px": 88,
+    "safe_viewport_overflow_hidden": True,
+}
+
+DEFAULT_VERTICAL_SUBTITLE_POLICY: Dict[str, Any] = {
+    "source_mode": "nosub_master_burn_dedicated",
+    "font_size_px": 52,
+    "safe_bottom_min_pct": 30.0,
+    "safe_right_max_pct": 82.0,
+    "endcard_hold_sec": 3.0,
+    "endcard_bgm_fadeout_sec": 2.0,
+}
+
+DEFAULT_AUDIO_PLAYBACK_DISTINCTION: Dict[str, Any] = {
+    "target_lufs_video_master": -11.5,
+    "video_master_true_peak_max_dbtp": -1.5,
+    "demo_playback_enabled": False,
+    "click_sfx_frame_offset": 0,
+    "playback_noise_floor_target_dbfs": [-32.0, -28.0],
+    "dual_demo_distinct_timbre": False,
+}
+
+
+def _resolve_section(doc: Dict[str, Any], key: str, default: Dict[str, Any]) -> Dict[str, Any]:
+    raw = doc.get(key)
+    out = dict(default)
+    if isinstance(raw, dict):
+        out.update(raw)
+    return out
+
+
+def _strip_source_comments(src_text: str) -> str:
+    return re.sub(r"/\*[\s\S]*?\*/|//[^\n]*|\{/\*[\s\S]*?\*/\}", "", src_text)
+
+
+def audit_source_visual_gates(
+    source_dir: Path,
+    dna: Optional[Dict[str, Any]] = None,
+    profile_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """DNA-driven static source visual gates: Gate 3B (zero left accent stripe), Gate 3C (max zoom & contain fit), and BeforeAfterSlider bounds."""
+    src_root = source_dir.resolve()
+    if not src_root.exists() or not src_root.is_dir():
+        raise FileNotFoundError(f"source_dir not found: {src_root}")
+
+    bv: Dict[str, Any] = {}
+    eg: Dict[str, Any] = {}
+    if profile_dir is not None:
+        ctx = _load_profile(profile_dir)
+        bv = dict(ctx.get("brand_visual") or {})
+        eg = dict(ctx.get("edit_grammar") or {})
+    if isinstance(dna, dict):
+        if isinstance(dna.get("brand_visual"), dict):
+            bv.update(dna["brand_visual"])
+        if isinstance(dna.get("edit_grammar"), dict):
+            eg.update(dna["edit_grammar"])
+        if isinstance(dna.get("card_surface_style"), dict):
+            bv["card_surface_style"] = dna["card_surface_style"]
+        if isinstance(dna.get("layout_grammar"), dict):
+            eg["layout_grammar"] = dna["layout_grammar"]
+
+    card_style = _resolve_section(bv, "card_surface_style", DEFAULT_CARD_SURFACE)
+    layout = _resolve_section(eg, "layout_grammar", DEFAULT_LAYOUT_GRAMMAR)
+
+    forbid_left_stripe = bool(card_style.get("forbid_left_accent_stripe", False))
+    max_zoom_limit = float(layout.get("max_zoom_scale", 1.15))
+    media_fit_mode = str(layout.get("media_fit_mode", "contain"))
+    req_travel = layout.get("slider_full_travel_pct") or [0, 100]
+    req_gutter_min = int(layout.get("slider_center_gutter_min_px", 0))
+
+    border_left_hits: List[str] = []
+    thin_stripe_hits: List[str] = []
+    zoom_violations: List[str] = []
+    cover_fit_hits: List[str] = []
+    slider_violations: List[str] = []
+    observed_max_scale = 1.0
+    files_scanned = 0
+
+    source_exts = {".ts", ".tsx", ".js", ".jsx", ".css", ".html"}
+    for fp in sorted(src_root.rglob("*")):
+        if not fp.is_file() or fp.suffix.lower() not in source_exts:
+            continue
+        files_scanned += 1
+        rel = fp.relative_to(src_root).as_posix()
+        clean = _strip_source_comments(fp.read_text(encoding="utf-8", errors="ignore"))
+
+        for lineno, line in enumerate(clean.splitlines(), start=1):
+            if re.search(r"\bborderLeft\b|border-left", line):
+                border_left_hits.append(f"{rel}:{lineno}: {line.strip()[:120]}")
+            if (
+                re.search(r"left\s*:\s*0\b", line)
+                and re.search(r"width\s*:\s*([3-9]|10)\b", line)
+                and re.search(r"(?:bottom\s*:\s*0|height\s*:\s*(?:[4-9]\d|\d{3,}|['\"]100%['\"]))", line)
+            ):
+                thin_stripe_hits.append(f"{rel}:{lineno}: {line.strip()[:120]}")
+
+            if re.search(r"objectFit\s*:\s*['\"]cover['\"]|object-fit\s*:\s*cover", line):
+                cover_fit_hits.append(f"{rel}:{lineno}: {line.strip()[:120]}")
+
+        for m in re.finditer(
+            r"(?:\b(?:zoomTo|maxScale|MAX_V13_SCALE|MAX_ZOOM_SCALE|zoomScale)\s*[=:]\s*\{?\s*|scale\(\s*)([0-9]+(?:\.[0-9]+)?)",
+            clean,
+        ):
+            val = float(m.group(1))
+            if 0.1 <= val <= 10.0:
+                observed_max_scale = max(observed_max_scale, val)
+                if val > max_zoom_limit + 1e-9:
+                    zoom_violations.append(f"{rel}: {m.group(0).strip()} (> {max_zoom_limit})")
+
+        if re.search(r"BeforeAfterSlider|sliderMinPct|sliderMaxPct|centerGutterPx", clean):
+            m_min = re.search(r"\bsliderMinPct\s*[=:]\s*\{?\s*([0-9]+(?:\.[0-9]+)?)", clean)
+            m_max = re.search(r"\bsliderMaxPct\s*[=:]\s*\{?\s*([0-9]+(?:\.[0-9]+)?)", clean)
+            if m_min and float(m_min.group(1)) > float(req_travel[0]) + 1e-6:
+                slider_violations.append(f"{rel}: sliderMinPct={m_min.group(1)} > DNA min {req_travel[0]}")
+            if m_max and float(m_max.group(1)) < float(req_travel[1]) - 1e-6:
+                slider_violations.append(f"{rel}: sliderMaxPct={m_max.group(1)} < DNA max {req_travel[1]}")
+            m_gut = re.search(r"\b(?:centerGutterPx|sliderCenterGutterPx)\s*[=:]\s*\{?\s*([0-9]+)", clean)
+            if m_gut and int(m_gut.group(1)) < req_gutter_min:
+                slider_violations.append(f"{rel}: centerGutterPx={m_gut.group(1)} < DNA min {req_gutter_min}")
+
+    gate_3b_hits = len(border_left_hits) + len(thin_stripe_hits)
+    gate_3b_passed = (not forbid_left_stripe) or (gate_3b_hits == 0)
+
+    enforce_contain = media_fit_mode == "contain"
+    gate_3c_passed = (len(zoom_violations) == 0) and ((not enforce_contain) or len(cover_fit_hits) == 0)
+    slider_passed = len(slider_violations) == 0
+
+    return {
+        "ok": gate_3b_passed and gate_3c_passed and slider_passed,
+        "files_scanned": files_scanned,
+        "gate_3b": {
+            "enforced": forbid_left_stripe,
+            "passed": gate_3b_passed,
+            "code": "PASS" if gate_3b_passed else "E_LEFT_STRIPE_CARD_FOUND",
+            "border_left_hits_count": len(border_left_hits),
+            "thin_stripe_div_hits_count": len(thin_stripe_hits),
+            "border_left_hits": border_left_hits,
+            "thin_stripe_hits": thin_stripe_hits,
+        },
+        "gate_3c": {
+            "passed": gate_3c_passed,
+            "code": "PASS" if gate_3c_passed else ("E_OBJECT_FIT_COVER_FORBIDDEN" if (enforce_contain and cover_fit_hits) else "E_ZOOM_OVER_LIMIT"),
+            "max_zoom_limit": max_zoom_limit,
+            "observed_max_scale": round(observed_max_scale, 4),
+            "media_fit_mode": media_fit_mode,
+            "object_fit_cover_count": len(cover_fit_hits),
+            "zoom_violations": zoom_violations,
+            "cover_fit_hits": cover_fit_hits,
+        },
+        "slider_gate": {
+            "passed": slider_passed,
+            "code": "PASS" if slider_passed else "E_SLIDER_TRAVEL_OR_GUTTER_VIOLATION",
+            "expected_travel_pct": req_travel,
+            "expected_center_gutter_min_px": req_gutter_min,
+            "violations": slider_violations,
+        },
+    }
+
+
 def build_theme_tokens(profile_dir: Path, out_json: Optional[Path] = None, out_css: Optional[Path] = None) -> Dict[str, Any]:
     ctx = _load_profile(profile_dir)
     bv = ctx["brand_visual"]
@@ -196,15 +374,23 @@ def build_theme_tokens(profile_dir: Path, out_json: Optional[Path] = None, out_c
     typo = bv["typography"]
     ul_range = eg["focus_overlays"]["underline_offset_px_range"]
     motion_fx = _resolve_motion_fx(eg)
+    card_surface = _resolve_section(bv, "card_surface_style", DEFAULT_CARD_SURFACE)
+    layout_grammar = _resolve_section(eg, "layout_grammar", DEFAULT_LAYOUT_GRAMMAR)
+    vertical_sub = _resolve_section(bv, "vertical_subtitle_policy", DEFAULT_VERTICAL_SUBTITLE_POLICY)
+    audio_distinction = _resolve_section(bv, "audio_playback_distinction", DEFAULT_AUDIO_PLAYBACK_DISTINCTION)
 
     tokens = {
-        "schema_version": "1.1",
+        "schema_version": "1.2",
         "profile_id": ctx["profile"]["profile_id"],
         "theme_name": bv["theme_name"],
         "polarity": bv["polarity"],
         "palette": pal,
         "typography": typo,
         "motion_fx_profile": motion_fx,
+        "card_surface_style": card_surface,
+        "layout_grammar": layout_grammar,
+        "vertical_subtitle_policy": vertical_sub,
+        "audio_playback_distinction": audio_distinction,
         "underline_pixel_rule": {
             "offset_px_range": ul_range,
             "min_clearance_px": 2,
@@ -214,7 +400,12 @@ def build_theme_tokens(profile_dir: Path, out_json: Optional[Path] = None, out_c
         "aspect_safe_zones": {
             "16:9": {"right_margin_pct": 4, "bottom_caption_pct": 8},
             "3:4": {"side_margin_pct": 15, "bottom_caption_pct": 10},
-            "9:16": {"right_edge_max_pct": 81.94, "main_visual_bottom_max_pct": 68.5, "caption_y_pct": [70.94, 74.53]},
+            "9:16": {
+                "right_edge_max_pct": float(vertical_sub.get("safe_right_max_pct", 81.94)),
+                "safe_bottom_min_pct": float(vertical_sub.get("safe_bottom_min_pct", 30.0)),
+                "main_visual_bottom_max_pct": 68.5,
+                "caption_y_pct": [70.94, 74.53],
+            },
         },
     }
     css = (
@@ -233,6 +424,12 @@ def build_theme_tokens(profile_dir: Path, out_json: Optional[Path] = None, out_c
         f"  --ocs-transition-style: {motion_fx['transition_style']};\n"
         f"  --ocs-subtitle-motion: {motion_fx['subtitle_motion']};\n"
         f"  --ocs-bgm-energy: {motion_fx['bgm_energy']};\n"
+        f"  --ocs-card-language: {card_surface['design_language']};\n"
+        f"  --ocs-card-radius: {card_surface['corner_radius_px']}px;\n"
+        f"  --ocs-max-zoom-scale: {layout_grammar['max_zoom_scale']};\n"
+        f"  --ocs-split-left-ratio: {layout_grammar['split_left_ratio']};\n"
+        f"  --ocs-split-right-ratio: {layout_grammar['split_right_ratio']};\n"
+        f"  --ocs-vertical-sub-size: {vertical_sub['font_size_px']}px;\n"
         f"}}\n"
     )
     if out_json is not None:
@@ -377,8 +574,10 @@ def build_fx_plan(
 
 def audit_cover(spec: Dict[str, Any], profile_dir: Path) -> Dict[str, Any]:
     ctx = _load_profile(profile_dir)
+    bv = ctx["brand_visual"]
     eg = ctx["edit_grammar"]
     ch = ctx["channel_dna"]
+    cover_policy = bv.get("cover_policy") if isinstance(bv.get("cover_policy"), dict) else {}
     errors: List[Dict[str, str]] = []
 
     def fail(code: str, detail: str) -> None:
@@ -391,9 +590,25 @@ def audit_cover(spec: Dict[str, Any], profile_dir: Path) -> Dict[str, Any]:
     if eg["avatar_policy"]["mode"] == "none" and bool(spec.get("has_face", False)):
         fail("E_COVER_FACE_FORBIDDEN", "avatar_policy.mode == 'none' requires has_face == false")
 
+    if bool(cover_policy.get("forbid_owner_face", False)):
+        is_virtual = bool(spec.get("is_virtual_avatar", False))
+        allow_virtual = bool(cover_policy.get("virtual_avatar_when_concept_needed", False))
+        if bool(spec.get("has_owner_face", False)) or (bool(spec.get("has_face", False)) and not (allow_virtual and is_virtual)):
+            fail("E_COVER_OWNER_FACE_FORBIDDEN", "cover_policy.forbid_owner_face forbids creator face on cover")
+
+    if bool(cover_policy.get("forbid_wireframe_and_crosshair", False)):
+        if bool(spec.get("has_wireframe", False)) or bool(spec.get("has_crosshair", False)):
+            fail("E_COVER_WIREFRAME_FORBIDDEN", "cover_policy.forbid_wireframe_and_crosshair forbids wireframes/crosshair lines")
+
     headline = str(spec.get("headline") or "").strip()
-    if len(headline) > 20:
-        fail("E_COVER_HEADLINE_TOO_LONG", f"headline length {len(headline)} > 20")
+    max_headline_chars = int(cover_policy.get("max_headline_chars", 20))
+    if len(headline) > max_headline_chars:
+        fail("E_COVER_HEADLINE_TOO_LONG", f"headline length {len(headline)} > {max_headline_chars}")
+
+    if spec.get("text_layers") is not None and "max_text_layers" in cover_policy:
+        max_layers = int(cover_policy["max_text_layers"])
+        if int(spec["text_layers"]) > max_layers:
+            fail("E_COVER_TOO_MANY_TEXT_LAYERS", f"text_layers={int(spec['text_layers'])} > {max_layers}")
 
     contrast = float(spec.get("contrast_ratio_160px", 0.0))
     if contrast < 4.5:
@@ -418,11 +633,16 @@ def build_master_plan(
     bgm_wav: Optional[Path],
     out_dir: Path,
     platform: str = "bilibili",
-    target_lufs: float = -11.0,
-    true_peak_dbtp: float = -1.0,
+    target_lufs: Optional[float] = None,
+    true_peak_dbtp: Optional[float] = None,
 ) -> Dict[str, Any]:
     ctx = _load_profile(profile_dir)
+    bv = ctx["brand_visual"]
     motion_fx = _resolve_motion_fx(ctx["edit_grammar"])
+    vertical_sub = _resolve_section(bv, "vertical_subtitle_policy", DEFAULT_VERTICAL_SUBTITLE_POLICY)
+    audio_dist = _resolve_section(bv, "audio_playback_distinction", DEFAULT_AUDIO_PLAYBACK_DISTINCTION)
+    eff_lufs = float(target_lufs if target_lufs is not None else audio_dist.get("target_lufs_video_master", -11.0))
+    eff_tp = float(true_peak_dbtp if true_peak_dbtp is not None else audio_dist.get("video_master_true_peak_max_dbtp", -1.0))
     out_dir = out_dir.resolve()
     plat = platform.lower()
     is_clean = plat in CLEAN_PLATFORMS
@@ -434,7 +654,7 @@ def build_master_plan(
     cmd_no_bgm = [
         "ffmpeg", "-y", "-i", str(base_video), "-i", str(voice_wav),
         "-map", "0:v:0", "-map", "1:a:0", "-shortest",
-        "-c:v", "copy", "-af", f"loudnorm=I={target_lufs}:TP={true_peak_dbtp}:LRA=11",
+        "-c:v", "copy", "-af", f"loudnorm=I={eff_lufs}:TP={eff_tp}:LRA=11",
         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(no_bgm_mp4),
     ]
     requires_bgm_wav = bgm_wav is None
@@ -453,13 +673,31 @@ def build_master_plan(
         "-q:v", "5", str(out_dir / "review_contact_sheet.jpg"),
     ]
 
+    vertical_9x16_recipe: Optional[Dict[str, Any]] = None
+    if plat == "douyin":
+        src_mode = str(vertical_sub.get("source_mode", "nosub_master_burn_dedicated"))
+        vertical_9x16_recipe = {
+            "aspect": "9:16",
+            "source_mode": src_mode,
+            "requires_nosub_master": src_mode == "nosub_master_burn_dedicated",
+            "zero_double_subtitle": True,
+            "subtitle_font_size_px": int(vertical_sub.get("font_size_px", 52)),
+            "safe_bottom_min_pct": float(vertical_sub.get("safe_bottom_min_pct", 30.0)),
+            "safe_right_max_pct": float(vertical_sub.get("safe_right_max_pct", 82.0)),
+            "endcard_hold_sec": float(vertical_sub.get("endcard_hold_sec", 3.0)),
+            "endcard_bgm_fadeout_sec": float(vertical_sub.get("endcard_bgm_fadeout_sec", 2.0)),
+            "endcard_theme_bg": bv["palette"]["bg"],
+        }
+
     plan = {
-        "schema_version": "1.0",
+        "schema_version": "1.2",
         "profile_id": ctx["profile"]["profile_id"],
         "platform": plat,
         "clean_no_external_links": is_clean,
         "requires_bgm_wav": requires_bgm_wav,
-        "loudness_target": {"lufs": target_lufs, "true_peak_dbtp": true_peak_dbtp},
+        "loudness_target": {"lufs": eff_lufs, "true_peak_dbtp": eff_tp},
+        "audio_playback_distinction": audio_dist,
+        "vertical_9x16_recipe": vertical_9x16_recipe,
         "bgm_mix_profile": {
             "bgm_energy": motion_fx["bgm_energy"],
             "fx_family": motion_fx["fx_family"],
