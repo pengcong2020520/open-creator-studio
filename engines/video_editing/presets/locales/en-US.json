@@ -1,0 +1,19 @@
+{
+  "locale": "en-US",
+  "filler_tokens": [
+    "you know",
+    "basically",
+    "kind of like",
+    "um",
+    "uh"
+  ],
+  "dangling_link_lead_regex": "[,;\\s]*(?:repo|repository|project link|link|url)[:\\s]*$",
+  "broken_word_endings": [],
+  "labels": {
+    "publish_copy_heading": "Publish Copy Pack",
+    "title": "Title",
+    "summary": "Summary",
+    "chapters": "Chapters",
+    "publish_notes": "Publish Notes"
+  }
+}

@@ -9,8 +9,8 @@ from pathlib import Path
 from typing import List, Optional
 
 from .benchmark_adopt import adopt_benchmark
-from .feedback_loop import apply_dna_patch, distill_preferences, record_feedback, rollback_dna
-from .init_profile import init_profile
+from .feedback_loop import VALID_CATEGORIES, apply_dna_patch, distill_preferences, record_feedback, rollback_dna
+from .init_profile import init_profile, load_avatar_presets
 from .pack_io import export_pack, import_pack
 from .style_extractor import extract_style
 from .validator import REPO_ROOT, validate_profile
@@ -34,10 +34,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_init.add_argument("--display-name", default=None, help="Override display_name")
     p_init.add_argument("--niche", default=None, help="Override niche")
     p_init.add_argument("--tagline", default=None, help="Override tagline")
-    p_init.add_argument("--language", default=None, choices=["zh-CN", "en-US", "bilingual"])
-    p_init.add_argument("--avatar-mode", default=None, choices=["none", "circle_only", "hybrid_restrained"])
-    p_init.add_argument("--bg-color", default=None, help="Hex background color e.g. #FAF7F2")
-    p_init.add_argument("--accent-color", default=None, help="Hex accent color e.g. #B4531A")
+    p_init.add_argument("--language", default=None, help="BCP-47 language tag (e.g. zh-CN, en-US, ja-JP) or bilingual/multilingual")
+    p_init.add_argument("--avatar-mode", default=None, choices=sorted(load_avatar_presets().keys()))
+    p_init.add_argument("--bg-color", default=None, help="Hex background color in 6-digit #RRGGBB format")
+    p_init.add_argument("--accent-color", default=None, help="Hex accent color in 6-digit #RRGGBB format")
 
     p_val = sub.add_parser("validate", help="Validate all 6 public JSON files against creator-dna/v1 schemas")
     p_val.add_argument("--profile", required=True, help="Profile directory or public/ directory")
@@ -48,6 +48,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_ext.add_argument("--out-style", default=None, help="Optional explicit output path for style_dna.json")
     p_ext.add_argument("--out-chunks", default=None, help="Optional output path for sanitized rag_chunks.jsonl")
     p_ext.add_argument("--chunk-chars", type=int, default=160, help="Target chars per RAG chunk")
+    p_ext.add_argument("--language", default=None, help="Optional BCP-47 language tag (defaults to profile.json language)")
 
     p_bm = sub.add_parser("benchmark-adopt", help="Merge structured public methodology JSON into public/ profile")
     p_bm.add_argument("--profile", required=True, help="Target profile directory")
@@ -64,7 +65,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_rfb = sub.add_parser("record-feedback", help="Log a conversational preference correction under private/feedback/")
     p_rfb.add_argument("--profile", required=True, help="Profile directory")
     p_rfb.add_argument("--stage", required=True, help="Pipeline stage (e.g. script, director, editing)")
-    p_rfb.add_argument("--category", required=True, choices=["avoid_phrase", "prefer_phrase", "tone", "narrative", "pacing", "visual_fx", "avatar", "compliance"])
+    p_rfb.add_argument("--category", required=True, choices=sorted(VALID_CATEGORIES))
     p_rfb.add_argument("--note", required=True, help="Human-readable rationale")
     p_rfb.add_argument("--scope", default="recurring", choices=["recurring", "one_off"])
     p_rfb.add_argument("--before", default=None)
@@ -125,6 +126,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 out_style_path=Path(args.out_style) if args.out_style else None,
                 out_chunks_path=Path(args.out_chunks) if args.out_chunks else None,
                 chunk_chars=args.chunk_chars,
+                language=args.language,
             )
             _print_json({k: v for k, v in res.items() if k != "style_dna"})
             return 0

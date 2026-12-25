@@ -45,20 +45,22 @@ description: Cross-stage DNA-aligned independent QA reviewer for open-creator-st
 - 视觉主题极性（暖白 vs 深炭）、主背景色与 `motion_fx_profile.fx_family` / `highlight_style` / `transition_style` / `bgm_energy` 是否串台；
 - 实配 `fx_ratio` 与 DNA 目标 `fx_density_ratio` 偏差是否越界（触发 `E_DNA_DRIFT`）；
 - `avatar_policy.mode == "none"` 时是否误入出镜片段；
-- `subtitle_qa` 与 `cover_spec` 是否符合当前作者的字幕字数区间与封面规范；
+- `subtitle_qa` 与 `cover_spec` 是否符合当前作者的字幕字数区间与 `cover_policy`（`forbid_owner_face` / 零线框 / 标题字数与层级上限）；
+- 可选 `--source-gates-report` / `--vertical-subtitle-spec` / `--evidence-bundle`：按作者 DNA 动态审查 Gate 3B（`forbid_left_accent_stripe`）、Gate 3C（`max_zoom_scale` 与 `contain` 零裁边）、1:1 圆窗零变形、`vertical_subtitle_policy` 与 4 维源码实证完备性（不同风格预设得出各自 DNA 对齐的差异化审查结论）；
 - 可选 `--fx-insert-report`：拦截已规划却未真实插片（`E_FX_NOT_INSERTED`）或叠层入侵字幕带/左下圆窗安全区（`E_FX_SAFE_ZONE_VIOLATION`）。
 
 ### 3. 多视角盲评聚合裁决（`verdict`）
 ```bash
 ./engines/qa_reviewer/review.sh verdict \
   --scores work/review_scores.json \
+  --profile /path/to/creator-profile \
   --round 1 \
-  --min-score 90.0 \
   --out work/qa_verdict.json
 ```
+（`--min-score` 与 `--max-rounds` 省略时自动读取创作者 DNA `qa_and_delivery_policy`，参考示例值 `90.0` / `3` 仅作缺省参考。）
 - 均分与单评委均 `>= min_score` 且 `total_p0 == 0` → `PASS`；
-- 未达标且 `round < 3` → 生成结构化 `repair_ticket` 定点返修单（`REPAIR_REQUIRED`）；
-- `round >= 3` 仍未通过 → 自动熔断并输出 `ESCALATE_TO_OWNER`，交创作者拍板。
+- 未达标且 `round < max_rounds` → 生成结构化 `repair_ticket` 定点返修单（`REPAIR_REQUIRED`）；
+- `round >= max_rounds` 仍未通过 → 自动熔断并输出 `ESCALATE_TO_OWNER`，交创作者拍板。
 
 ### 4. 自检测试（`test`）
 ```bash

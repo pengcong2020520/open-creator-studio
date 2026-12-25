@@ -25,7 +25,7 @@ def _print_json(obj: dict) -> None:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="avatar.sh",
-        description="creator-digital-human: v2.3 restrained avatar planning, Colab packing, 6-gate QA & overlay.",
+        description="creator-digital-human: DNA-driven avatar planning, Colab packing, 6-gate QA & overlay.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -34,8 +34,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_plan.add_argument("--total-duration-sec", type=float, required=True, help="Total video duration in seconds")
     p_plan.add_argument("--shotlist", default=None, help="Optional shotlist.json path")
     p_plan.add_argument("--full-open-sec", type=float, default=None, help="Override fullscreen opening duration")
-    p_plan.add_argument("--open-mode", default="profile", choices=["profile", "hybrid_restrained", "circle_only", "none"], help="Override opening mode (use circle_only for L4 light mode)")
-    p_plan.add_argument("--max-segment-sec", type=float, default=None, help="Optional single-pass master video length cap for round_corner segments")
+    p_plan.add_argument(
+        "--open-mode",
+        default="profile",
+        choices=["profile", "hybrid_restrained", "circle_only", "none", "talking_head", "full_host", "custom"],
+        help="Override opening mode",
+    )
+    p_plan.add_argument("--max-segment-sec", type=float, default=None, help="Optional single-pass master video length cap")
     p_plan.add_argument("--manual-circle", action="store_true", help="Explicitly request circle PIP segment")
     p_plan.add_argument("--enable-silent-listen", action="store_true", help="Explicitly enable silent listen segment")
     p_plan.add_argument("--out", required=True, help="Output avatar_plan.json path")
@@ -43,15 +48,22 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_pk = sub.add_parser("pack", help="Write 0-weight remote scripts, optional inputs.tar & AST-verified Colab Drive notebook")
     p_pk.add_argument("--plan", required=True, help="Input avatar_plan.json path")
     p_pk.add_argument("--out-dir", required=True, help="Output bundle directory")
-    p_pk.add_argument("--inputs-dir", default=None, help="Optional directory of lightweight inputs (audio/ref clips) to pack into inputs.tar (0 weights)")
-    p_pk.add_argument("--drive-weight-candidates", default="", help="Optional comma-separated Drive candidate paths for existing UNet weight")
-    p_pk.add_argument("--expected-unet-sha256", default="", help="Optional expected SHA-256 for reusing existing Drive UNet weight")
+    p_pk.add_argument("--inputs-dir", default=None, help="Optional directory of lightweight inputs (0 weights)")
+    p_pk.add_argument("--drive-weight-candidates", default="", help="Optional comma-separated Drive candidate paths")
+    p_pk.add_argument("--expected-unet-sha256", default="", help="Optional expected SHA-256 for Drive UNet weight")
     p_pk.add_argument("--drive-out-subdir", default="", help="Optional Google Drive MyDrive subdirectory for outputs")
-    p_pk.add_argument("--max-segment-sec", type=float, default=None, help="Hard cap on round_corner segment duration to prevent MASTER_TOO_SHORT")
-    p_pk.add_argument("--master-nb-frames", type=int, default=None, help="Optional reference master frame count (divided by 25 fps)")
+    p_pk.add_argument("--drive-root", default=None, help="Optional Drive root directory")
+    p_pk.add_argument("--fps", type=int, default=None, help="Override video FPS")
+    p_pk.add_argument("--silence-gate-dbfs", type=float, default=None, help="Override silence gate dBFS threshold")
+    p_pk.add_argument("--audio-shift-frames", type=int, default=None, help="Override audio shift frames")
+    p_pk.add_argument("--it720-pad-frames", type=int, default=None, help="Override single-chunk tail pad frames")
+    p_pk.add_argument("--max-segment-sec", type=float, default=None, help="Hard cap on round_corner segment duration")
+    p_pk.add_argument("--master-nb-frames", type=int, default=None, help="Optional reference master frame count")
 
     p_ver = sub.add_parser("verify", help="Run 6 executable QA gates and emit repair_feedback.json")
     p_ver.add_argument("--metrics", required=True, help="Input QA metrics JSON")
+    p_ver.add_argument("--profile", default=None, help="Optional creator profile directory")
+    p_ver.add_argument("--thresholds-json", default=None, help="Optional JSON file overriding QA thresholds")
     p_ver.add_argument("--round", dest="round_num", type=int, default=1)
     p_ver.add_argument("--max-rounds", type=int, default=3)
     p_ver.add_argument("--out-feedback", default=None, help="Optional repair_feedback.json output path")
@@ -59,12 +71,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_ov = sub.add_parser("compose-overlay", help="Build deterministic ffmpeg overlay command for circle PIP")
     p_ov.add_argument("--base-video", required=True, help="Base main video path")
     p_ov.add_argument("--clip", default=None, help="Single avatar overlay video path")
-    p_ov.add_argument("--manifest", default=None, help="Avatar manifest JSON path (optional clip_path & duration_sec)")
+    p_ov.add_argument("--manifest", default=None, help="Avatar manifest JSON path")
     p_ov.add_argument("--clip-duration-sec", type=float, default=None, help="Clip duration in seconds for dynamic fade-out")
     p_ov.add_argument("--out-mp4", required=True, help="Output composed MP4 path")
     p_ov.add_argument("--canvas-w", type=int, default=1920)
     p_ov.add_argument("--canvas-h", type=int, default=1080)
-    p_ov.add_argument("--diameter-px", type=int, default=252)
+    p_ov.add_argument("--diameter-px", type=int, default=None, help="Override circle diameter (defaults to DNA avatar_policy)")
+    p_ov.add_argument("--fade-sec", type=float, default=None, help="Override circle fade-out seconds (defaults to DNA)")
+    p_ov.add_argument("--fps", type=int, default=None, help="Override overlay mask FPS")
+    p_ov.add_argument("--profile", default=None, help="Optional creator profile directory")
+    p_ov.add_argument("--src-w", type=int, default=None, help="Source avatar clip width for 1:1 square crop")
+    p_ov.add_argument("--src-h", type=int, default=None, help="Source avatar clip height for 1:1 square crop")
+    p_ov.add_argument("--start-sec", type=float, default=0.0, help="Timeline start offset in seconds")
     p_ov.add_argument("--dry-run", action="store_true", help="Emit command & filter graph without checking disk files")
 
     sub.add_parser("test", help="Run digital_human unit tests")
@@ -103,13 +121,25 @@ def main(argv: Optional[List[str]] = None) -> int:
                 drive_out_subdir=args.drive_out_subdir,
                 max_segment_sec=args.max_segment_sec,
                 master_nb_frames=args.master_nb_frames,
+                fps=args.fps,
+                silence_gate_dbfs=args.silence_gate_dbfs,
+                audio_shift_frames=args.audio_shift_frames,
+                it720_pad_frames=args.it720_pad_frames,
+                drive_root=args.drive_root,
             )
             _print_json(res)
             return 0
 
         if args.command == "verify":
             m = json.loads(Path(args.metrics).read_text(encoding="utf-8"))
-            res = verify_avatar_outputs(m, round_num=args.round_num, max_rounds=args.max_rounds)
+            thr = json.loads(Path(args.thresholds_json).read_text(encoding="utf-8")) if args.thresholds_json else None
+            res = verify_avatar_outputs(
+                m,
+                round_num=args.round_num,
+                max_rounds=args.max_rounds,
+                profile_dir=Path(args.profile) if args.profile else None,
+                thresholds=thr,
+            )
             if args.out_feedback:
                 fp = Path(args.out_feedback).resolve()
                 fp.parent.mkdir(parents=True, exist_ok=True)
@@ -127,7 +157,13 @@ def main(argv: Optional[List[str]] = None) -> int:
                 canvas_w=args.canvas_w,
                 canvas_h=args.canvas_h,
                 diameter_px=args.diameter_px,
+                fade_sec=args.fade_sec,
                 dry_run=bool(args.dry_run),
+                profile_dir=Path(args.profile) if args.profile else None,
+                src_w=args.src_w,
+                src_h=args.src_h,
+                start_sec=args.start_sec,
+                fps=args.fps,
             )
             _print_json(res)
             return 0

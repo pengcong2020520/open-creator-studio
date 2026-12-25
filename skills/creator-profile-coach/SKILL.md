@@ -15,7 +15,7 @@ description: 引导创作者建立、校验、迭代并分享符合 creator-dna/
 | `extract-style` | 从历史 `.txt`/`.md` 统计句式节奏与口语习惯，增量更新 `style_dna.json` 并产出保留原标点的脱敏 `rag_chunks.jsonl` |
 | `benchmark-adopt` | 将宿主 Agent 拆解出的标杆创作者公开方法论 JSON 经内存全量校验后原子合入 `public/` |
 | `validate` | 校验全部 6 份 `public/*.json`、可选 `growth_roadmap.md` 与跨字段不变量 |
-| `record-feedback` | 记录对话中的偏好纠偏至 `private/feedback/feedback_log.jsonl`（严格区分 `recurring` 与 `one_off`） |
+| `record-feedback` | 记录对话中的偏好纠偏至 `private/feedback/feedback_log.jsonl`（严格区分 `recurring` 与 `one_off`，Python API 支持 `record_feedback_batch` 批量沉淀整期复盘多条反馈并安全演进 v1.2 扩展字段） |
 | `distill-preferences` | 汇总 `pending` 且 `recurring` 的纠偏（含可选改稿 Diff）生成可审阅 `dna_preference_patch.json` |
 | `apply-dna-patch` | 内存 Schema 校验 → 备份至 `private/dna_history/` → 原子写回 `public/`（可选 `--append-rag`） |
 | `rollback-dna` | 从 `private/dna_history/` 快照一键原子回滚 `public/` 并复检 Schema |
@@ -27,7 +27,7 @@ description: 引导创作者建立、校验、迭代并分享符合 creator-dna/
 
 ### 1. 初始化档案（`init`）
 
-先向用户确认 4 个关键问题：赛道定位、受众画像、视觉倾向（暖白纸感 / 深炭极客 / 自定义色值）、出镜偏好（`none` / `circle_only` / `hybrid_restrained` 约 10% 克制出镜）。然后运行：
+先向用户确认 4 个关键问题：赛道定位、受众画像、视觉倾向（暖白纸感 / 深炭极客 / 空白中性 / 自定义色值）、出镜偏好（`none` / `circle_only` / `hybrid_restrained` / `talking_head` / `full_host` / `custom`，具体配比与色值以用户确认值为准，下方命令中参数仅为示例）。然后运行：
 
 ```bash
 ./engines/profile_coach/coach.sh init \

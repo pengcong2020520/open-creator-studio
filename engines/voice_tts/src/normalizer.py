@@ -1,4 +1,4 @@
-"""Text normalizer with zero-cue guard, boundary-protected lexicon rules & v2.6 spoken_unit_len."""
+"""Text normalizer with zero-cue guard, externalized locale boundary rules & mixed spoken_unit_len."""
 from __future__ import annotations
 
 import json
@@ -6,22 +6,35 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+ENGINE_ROOT = Path(__file__).resolve().parents[1]
+LOCALES_DIR = ENGINE_ROOT / "presets" / "locales"
+VOICE_DEFAULTS_PATH = ENGINE_ROOT / "presets" / "voice_defaults.json"
+
 _HAN_RE = re.compile(r"[\u4e00-\u9fff]")
 _EN_WORD_RE = re.compile(r"[A-Za-z]+")
 _DIGIT_RE = re.compile(r"\d+")
 _VOWEL_GROUP_RE = re.compile(r"[aeiouy]+", re.IGNORECASE)
 _CLAUSE_SPLIT_RE = re.compile(r"(?<=[。！？!?；;])")
 
-CONTINUOUS_HEAD_PREFIXES: Tuple[str, ...] = (
-    "然后", "但是", "所以", "而且", "再加上", "或者", "毕竟", "另外", "同时", "接着", "甚至", "反而",
-)
 
-# Built-in boundary-protected numeric counter rule: "2句" -> "两句" (never mutates 第2句/12句/22句)
-_BOUNDARY_RULES: Tuple[Tuple[re.Pattern[str], str, str], ...] = (
-    (re.compile(r"(?<![0-9第])2(?=句)"), "两", "2句->两句"),
-    (re.compile(r"(?<![0-9第])2(?=个)"), "两", "2个->两个"),
-    (re.compile(r"(?<![0-9第])2(?=步)"), "两", "2步->两步"),
-)
+def _load_locale_rules(language: Optional[str]) -> Dict[str, Any]:
+    if not language:
+        return {"continuous_head_prefixes": [], "numeric_boundary_rules": []}
+    lang = str(language).strip()
+    candidates = [LOCALES_DIR / f"{lang}.json"]
+    if lang.lower().startswith("zh") or lang.lower() == "bilingual":
+        candidates.append(LOCALES_DIR / "zh-CN.json")
+    elif lang.lower().startswith("en"):
+        candidates.append(LOCALES_DIR / "en-US.json")
+    for fp in candidates:
+        if fp.is_file():
+            return json.loads(fp.read_text(encoding="utf-8"))
+    return {"continuous_head_prefixes": [], "numeric_boundary_rules": []}
+
+
+def _load_stitch_defaults() -> Dict[str, Any]:
+    data = json.loads(VOICE_DEFAULTS_PATH.read_text(encoding="utf-8"))
+    return dict(data.get("stitch") or {})
 
 
 def _resolve_public_dir(profile_dir: Path) -> Path:
@@ -34,7 +47,6 @@ def _resolve_public_dir(profile_dir: Path) -> Path:
 def _estimate_english_syllables(word: str) -> int:
     w = word.lower()
     if len(w) <= 3:
-        # Likely short acronym or short word (e.g. API, CLI, TTS)
         if word.isupper() and len(word) >= 2:
             return len(word)
         return 1
@@ -46,10 +58,7 @@ def _estimate_english_syllables(word: str) -> int:
 
 
 def spoken_unit_len(text: str) -> int:
-    """
-    v2.6 mixed ZH+EN spoken unit count (han chars + English syllable equivalents + digits).
-    Prevents English-heavy beats from appearing artificially slow when counting Han chars only.
-    """
+    """Mixed CJK+Latin spoken unit count (han chars + English syllable equivalents + digits)."""
     if not text:
         return 0
     han = len(_HAN_RE.findall(text))
@@ -59,24 +68,47 @@ def spoken_unit_len(text: str) -> int:
 
 
 def _load_lexicon_and_pacing(profile_dir: Optional[Path]) -> Dict[str, Any]:
+    sdef = _load_stitch_defaults()
     cfg: Dict[str, Any] = {
+        "language": "",
         "english_terms": [],
         "polyphones": [],
         "domain_acronyms": [],
+        "continuous_head_prefixes": [],
+        "numeric_boundary_rules": [],
         "sweet_spot_beat_chars": [45, 78],
         "max_beat_chars": 92,
         "target_chars_per_sec": 4.8,
-        "pause_ms": {"continuous": 180, "sentence": 220, "question": 280, "section": 380},
+        "pause_ms": {
+            "continuous": 180,
+            "sentence": 220,
+            "question": 280,
+            "section": 380,
+            "ending": int(sdef.get("default_ending_pause_ms", 550)),
+        },
     }
     if not profile_dir:
         return cfg
     pub = _resolve_public_dir(profile_dir)
+    prof_fp = pub / "profile.json"
+    if prof_fp.exists():
+        cfg["language"] = str(json.loads(prof_fp.read_text(encoding="utf-8")).get("language") or "")
+
+    loc = _load_locale_rules(cfg["language"])
+    cfg["continuous_head_prefixes"] = list(loc.get("continuous_head_prefixes") or [])
+    cfg["numeric_boundary_rules"] = list(loc.get("numeric_boundary_rules") or [])
+
     lex_fp = pub / "voice_lexicon.json"
     if lex_fp.exists():
         lex = json.loads(lex_fp.read_text(encoding="utf-8"))
         cfg["english_terms"] = list(lex.get("english_terms") or [])
         cfg["polyphones"] = list(lex.get("polyphones") or [])
         cfg["domain_acronyms"] = list(lex.get("domain_acronyms") or [])
+        if isinstance(lex.get("continuous_head_prefixes"), list):
+            cfg["continuous_head_prefixes"] = [str(x) for x in lex["continuous_head_prefixes"] if str(x)]
+        if isinstance(lex.get("numeric_boundary_rules"), list):
+            cfg["numeric_boundary_rules"] = list(lex["numeric_boundary_rules"])
+
     sd_fp = pub / "style_dna.json"
     if sd_fp.exists():
         sd = json.loads(sd_fp.read_text(encoding="utf-8"))
@@ -93,19 +125,23 @@ def _load_lexicon_and_pacing(profile_dir: Optional[Path]) -> Dict[str, Any]:
 
 
 def apply_lexicon_with_boundaries(text: str, cfg: Dict[str, Any]) -> Tuple[str, List[str], List[Dict[str, str]]]:
-    """Apply boundary-protected numeric/polyphone/english term rules and emit polyphone reading hints."""
+    """Apply boundary-protected numeric/polyphone/english term rules loaded from DNA/locale config."""
     tts_text = text
     applied: List[str] = []
     polyphone_hints: List[Dict[str, str]] = []
 
-    # 1. Built-in numeric counter boundary rules
-    for pat, repl, label in _BOUNDARY_RULES:
+    for rule in cfg.get("numeric_boundary_rules") or []:
+        pat_str = str(rule.get("pattern") or "")
+        repl = str(rule.get("replacement") or "")
+        label = str(rule.get("note") or f"{pat_str}->{repl}")
+        if not pat_str:
+            continue
+        pat = re.compile(pat_str)
         new_text, n = pat.subn(repl, tts_text)
         if n > 0:
             tts_text = new_text
             applied.append(f"{label} (x{n})")
 
-    # 2. English terms from voice_lexicon.json (word-boundary safe)
     for item in cfg.get("english_terms") or []:
         term = str(item.get("term") or "").strip()
         hint = str(item.get("spoken_hint") or "").strip()
@@ -117,7 +153,6 @@ def apply_lexicon_with_boundaries(text: str, cfg: Dict[str, Any]) -> Tuple[str, 
             tts_text = new_text
             applied.append(f"{term}->{hint} (x{n})")
 
-    # 3. Domain acronyms (word-boundary safe; only replace when spoken_hint differs)
     for item in cfg.get("domain_acronyms") or []:
         acr = str(item.get("acronym") or "").strip()
         hint = str(item.get("spoken_hint") or "").strip()
@@ -129,7 +164,6 @@ def apply_lexicon_with_boundaries(text: str, cfg: Dict[str, Any]) -> Tuple[str, 
             tts_text = new_text
             applied.append(f"{acr}->{hint} (x{n})")
 
-    # 4. Polyphones: emit structured reading hints for every matched phrase; apply tts_replace (or legacy replace) if set
     for item in cfg.get("polyphones") or []:
         phrase = str(item.get("phrase") or "").strip()
         reading_hint = str(item.get("reading_hint") or "").strip()
@@ -156,7 +190,7 @@ def _split_into_beats(
         sentences = [s.strip() for s in _CLAUSE_SPLIT_RE.split(para) if s.strip()]
         buf: List[str] = []
         buf_units = 0
-        for s_idx, sent in enumerate(sentences):
+        for sent in sentences:
             su = spoken_unit_len(sent)
             if buf and (buf_units + su > max_units or (buf_units >= sweet_min and buf_units + su > sweet_max)):
                 joined = "".join(buf)
@@ -187,7 +221,6 @@ def normalize_script_to_plan(
     profile_dir: Optional[Path] = None,
     out_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
-    # Hard code-level zero director-cue residue assertion
     if "【" in raw_text or "】" in raw_text:
         raise ValueError(
             "Input text still contains director cue brackets '【' or '】'. "
@@ -199,6 +232,7 @@ def normalize_script_to_plan(
     max_units = int(cfg["max_beat_chars"])
     pause_ms = cfg["pause_ms"]
     target_rate = float(cfg["target_chars_per_sec"])
+    cont_prefixes = tuple(str(p) for p in (cfg.get("continuous_head_prefixes") or []) if str(p))
 
     raw_beats = _split_into_beats(raw_text, sweet_min=sweet_min, sweet_max=sweet_max, max_units=max_units)
     if not raw_beats:
@@ -214,15 +248,14 @@ def normalize_script_to_plan(
         total_polyphone_hints += len(phints)
         units_disp = spoken_unit_len(disp)
         units_tts = spoken_unit_len(tts_text)
-        # Determine natural breath gap after this beat
-        nxt_head = raw_beats[idx + 1]["text"][:4] if idx + 1 < len(raw_beats) else ""
+        nxt_head = raw_beats[idx + 1]["text"][:8].lower() if idx + 1 < len(raw_beats) else ""
         if idx + 1 == len(raw_beats):
-            gap_ms = 550
+            gap_ms = int(pause_ms.get("ending", 550))
         elif b["is_para_end"]:
             gap_ms = int(pause_ms.get("section", 380))
         elif b["is_question"]:
             gap_ms = int(pause_ms.get("question", 280))
-        elif any(nxt_head.startswith(p) for p in CONTINUOUS_HEAD_PREFIXES):
+        elif cont_prefixes and any(nxt_head.startswith(p.lower()) for p in cont_prefixes):
             gap_ms = int(pause_ms.get("continuous", 180))
         else:
             gap_ms = int(pause_ms.get("sentence", 220))
@@ -244,6 +277,7 @@ def normalize_script_to_plan(
     plan = {
         "schema_version": "1.0",
         "pipeline_version": "v2.6",
+        "language": cfg["language"] or None,
         "target_spoken_units_per_sec": target_rate,
         "sweet_spot_units": [sweet_min, sweet_max],
         "max_units": max_units,

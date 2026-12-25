@@ -4,26 +4,56 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
+ENGINE_ROOT = Path(__file__).resolve().parents[1]
+LOCALES_DIR = ENGINE_ROOT / "presets" / "locales"
 _CUE_RE = re.compile(r"【([^】]*)】")
 
 
-def _classify_cue(cue_text: str) -> str:
+def _load_cue_keywords(custom_keywords: Optional[Dict[str, List[str]]] = None) -> Dict[str, List[str]]:
+    merged: Dict[str, List[str]] = {"visual_cut": [], "pacing": [], "audio_cue": []}
+    if LOCALES_DIR.is_dir():
+        for fp in sorted(LOCALES_DIR.glob("*.json")):
+            try:
+                data = json.loads(fp.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            ck = data.get("cue_keywords")
+            if isinstance(ck, dict):
+                for cat in merged:
+                    for kw in ck.get(cat) or []:
+                        s = str(kw).strip()
+                        if s and s not in merged[cat]:
+                            merged[cat].append(s)
+    if isinstance(custom_keywords, dict):
+        for cat, kws in custom_keywords.items():
+            merged.setdefault(cat, [])
+            for kw in kws or []:
+                s = str(kw).strip()
+                if s and s not in merged[cat]:
+                    merged[cat].append(s)
+    return merged
+
+
+def _classify_cue(cue_text: str, cue_keywords: Optional[Dict[str, List[str]]] = None) -> str:
     t = cue_text.upper()
     if "PAUSE_CLICK_PLAY" in t:
         return "audio_insert"
-    if any(k in cue_text for k in ("切", "特写", "全屏", "圆窗", "镜头", "画面", "录屏")):
-        return "visual_cut"
-    if any(k in cue_text for k in ("停顿", "留白", "气口", "慢")):
-        return "pacing"
-    if any(k in cue_text for k in ("音效", "BGM", "音乐", "SFX")):
-        return "audio_cue"
+    kw_map = cue_keywords if cue_keywords is not None else _load_cue_keywords()
+    low = cue_text.lower()
+    for cat in ("visual_cut", "pacing", "audio_cue"):
+        for kw in kw_map.get(cat) or []:
+            matched = (kw.lower() in low) if kw.isascii() else (kw in cue_text)
+            if matched:
+                return cat
     return "director_note"
 
 
-def strip_director_cues(script_text: str) -> Dict[str, Any]:
-    # Verify bracket balance before extraction
+def strip_director_cues(
+    script_text: str,
+    cue_keywords: Optional[Dict[str, List[str]]] = None,
+) -> Dict[str, Any]:
     depth = 0
     for ch in script_text:
         if ch == "【":
@@ -35,6 +65,7 @@ def strip_director_cues(script_text: str) -> Dict[str, Any]:
     if depth != 0:
         raise ValueError(f"Unclosed director cue bracket '【' detected (depth={depth}).")
 
+    kw_map = _load_cue_keywords(cue_keywords)
     cues: List[Dict[str, Any]] = []
     clean_lines: List[str] = []
     running_offset = 0
@@ -49,7 +80,7 @@ def strip_director_cues(script_text: str) -> Dict[str, Any]:
             beat_idx += 1
         for m in line_cues:
             txt = m.group(1).strip()
-            action_type = _classify_cue(txt)
+            action_type = _classify_cue(txt, kw_map)
             cue_obj: Dict[str, Any] = {
                 "cue_id": f"cue_{len(cues) + 1:03d}",
                 "beat_index": max(1, beat_idx),
@@ -66,7 +97,6 @@ def strip_director_cues(script_text: str) -> Dict[str, Any]:
         running_offset += len(cleaned) + 1
 
     clean_text = "\n".join(clean_lines).strip() + "\n"
-    # Hard code-level zero-residue assertion
     if "【" in clean_text or "】" in clean_text:
         raise AssertionError("Director cue residue detected after stripping!")
 

@@ -1,0 +1,58 @@
+{
+  "schema_version": "1.0",
+  "skip_dirs": [
+    ".git",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    "node_modules",
+    ".venv",
+    "venv"
+  ],
+  "config_exempt_dirs": [
+    "config",
+    "configs",
+    "presets",
+    "templates",
+    "fixtures",
+    "__fixtures__",
+    "community-profiles"
+  ],
+  "model_codename_patterns": [
+    "\\bgemini[-_](?:4[-_])?(?:neon|helium|carbon|hydrogen)\\b",
+    "\\bgpt-[456]\\.[0-9]",
+    "\\bclaude-(?:3|4|sonnet|opus|haiku)",
+    "\\bgrok-4\\.",
+    "\\bdeepseek-v[0-9]",
+    "\\bopencode-go/"
+  ],
+  "platform_branch_patterns": [
+    "\\bif\\s+[a-zA-Z_][a-zA-Z0-9_]*\\s*==\\s*[\"'](?:xiaohongshu|douyin|bilibili)[\"']",
+    "\\bCLEAN_PLATFORMS\\b",
+    "\\bfor\\s+[a-zA-Z_][a-zA-Z0-9_]*\\s+in\\s*\\[\\s*[\"']bilibili[\"']"
+  ],
+  "single_episode_literals": [
+    "心里就踏实多了",
+    "这样才做得长久",
+    "免费开源！一条龙",
+    "04 选题",
+    "06 分镜",
+    "｜可复现攻略",
+    "直接看结果：",
+    "可视化暖白分镜板",
+    "volume=-12.5dB"
+  ],
+  "deprecated_schema_key_parts": [
+    ["require_dual_independent_", "neon_review"],
+    ["xiaohongshu_", "forbid_external_urls"],
+    ["xiaohongshu_", "strict_zero_terms"],
+    ["xiaohongshu_", "require_dedicated_sanitized_assets"],
+    ["douyin_", "highlight_duration_sec"]
+  ],
+  "hex_color_regex": "(?<![0-9A-Fa-f])#[0-9A-Fa-f]{6}(?![0-9A-Fa-f])",
+  "theme_contract_markers": [
+    "/* @theme-contract */",
+    "# @theme-contract"
+  ],
+  "local_home_path_regex": "(?:(?<![A-Za-z0-9_])/(?:Users|home)/[A-Za-z0-9._-]+)"
+}

@@ -31,27 +31,32 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_guide = sub.add_parser("guide", help="Generate preflight shooting/recording checklist for L0/L1/L2 tier")
     p_guide.add_argument("--tier", default="L1", choices=["L0", "L1", "L2"])
     p_guide.add_argument("--format", default="json", choices=["json", "md"])
+    p_guide.add_argument("--language", default=None, help="Optional language tag (e.g. zh-CN, en-US)")
     p_guide.add_argument("--no-reuse-guide", action="store_true")
     p_guide.add_argument("--out", default=None, help="Optional file path to save output")
 
     p_cue = sub.add_parser("cue-card", help="Generate customized 15-minute 'one take, two uses' teleprompter cue card")
     p_cue.add_argument("--domain-terms", default="", help="Comma-separated industry terms to weave into sentences")
-    p_cue.add_argument("--profile", default=None, help="Optional creator profile directory to read public/voice_lexicon.json")
+    p_cue.add_argument("--profile", default=None, help="Optional creator profile directory to read public/voice_lexicon.json & DNA")
     p_cue.add_argument("--lexicon", default=None, help="Optional explicit path to voice_lexicon.json")
-    p_cue.add_argument("--creator-label", default="个人频道", help="Label printed on cue card header")
+    p_cue.add_argument("--creator-label", default=None, help="Label printed on cue card header (defaults to profile display_name)")
+    p_cue.add_argument("--language", default=None, help="Optional language tag (defaults to profile.json language)")
     p_cue.add_argument("--no-listening", action="store_true", help="Omit optional 2-minute closed-mouth listening section")
     p_cue.add_argument("--format", default="md", choices=["json", "md"])
     p_cue.add_argument("--out", default=None, help="Optional file path to save output")
 
-    p_aud = sub.add_parser("audit", help="Audit metrics JSON, WAV, or video file and emit Chinese rework advice")
+    p_aud = sub.add_parser("audit", help="Audit metrics JSON, WAV, or video file and emit actionable rework advice")
     p_aud.add_argument("--input", required=True, help="Path to metrics .json, .wav, or video file")
     p_aud.add_argument("--mode", default="auto", choices=["auto", "wav", "video"])
     p_aud.add_argument("--listening", action="store_true", help="Apply closed-mouth listening clip thresholds")
+    p_aud.add_argument("--thresholds-json", default=None, help="Optional JSON file overriding default audit thresholds")
 
     p_pk = sub.add_parser("pack-train", help="Generate Drive-persistent Colab training Notebook (.ipynb)")
     p_pk.add_argument("--out", required=True, help="Output .ipynb path")
     p_pk.add_argument("--mode", default="both", choices=["tts", "avatar", "both", "tts_qwen3", "dh_musetalk15"])
-    p_pk.add_argument("--gpu", default="L4", choices=["L4", "A100-40G", "A100-80G"])
+    p_pk.add_argument("--gpu", default="L4", help="GPU profile key defined in train_recipes.json (e.g. L4, A100-40G, A100-80G)")
+    p_pk.add_argument("--recipe", default=None, help="Recipe name or path to custom train_recipes.json")
+    p_pk.add_argument("--drive-mount-root", default=None, help="Optional cloud drive mount root")
     p_pk.add_argument("--archive-name", default="creator_dataset.tar")
     p_pk.add_argument("--expected-sha256", default="REPLACE_WITH_DATASET_SHA256")
     p_pk.add_argument("--drive-subdir", default="open_creator_studio_runs")
@@ -60,6 +65,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     p_ev = sub.add_parser("eval-report", help="Render evaluation acceptance report from metrics JSON")
     p_ev.add_argument("--input", required=True, help="Evaluation metrics JSON path")
+    p_ev.add_argument("--thresholds-json", default=None, help="Optional JSON file overriding default evaluation thresholds")
     p_ev.add_argument("--format", default="json", choices=["json", "md"])
 
     sub.add_parser("test", help="Run clone_mentor tests via repository test suite")
@@ -68,7 +74,11 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     try:
         if args.command == "guide":
-            g = build_guide(tier=args.tier, include_reuse_guide=not args.no_reuse_guide)
+            g = build_guide(
+                tier=args.tier,
+                include_reuse_guide=not args.no_reuse_guide,
+                language=args.language,
+            )
             rendered = render_guide_markdown(g) if args.format == "md" else json.dumps(g, ensure_ascii=False, indent=2) + "\n"
             if args.out:
                 out_p = Path(args.out).resolve()
@@ -87,6 +97,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 creator_label=args.creator_label,
                 profile_dir=Path(args.profile) if args.profile else None,
                 lexicon_path=Path(args.lexicon) if args.lexicon else None,
+                language=args.language,
             )
             output = render_cue_card_markdown(card) if args.format == "md" else json.dumps(card, ensure_ascii=False, indent=2) + "\n"
             if args.out:
@@ -99,7 +110,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
 
         if args.command == "audit":
-            res = audit_file(Path(args.input), mode=args.mode, is_listening_clip=args.listening)
+            res = audit_file(
+                Path(args.input),
+                mode=args.mode,
+                is_listening_clip=args.listening,
+                thresholds_json=Path(args.thresholds_json) if args.thresholds_json else None,
+            )
             _print_json(res)
             return 0 if res["ok"] else 1
 
@@ -113,12 +129,17 @@ def main(argv: Optional[List[str]] = None) -> int:
                 drive_subdir=args.drive_subdir,
                 silent_ratio=args.silent_ratio,
                 auto_unassign_after_done=not args.no_auto_unassign,
+                recipe=args.recipe,
+                drive_mount_root=args.drive_mount_root,
             )
             _print_json(res)
             return 0
 
         if args.command == "eval-report":
-            rep = eval_report_from_file(Path(args.input))
+            rep = eval_report_from_file(
+                Path(args.input),
+                thresholds_json=Path(args.thresholds_json) if args.thresholds_json else None,
+            )
             if args.format == "md":
                 print(render_eval_markdown(rep), end="")
             else:

@@ -183,6 +183,75 @@ class TestSchemaAndCommunityProfiles(unittest.TestCase):
             ):
                 self.assertIn(expected, joined)
 
+    def test_v12_schema_extensions_cross_fields_and_v10_backward_compat(self) -> None:
+        # 1. Both community presets contain contrasting v1.2 fields and pass strict validation
+        warm_pub = REPO_ROOT / "community-profiles" / "tech-warm-paper" / "public"
+        dark_pub = REPO_ROOT / "community-profiles" / "geek-dark-minimal" / "public"
+        warm_bv = json.loads((warm_pub / "brand_visual.json").read_text(encoding="utf-8"))
+        dark_bv = json.loads((dark_pub / "brand_visual.json").read_text(encoding="utf-8"))
+        warm_eg = json.loads((warm_pub / "edit_grammar.json").read_text(encoding="utf-8"))
+        dark_eg = json.loads((dark_pub / "edit_grammar.json").read_text(encoding="utf-8"))
+        self.assertEqual(warm_bv["card_surface_style"]["design_language"], "mac_minimal_solid_block")
+        self.assertTrue(warm_bv["card_surface_style"]["forbid_left_accent_stripe"])
+        self.assertTrue(warm_eg["layout_grammar"]["forbid_code_and_dark_terminal"])
+        self.assertEqual(dark_bv["card_surface_style"]["design_language"], "dark_neon_frame")
+        self.assertFalse(dark_bv["card_surface_style"]["forbid_left_accent_stripe"])
+        self.assertFalse(dark_eg["layout_grammar"]["forbid_code_and_dark_terminal"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            # 2. Backward compatibility: stripping ALL 11 v1.2 optional objects must still pass 100%
+            legacy = td / "legacy-v10"
+            shutil.copytree(warm_pub, legacy / "public")
+            for fn, keys in (
+                ("brand_visual.json", ("card_surface_style", "cover_policy", "vertical_subtitle_policy", "audio_playback_distinction")),
+                ("edit_grammar.json", ("layout_grammar", "sync_and_capture_policy", "avatar_crop_policy", "qa_and_delivery_policy")),
+                ("style_dna.json", ("expression_guardrails",)),
+                ("channel_dna.json", ("title_grammar", "platform_compliance_gates")),
+            ):
+                fp = legacy / "public" / fn
+                d = json.loads(fp.read_text(encoding="utf-8"))
+                for k in keys:
+                    d.pop(k, None)
+                fp.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
+            legacy_res = validate_profile(legacy)
+            self.assertTrue(legacy_res["ok"], f"Legacy v1.0/v1.1 compat failed: {legacy_res['errors']}")
+
+            # 3. Cross-field invariants for v1.2 extensions catch invalid values
+            bad = td / "bad-v12"
+            shutil.copytree(warm_pub, bad / "public")
+            eg_fp = bad / "public" / "edit_grammar.json"
+            eg = json.loads(eg_fp.read_text(encoding="utf-8"))
+            eg["layout_grammar"]["split_left_ratio"] = 0.5
+            eg["layout_grammar"]["split_right_ratio"] = 0.7
+            eg["layout_grammar"]["max_zoom_scale"] = 4.5
+            eg["layout_grammar"]["slider_full_travel_pct"] = [80, 20]
+            eg_fp.write_text(json.dumps(eg, ensure_ascii=False, indent=2), encoding="utf-8")
+
+            bv_fp = bad / "public" / "brand_visual.json"
+            bv = json.loads(bv_fp.read_text(encoding="utf-8"))
+            bv["vertical_subtitle_policy"]["safe_bottom_min_pct"] = 5.0
+            bv["vertical_subtitle_policy"]["safe_right_max_pct"] = 99.0
+            bv_fp.write_text(json.dumps(bv, ensure_ascii=False, indent=2), encoding="utf-8")
+
+            ch_fp = bad / "public" / "channel_dna.json"
+            ch = json.loads(ch_fp.read_text(encoding="utf-8"))
+            ch["title_grammar"]["preferred_char_range"] = [30, 12]
+            ch_fp.write_text(json.dumps(ch, ensure_ascii=False, indent=2), encoding="utf-8")
+
+            bad_res = validate_profile(bad)
+            self.assertFalse(bad_res["ok"])
+            joined = "\n".join(bad_res["errors"])
+            for exp in (
+                "split_left_ratio + split_right_ratio",
+                "max_zoom_scale",
+                "slider_full_travel_pct[0] >= [1]",
+                "safe_bottom_min_pct",
+                "safe_right_max_pct",
+                "preferred_char_range[0] > [1]",
+            ):
+                self.assertIn(exp, joined, f"Missing {exp} in {joined}")
+
 
 class TestProfileCoachEngine(unittest.TestCase):
     def test_init_profile_uses_master_plan_private_layout(self) -> None:
@@ -520,7 +589,8 @@ class TestCloneMentorEngine(unittest.TestCase):
                 '"audio_shift_frames": -1',
                 '"allow_pingpong": False',
                 '"it720_pad_to_frames": 87',
-                'float(stats["mouth_lap_med"]) < 6.4',
+                '"mouth_lap_med_min": 6.4',
+                'float(stats["mouth_lap_med"]) < lap_min',
             ):
                 self.assertIn(required, all_code, f"Missing in notebook: {required}")
 

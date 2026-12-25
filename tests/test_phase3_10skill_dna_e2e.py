@@ -14,7 +14,13 @@ if str(REPO_ROOT) not in sys.path:
 
 from engines.growth_retro.src.evolve import run_evolve
 from engines.growth_retro.src.patcher import apply_patch
-from engines.profile_coach.src.feedback_loop import apply_dna_patch, distill_preferences, record_feedback, rollback_dna
+from engines.profile_coach.src.feedback_loop import (
+    apply_dna_patch,
+    distill_preferences,
+    record_feedback,
+    record_feedback_batch,
+    rollback_dna,
+)
 from engines.profile_coach.src.validator import validate_profile
 from engines.qa_reviewer.src.reviewer import audit_dna_alignment, build_rubric
 from engines.script_style.src.linter import lint_script
@@ -453,6 +459,75 @@ class TestPhase3TenSkillDNAE2E(unittest.TestCase):
             ch_bad["viral_genes"]["optimal_duration_sec"] = [500, 200]
             ch_fp.write_text(json.dumps(ch_bad, ensure_ascii=False), encoding="utf-8")
             self.assertFalse(validate_profile(prof_dir)["ok"])
+
+    def test_inner_loop_batch_retro_evolves_v12_extensions_and_rolls_back(self) -> None:
+        """Batch episode feedback separates recurring vs one_off and promotes v1.2 DNA extensions safely."""
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            prof_dir = td / "prof_v12"
+            shutil.copytree(self.dark, prof_dir)
+            pub_dir = prof_dir / "public"
+            orig_bv = (pub_dir / "brand_visual.json").read_bytes()
+            orig_eg = (pub_dir / "edit_grammar.json").read_bytes()
+
+            batch = record_feedback_batch(
+                prof_dir,
+                [
+                    {
+                        "stage": "editing",
+                        "category": "visual_fx",
+                        "scope": "recurring",
+                        "note": "禁用卡片左侧竖向强调条",
+                        "target_file": "brand_visual.json",
+                        "target_path": "card_surface_style.forbid_left_accent_stripe",
+                        "operation": "set",
+                        "proposed_value": True,
+                    },
+                    {
+                        "stage": "director",
+                        "category": "visual_fx",
+                        "scope": "recurring",
+                        "note": "收紧实操画面最大缩放倍率至 1.15",
+                        "target_file": "edit_grammar.json",
+                        "target_path": "layout_grammar.max_zoom_scale",
+                        "operation": "set",
+                        "proposed_value": 1.15,
+                    },
+                    {
+                        "stage": "editing",
+                        "category": "visual_fx",
+                        "scope": "one_off",
+                        "note": "本期临时放大局部看参数",
+                        "target_file": "edit_grammar.json",
+                        "target_path": "layout_grammar.max_zoom_scale",
+                        "operation": "set",
+                        "proposed_value": 1.8,
+                    },
+                ],
+            )
+            self.assertTrue(batch["ok"])
+            self.assertEqual(batch["recurring_count"], 2)
+            self.assertEqual(batch["one_off_count"], 1)
+
+            patch_fp = td / "v12_batch_patch.json"
+            dist = distill_preferences(prof_dir, patch_fp)
+            self.assertTrue(dist["ok"])
+            self.assertEqual(dist["ignored_one_off_count"], 1)
+            self.assertEqual(dist["changes_count"], 2)
+
+            applied = apply_dna_patch(prof_dir, patch_fp, confirm=True)
+            self.assertTrue(applied["ok"])
+            self.assertTrue(validate_profile(prof_dir)["ok"])
+
+            new_bv = json.loads((pub_dir / "brand_visual.json").read_text(encoding="utf-8"))
+            new_eg = json.loads((pub_dir / "edit_grammar.json").read_text(encoding="utf-8"))
+            self.assertTrue(new_bv["card_surface_style"]["forbid_left_accent_stripe"])
+            self.assertAlmostEqual(new_eg["layout_grammar"]["max_zoom_scale"], 1.15)
+
+            rb = rollback_dna(prof_dir, applied["snapshot_id"])
+            self.assertTrue(rb["ok"])
+            self.assertEqual((pub_dir / "brand_visual.json").read_bytes(), orig_bv)
+            self.assertEqual((pub_dir / "edit_grammar.json").read_bytes(), orig_eg)
 
 
 if __name__ == "__main__":

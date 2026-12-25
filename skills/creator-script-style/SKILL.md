@@ -12,9 +12,9 @@ description: 宿主 Agent 原生、0 外部 LLM API Key 强绑的口播稿风格
 | 子命令 | 核心作用 |
 | --- | --- |
 | `retrieve` | 基于 BM25 从 `private/corpus/rag_chunks.jsonl` 召回风格锚点（无私有语料时自动回退至 `public/style_dna.json`） |
-| `lint` | 执行确定性去 AI 味、极限词、洁净平台外链、单拍长度与括号闭合校验，产出带行号的 `repair_ticket.json`（3 轮熔断） |
+| `lint` | 以创作者 DNA（`--profile`）为唯一真相源执行确定性去 AI 味、标题语法与 `platform_compliance_gates` 分平台合规检查（支持任意小写平台 slug，未声明的可选词表不强行注入），产出带行号的 `repair_ticket.json` |
 | `strip-cues` | 剥离全部 `【...】` 导演指令并导出 `director_cues.json`，硬断言纯文本 0 残留 |
-| `review-gate` | 生成盲评评分 Rubric 或核验多视角盲评分数是否达到 `>=90%` 且 `0 P0` |
+| `review-gate` | 生成盲评评分 Rubric 或核验多视角盲评分数是否达到 DNA 配置阈值且 `0 P0`（阈值/轮数可由 DNA 或 CLI 指定，参考示例值 `90` / `3`） |
 | `test` | 运行 `script_style` 回归单元测试 |
 
 ## 标准执行流程

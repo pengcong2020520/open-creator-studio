@@ -1,0 +1,31 @@
+{
+  "schema_version": "creator-dna/v1",
+  "track": "General Knowledge",
+  "platforms": [
+    {
+      "platform": "youtube",
+      "preferred_aspect": "16:9",
+      "target_duration_sec": [180, 600],
+      "compliance_profile": "standard"
+    },
+    {
+      "platform": "tiktok",
+      "preferred_aspect": "9:16",
+      "target_duration_sec": [30, 180],
+      "compliance_profile": "clean_no_external_links"
+    }
+  ],
+  "title_keywords": [],
+  "rss_benchmarks": [],
+  "topic_weights": {
+    "heat": 0.25,
+    "outlier_ratio": 0.25,
+    "audience_fit": 0.25,
+    "conversion_potential": 0.25
+  },
+  "publish_defaults": {
+    "include_chapters": true,
+    "dual_bgm_export": false,
+    "deliver_concise_srt": true
+  }
+}

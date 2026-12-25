@@ -1,6 +1,6 @@
 ---
 name: creator-digital-human
-description: 基于 v2.3 实证标准的克制出镜数字人 Skill（~10% 配比、2–3s 单 chunk 尾补零至 87f、左下 d=252px 黄金圆窗、fixed_closed_ref + Whisper -35 dBFS 静音特征门控 + -1f 提前量、6 道硬门禁与 3 轮返修熔断）。
+description: DNA 驱动的轻量数字人规划、打包与质检 Skill（出镜配比、全屏开场时长、圆窗直径/坐标/淡出、推理引擎与 6 道硬门禁阈值均以创作者 DNA 与配置为准，文中具体数值与后端仅为参考示例）。
 ---
 
 # `creator-digital-human`（克制数字人规划、打包与质检引擎）
@@ -11,10 +11,10 @@ description: 基于 v2.3 实证标准的克制出镜数字人 Skill（~10% 配�
 
 | 子命令 | 核心作用 |
 | --- | --- |
-| `plan` | 按 `edit_grammar.avatar_policy` 规划 ~10% 克制出镜（`none` 模式拦截任何出镜；`hybrid_restrained` 锁 `full_open <= 3.5s` 与 `87f` 补零），输出 `avatar_plan.json` |
-| `pack` | 产出 0 权重 `remote/` 四件套与 AST 全检通过的 Google Drive 持久化 Colab Notebook（`finally` 刷盘退卡，0 `files.download(`） |
-| `verify` | 执行 6 道硬门禁（音频 SHA/时长、`iod/252 ∈ [0.16, 0.21]`、停顿 MAR `<=0.12`、0 泄露、AV 同步 0 帧、分辨率/帧率）并生成 3 轮熔断 `repair_feedback.json` |
-| `compose-overlay` | 生成确定性 `ffmpeg` 等比圆窗叠层命令与滤镜图（支持 `--dry-run`，非 1080p 自动等比钳制，`0.24s` 利落淡出） |
+| `plan` | 按 `edit_grammar.avatar_policy` 与可选 `avatar_crop_policy` 规划出镜方案（`none` 模式拦截任何出镜；具体配比、开场上限与单段帧数均以 DNA 与配置为准），输出 `avatar_plan.json` |
+| `pack` | 产出 0 权重 `remote/` 四件套与 AST 全检通过的云盘持久化 Colab Notebook（`finally` 刷盘退卡，0 `files.download(`，支持自定义 `--drive-out-subdir` 与后端参数） |
+| `verify` | 执行 6 道硬门禁及可选 1:1 裁切零变形 / `loudnorm_before_silence_gate` 校验（阈值可由 profile/配置注入），生成熔断 `repair_feedback.json` |
+| `compose-overlay` | 生成确定性 `ffmpeg` 圆窗叠层命令与滤镜图（圆窗直径、坐标与淡出时长默认读取 DNA `avatar_policy`，支持 CLI 显式覆写；按 `avatar_crop_policy` 执行人脸居中 1:1 裁切与 `alphamerge` 先于 `setpts` 合成） |
 | `test` | 运行 `digital_human` 回归单元测试 |
 
 ## 标准执行流程

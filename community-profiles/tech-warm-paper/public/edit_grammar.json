@@ -16,7 +16,9 @@
     "circle_pip_enabled": true,
     "circle_diameter_px": 252,
     "circle_cooldown_sec": 18.0,
-    "silent_listen_enabled": false
+    "silent_listen_enabled": false,
+    "circle_position_norm": [0.0917, 0.7111],
+    "circle_fade_sec": 0.24
   },
   "shot_rhythm": {
     "avg_shot_sec": 3.6,
@@ -46,5 +48,40 @@
       "walkthrough": "yellow_highlighter_stroke",
       "summary": "paper_checklist_fade"
     }
+  },
+  "layout_grammar": {
+    "split_theory_demo_enabled": true,
+    "split_left_ratio": 0.35,
+    "split_right_ratio": 0.65,
+    "media_fit_mode": "contain",
+    "max_zoom_scale": 1.15,
+    "forbid_code_and_dark_terminal": true,
+    "require_circular_flywheel_for_loop": true,
+    "skill_scope_hud_enabled": true,
+    "slider_full_travel_pct": [0, 100],
+    "slider_center_gutter_min_px": 88,
+    "safe_viewport_overflow_hidden": true
+  },
+  "sync_and_capture_policy": {
+    "word_level_asr_sync": true,
+    "max_shared_sync_delta_ms": 120,
+    "prefer_real_browser_cu_recording": true,
+    "shotcraft_upstream_tsx_provenance": true,
+    "forbid_unrelated_archive_footage": true,
+    "max_static_ratio_nosub": 0.1,
+    "max_consecutive_static_sec": 2.0
+  },
+  "avatar_crop_policy": {
+    "require_square_face_centered_crop": true,
+    "max_aspect_distortion": 0.0,
+    "loudnorm_before_silence_gate": true,
+    "alphamerge_at_t0_before_setpts": true,
+    "post_audio_lock_only": true
+  },
+  "qa_and_delivery_policy": {
+    "require_4d_source_evidence": true,
+    "require_dual_independent_multimodal_review": true,
+    "incremental_surgical_rerender": true,
+    "dual_style_split_playback_enabled": true
   }
 }

@@ -81,5 +81,14 @@
       "growth_direction": "持续沉淀可复用的工作流模板与公开检查单，将单期爆款转化为系列化工具方法论。",
       "adopted_at": "2026-12-23"
     }
-  ]
+  ],
+  "expression_guardrails": {
+    "forbid_table_of_contents_opening": true,
+    "forbid_empty_not_a_but_b_parallelism": true,
+    "forbid_marketing_soup_and_host_bridges": true,
+    "forbid_internal_engineering_jargon_in_speech": true,
+    "closing_credits_policy": "light_acknowledgement_platform_aware",
+    "sentence_break_pause_min_ms": 180,
+    "surgical_beat_reroll_lock_sha256": true
+  }
 }

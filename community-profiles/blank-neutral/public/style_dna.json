@@ -1,0 +1,36 @@
+{
+  "schema_version": "creator-dna/v1",
+  "tone_keywords": ["clear", "direct"],
+  "pacing": {
+    "target_chars_per_sec": 14.0,
+    "sweet_spot_beat_chars": [80, 180],
+    "max_beat_chars": 260,
+    "pause_ms": {
+      "continuous": 160,
+      "sentence": 220,
+      "question": 280,
+      "section": 380
+    }
+  },
+  "sentence_profile": {
+    "avg_len_chars": 65.0,
+    "p50_len_chars": 60.0,
+    "p90_len_chars": 110.0,
+    "question_ratio": 0.1,
+    "exclamation_ratio": 0.05
+  },
+  "transitions": [],
+  "colloquial_markers": {
+    "catchphrases": [],
+    "particles": [],
+    "min_quirks_per_1k": 0.0,
+    "min_particles_per_1k": 0.0
+  },
+  "deai_rules": {
+    "banned_cliches": [],
+    "avoid_openings": [],
+    "max_consecutive_textbook_starts": 3,
+    "prefer_concrete_examples": true
+  },
+  "benchmark_insights": []
+}

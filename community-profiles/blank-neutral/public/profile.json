@@ -1,0 +1,15 @@
+{
+  "schema_version": "creator-dna/v1",
+  "profile_id": "blank-neutral",
+  "display_name": "Blank Neutral Starter",
+  "tagline": "Minimal language-agnostic and platform-agnostic Creator DNA skeleton with zero opinionated optional policies.",
+  "language": "en-US",
+  "niche": "General Creator",
+  "license": "MIT",
+  "share_scope": "public_only",
+  "version": "1.2.1",
+  "tags": ["neutral", "starter", "minimal"],
+  "target_audience": ["General audience"],
+  "updated_at": "2026-12-25",
+  "notes": "Neutral starter skeleton without opinionated v1.2 optional gates."
+}

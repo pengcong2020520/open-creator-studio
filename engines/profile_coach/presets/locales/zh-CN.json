@@ -1,0 +1,29 @@
+{
+  "language": "zh-CN",
+  "transitions": [
+    "换句话说", "先说结论", "不过话说回来", "再往深一点看", "顺便提一句",
+    "举个例子", "对比来看", "反过来想", "归根结底", "具体来说",
+    "先看结果", "那问题来了", "重点在于", "接下来", "其实", "但是", "所以"
+  ],
+  "fallback_transitions": ["具体来看", "换句话说", "对比来看"],
+  "particles": ["啊", "呢", "吧", "呀", "嘛", "其实", "大概", "差不多"],
+  "fallback_particles": ["啊", "呢", "其实"],
+  "default_cliches": [
+    "赋能", "抓手", "闭环生态", "毫无疑问", "总而言之",
+    "值得一提的是", "让我们拭目以待", "在当今数字化时代"
+  ],
+  "default_avoid_openings": ["大家好欢迎来到", "在开始今天的内容之前"],
+  "default_tone_keywords": ["自然口语", "实操导向", "节奏清晰"],
+  "default_persona_summary": "由用户历史文稿统计生成的初始风格档案，可由宿主 Agent 结合访谈继续细化。",
+  "default_pacing": {
+    "target_chars_per_sec": 4.8,
+    "sweet_spot_beat_chars": [45, 78],
+    "max_beat_chars": 92,
+    "pause_ms": {
+      "continuous": 180,
+      "sentence": 220,
+      "question": 280,
+      "section": 380
+    }
+  }
+}

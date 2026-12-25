@@ -1,0 +1,107 @@
+{
+  "schema_version": "1.0",
+  "defaults": {
+    "subtitle_safe_y_ratio": 0.85185185,
+    "avatar_safe_margin_px": 24,
+    "sfx_peak_amplitude": 0.18,
+    "sfx_mix_volume": 0.22
+  },
+  "match_keywords": {
+    "dark": {
+      "en": ["cyber", "dark", "neon", "glitch", "kinetic", "fast", "pop"],
+      "cjk": ["暗", "快", "高", "冲", "切", "弹", "酷", "霓虹", "赛博"]
+    },
+    "light": {
+      "en": ["paper", "light", "editorial", "highlight", "underline", "clean", "soft"],
+      "cjk": ["暖", "白", "柔", "缓", "标", "框", "对", "纸", "线", "展"]
+    }
+  },
+  "sfx_cue_to_file": {
+    "soft_highlighter": "soft_highlighter.wav",
+    "clean_click": "soft_click.wav",
+    "kinetic_whoosh": "gentle_whoosh.wav",
+    "subtle_chime": "warm_chime.wav"
+  },
+  "recipes": [
+    {
+      "recipe_card_id": "yellow_highlighter",
+      "fx_tag": "highlight",
+      "styles": ["editorial_paper_glide", "editorial_clean", "light"],
+      "summary": "Translucent bottom-edge highlighter sweep for clean light-theme emphasis",
+      "sfx_cue": "soft_highlighter",
+      "box_norm": [0.18, 0.36, 0.64, 0.085]
+    },
+    {
+      "recipe_card_id": "editorial_callout",
+      "fx_tag": "callout",
+      "styles": ["editorial_paper_glide", "editorial_clean", "light"],
+      "summary": "Clean animated callout framing with adaptive accent line",
+      "sfx_cue": "clean_click",
+      "box_norm": [0.22, 0.24, 0.56, 0.14]
+    },
+    {
+      "recipe_card_id": "metric_digit_roll",
+      "fx_tag": "data_callout",
+      "styles": ["editorial_paper_glide", "editorial_clean", "light"],
+      "summary": "Metric focus frame with animated accent underline",
+      "sfx_cue": "subtle_chime",
+      "box_norm": [0.26, 0.28, 0.48, 0.15]
+    },
+    {
+      "recipe_card_id": "before_after_split",
+      "fx_tag": "comparison",
+      "styles": ["editorial_paper_glide", "editorial_clean", "light"],
+      "summary": "Side-by-side comparison frame with center tick divider",
+      "sfx_cue": "clean_click",
+      "box_norm": [0.18, 0.24, 0.64, 0.36]
+    },
+    {
+      "recipe_card_id": "cursor_focus_zoom",
+      "fx_tag": "focus_zoom",
+      "styles": ["editorial_paper_glide", "editorial_clean", "light"],
+      "summary": "Eased spotlight focus rectangle with corner markers",
+      "sfx_cue": "clean_click",
+      "box_norm": [0.24, 0.26, 0.52, 0.28]
+    },
+    {
+      "recipe_card_id": "kinetic_typography_pop",
+      "fx_tag": "highlight",
+      "styles": ["kinetic_cyber", "geek_dark", "dark"],
+      "summary": "High-contrast kinetic corner bracket pulse for dark themes",
+      "sfx_cue": "kinetic_whoosh",
+      "box_norm": [0.2, 0.3, 0.6, 0.16]
+    },
+    {
+      "recipe_card_id": "terminal_glitch_accent",
+      "fx_tag": "code_terminal",
+      "styles": ["kinetic_cyber", "geek_dark", "dark"],
+      "summary": "Scanning highlight bar and corner pulse brackets",
+      "sfx_cue": "kinetic_whoosh",
+      "box_norm": [0.18, 0.24, 0.64, 0.28]
+    },
+    {
+      "recipe_card_id": "chapter_wipe",
+      "fx_tag": "chapter_break",
+      "styles": ["kinetic_cyber", "geek_dark", "dark"],
+      "summary": "Crisp horizontal top/bottom wipe bars for chapter transitions",
+      "sfx_cue": "kinetic_whoosh",
+      "box_norm": [0.16, 0.4, 0.68, 0.1]
+    },
+    {
+      "recipe_card_id": "neon_progress_bar",
+      "fx_tag": "step",
+      "styles": ["kinetic_cyber", "geek_dark", "dark"],
+      "summary": "Slim top progress bar with rhythmic pulse",
+      "sfx_cue": "clean_click",
+      "box_norm": [0.2, 0.1, 0.6, 0.04]
+    },
+    {
+      "recipe_card_id": "pulse_border_focus",
+      "fx_tag": "focus_zoom",
+      "styles": ["kinetic_cyber", "geek_dark", "dark"],
+      "summary": "High-contrast focus brackets with four-corner pulse",
+      "sfx_cue": "subtle_chime",
+      "box_norm": [0.24, 0.26, 0.52, 0.28]
+    }
+  ]
+}

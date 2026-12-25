@@ -19,6 +19,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from engines.digital_human.src.digital_human import (
     build_compose_overlay_command,
+    compute_face_centered_square_crop,
     pack_avatar_bundle,
     plan_avatar,
     prepare_padded_speech_for_it720,
@@ -353,6 +354,90 @@ class TestDigitalHuman(unittest.TestCase):
         self.assertIn("compose-overlay", res_root.stdout)
         res_plan = subprocess.run([str(AVATAR_SH), "plan", "--help"], capture_output=True, text=True, check=True)
         self.assertIn("--profile", res_plan.stdout)
+
+    def test_v12_avatar_crop_policy_1to1_square_and_alphamerge_before_setpts(self) -> None:
+        warm = REPO_ROOT / "community-profiles" / "tech-warm-paper"
+
+        # 1. Face-centered 1:1 square crop produces exact 0.0 aspect_distortion on 1920x1080
+        crop = compute_face_centered_square_crop(1920, 1080, face_cx=1100.0, face_cy=480.0, max_aspect_distortion=0.0)
+        self.assertEqual(crop["crop_w"], 1080)
+        self.assertEqual(crop["crop_h"], 1080)
+        self.assertAlmostEqual(crop["aspect_distortion"], 0.0)
+        self.assertEqual(crop["crop_x"], 560)
+        self.assertEqual(crop["crop_y"], 0)
+
+        # 2. plan_avatar propagates avatar_crop_policy into round_corner segments and remains schema-valid
+        plan = plan_avatar(warm, total_duration_sec=180.0, open_mode="circle_only")
+        _assert_matches_avatar_plan_schema(self, plan)
+        self.assertTrue(plan["avatar_crop_policy"]["require_square_face_centered_crop"])
+        self.assertTrue(plan["segments"][0]["crop_policy"]["alphamerge_at_t0_before_setpts"])
+
+        # 3. build_compose_overlay_command enforces 1:1 crop + alphamerge at t=0 strictly before setpts
+        ov = build_compose_overlay_command(
+            Path("base.mp4"),
+            clip_path=Path("av.mp4"),
+            clip_duration_sec=6.0,
+            out_mp4=Path("out.mp4"),
+            profile_dir=warm,
+            src_w=1920,
+            src_h=1080,
+            face_center=(960.0, 500.0),
+            start_sec=45.0,
+            loudnorm_applied_before_silence_gate=True,
+            dry_run=True,
+        )
+        self.assertTrue(ov["ok"])
+        self.assertTrue(ov["alphamerge_before_setpts"])
+        self.assertAlmostEqual(ov["aspect_distortion"], 0.0)
+        fc = ov["filter_complex"]
+        self.assertIn("crop=1080:1080:420:0,scale=252:252", fc)
+        self.assertLess(fc.index("alphamerge"), fc.index("setpts=PTS-STARTPTS+45.000/TB"))
+
+        # 4. Distorted non-1:1 manifest circle_crop & wrong loudnorm order are blocked under warm-paper DNA
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_mf = Path(tmp) / "bad_manifest.json"
+            bad_mf.write_text(json.dumps({
+                "clip_path": "av.mp4",
+                "duration_sec": 5.0,
+                "circle_crop": {"crop_x": 0, "crop_y": 0, "crop_w": 640, "crop_h": 360},
+            }), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "E_AVATAR_ASPECT_DISTORTION"):
+                build_compose_overlay_command(
+                    Path("base.mp4"),
+                    manifest_path=bad_mf,
+                    out_mp4=Path("out.mp4"),
+                    profile_dir=warm,
+                    dry_run=True,
+                )
+
+        with self.assertRaisesRegex(ValueError, "E_LOUDNORM_ORDER_VIOLATION"):
+            build_compose_overlay_command(
+                Path("base.mp4"),
+                clip_path=Path("av.mp4"),
+                out_mp4=Path("out.mp4"),
+                profile_dir=warm,
+                loudnorm_applied_before_silence_gate=False,
+                dry_run=True,
+            )
+
+        # 5. verify_avatar_outputs checks optional aspect_distortion & loudnorm ordering
+        ver_bad = verify_avatar_outputs({
+            "audio_sha256": "abc123",
+            "duration_delta_sec": 0.01,
+            "iod_ratio": 0.18,
+            "pause_mar_p95": 0.06,
+            "silence_leaks": 0,
+            "av_lag_frames": 0,
+            "fps": 25,
+            "height_px": 704,
+            "aspect_distortion": 0.25,
+            "max_aspect_distortion": 0.0,
+            "loudnorm_before_silence_gate": False,
+        })
+        self.assertFalse(ver_bad["ok"])
+        gates = {d["gate"] for d in ver_bad["repair_feedback"]["defects"]}
+        self.assertIn("square_crop_aspect_distortion", gates)
+        self.assertIn("loudnorm_before_silence_gate", gates)
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ from typing import Any
 
 from .constants import (
     DEFAULT_THRESHOLDS,
+    DEFAULT_VERTICAL_PLATFORMS,
     PLATFORM_LABELS,
     SLOW_HOOK_MARKERS,
     WEAK_COVER_MARKERS,
@@ -48,7 +49,11 @@ def _weighted_engagement_pct(metrics: dict[str, Any]) -> float | None:
 
 
 def _load_profile_hints(profile_dir: Path | None) -> dict[str, Any]:
-    hints: dict[str, Any] = {"required_keywords": [], "keyword_platforms": ["bilibili", "youtube"]}
+    hints: dict[str, Any] = {
+        "required_keywords": [],
+        "keyword_platforms": [],
+        "platform_aspects": {},
+    }
     if not profile_dir:
         return hints
     channel_file = profile_dir / "channel_dna.json"
@@ -74,6 +79,10 @@ def _load_profile_hints(profile_dir: Path | None) -> dict[str, Any]:
             ]
             if extracted:
                 hints["keyword_platforms"] = extracted
+        if isinstance(data.get("platforms"), list):
+            for item in data["platforms"]:
+                if isinstance(item, dict) and item.get("platform") and item.get("preferred_aspect"):
+                    hints["platform_aspects"][str(item["platform"]).strip().lower()] = str(item["preferred_aspect"]).strip()
     return hints
 
 
@@ -130,7 +139,8 @@ def diagnose_snapshot(
 
     profile_hints = _load_profile_hints(profile_dir)
     req_kws = required_keywords if required_keywords is not None else profile_hints["required_keywords"]
-    kw_plats = [p.lower() for p in (keyword_platforms or profile_hints["keyword_platforms"])]
+    kw_plats = [p.lower() for p in (keyword_platforms if keyword_platforms is not None else profile_hints["keyword_platforms"])]
+    platform_aspects: dict[str, str] = dict(profile_hints.get("platform_aspects") or {})
 
     all_works = snapshot.get("works_cross_platform") or []
     medians = _compute_platform_medians(all_works, thresholds)
@@ -224,7 +234,7 @@ def diagnose_snapshot(
                     )
                     rec_codes.append("D_COLD_START_STALL")
 
-            if req_kws and plat in kw_plats:
+            if req_kws and (not kw_plats or plat in kw_plats):
                 haystack = title.lower()
                 missing = [kw for kw in req_kws if kw.lower() not in haystack]
                 if len(missing) == len(req_kws):
@@ -282,7 +292,7 @@ def diagnose_snapshot(
                             reason_parts.append(f"低于平台中位 {plat_med_ctr}% ≥30%")
                         add_finding(
                             "D_LOW_COVER_CTR",
-                            "P0" if ctr < 3.0 else "P1",
+                            "P0" if ctr < float(thresholds.get("cover_ctr_p0_pct", 3.0)) else "P1",
                             "cover_ctr",
                             wk,
                             plat,
@@ -323,7 +333,7 @@ def diagnose_snapshot(
                 early_bad = True
                 add_finding(
                     "D_HIGH_EARLY_BOUNCE",
-                    "P0" if b2 >= 58.0 else "P1",
+                    "P0" if b2 >= float(thresholds.get("bounce_2s_p0_pct", 58.0)) else "P1",
                     "hook_2_3s",
                     wk,
                     plat,
@@ -336,7 +346,7 @@ def diagnose_snapshot(
                 early_bad = True
                 add_finding(
                     "D_HIGH_EARLY_BOUNCE",
-                    "P0" if b3 >= 60.0 else "P1",
+                    "P0" if b3 >= float(thresholds.get("bounce_3s_p0_pct", 60.0)) else "P1",
                     "hook_2_3s",
                     wk,
                     plat,
@@ -360,7 +370,7 @@ def diagnose_snapshot(
                 )
                 rec_codes.append("D_SLOW_HOOK_PATTERN")
 
-            if (views or 0) >= 100:
+            if (views or 0) >= float(thresholds.get("winning_hook_min_views", 100.0)):
                 if b2 is not None and b2 <= thresholds["winning_bounce_2s_max_pct"]:
                     winning_genes.append(
                         {
@@ -435,16 +445,18 @@ def diagnose_snapshot(
                     )
                     rec_codes.append("D_LOW_COMPLETION")
 
-            # Duration variant mismatch check (e.g., 16:9 full_long posted on vertical feed)
-            if plat == "douyin" and rec.get("aspect") == "16:9" and bucket == "full_long":
+            # Duration variant mismatch check (driven by channel_dna preferred_aspect or vertical-feed defaults)
+            pref_aspect = platform_aspects.get(plat)
+            is_vertical_feed = (pref_aspect == "9:16") or (pref_aspect is None and plat in DEFAULT_VERTICAL_PLATFORMS)
+            if is_vertical_feed and rec.get("aspect") == "16:9" and bucket == "full_long":
                 add_finding(
                     "D_DURATION_VARIANT_MISMATCH",
                     "P1",
                     "retention_duration",
                     wk,
                     plat,
-                    f"douyin 发布 {rec.get('aspect')} 长版 ({dur}s)",
-                    "抖音信息流主推 9:16 的 2-3 分钟强冷开场精华版，避免直接原封搬运横屏长片",
+                    f"{plat} 发布 {rec.get('aspect')} 长版 ({dur}s)",
+                    "竖屏信息流平台建议优先产出 9:16 的中短精华版，避免直接原封搬运横屏长片",
                     {"aspect": rec.get("aspect"), "duration_sec": dur, "duration_bucket": bucket},
                 )
                 rec_codes.append("D_DURATION_VARIANT_MISMATCH")
@@ -558,7 +570,7 @@ def diagnose_snapshot(
                     "winner": "mid_highlight" if mid_med_views >= short_med_views else "short",
                 }
             )
-            if mid_med_views > short_med_views * 1.5:
+            if mid_med_views > short_med_views * float(thresholds.get("duration_winner_ratio", 1.5)):
                 add_finding(
                     "D_DURATION_VARIANT_MISMATCH",
                     "P1",

@@ -37,5 +37,39 @@
     "true_peak_dbtp": -1.0,
     "crossfade_sec": 1.2,
     "ducking_under_voice_db": -18.0
+  },
+  "card_surface_style": {
+    "design_language": "dark_neon_frame",
+    "forbid_left_accent_stripe": false,
+    "corner_radius_px": 8,
+    "surface_tokens": ["#111318", "#1A1F28", "#162A3A", "#1E293B"],
+    "max_chars_per_card": 48,
+    "window_chrome": "terminal_chrome"
+  },
+  "cover_policy": {
+    "forbid_owner_face": true,
+    "virtual_avatar_when_concept_needed": false,
+    "forbid_wireframe_and_crosshair": false,
+    "hero_layout": "dark_chart_with_metric_callout",
+    "max_text_layers": 3,
+    "max_headline_chars": 16,
+    "required_ratios": ["16:9", "9:16"],
+    "thumbnail_blind_test_px": 160
+  },
+  "vertical_subtitle_policy": {
+    "source_mode": "shared_srt_restyle",
+    "font_size_px": 46,
+    "safe_bottom_min_pct": 28.0,
+    "safe_right_max_pct": 84.0,
+    "endcard_hold_sec": 2.0,
+    "endcard_bgm_fadeout_sec": 1.5
+  },
+  "audio_playback_distinction": {
+    "target_lufs_video_master": -12.0,
+    "video_master_true_peak_max_dbtp": -1.0,
+    "demo_playback_enabled": false,
+    "click_sfx_frame_offset": 0,
+    "playback_noise_floor_target_dbfs": [-34.0, -30.0],
+    "dual_demo_distinct_timbre": false
   }
 }

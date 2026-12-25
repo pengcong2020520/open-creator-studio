@@ -25,7 +25,10 @@
     },
     "display_name": { "type": "string", "minLength": 1, "maxLength": 64 },
     "tagline": { "type": "string", "minLength": 1, "maxLength": 160 },
-    "language": { "type": "string", "enum": ["zh-CN", "en-US", "bilingual"] },
+    "language": {
+      "type": "string",
+      "pattern": "^(?:[a-z]{2,3}(?:-[A-Za-z]{2,4})?(?:-[A-Z]{2}|-[0-9]{3})?|bilingual|multilingual)$"
+    },
     "niche": { "type": "string", "minLength": 1, "maxLength": 80 },
     "license": { "type": "string", "enum": ["MIT", "CC0-1.0", "CC-BY-4.0"] },
     "share_scope": { "const": "public_only" },

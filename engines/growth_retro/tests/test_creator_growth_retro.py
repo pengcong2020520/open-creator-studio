@@ -150,9 +150,15 @@ class TestCreatorGrowthRetro(unittest.TestCase):
     def test_08_ingest_validation_errors(self) -> None:
         hub = self.tmp / "hub"
         bad_plat = self.tmp / "bad_plat.json"
-        bad_plat.write_text(json.dumps({"work_key": "x", "platform": "tiktok", "views": 10}), encoding="utf-8")
+        bad_plat.write_text(json.dumps({"work_key": "x", "platform": "Bad Platform!", "views": 10}), encoding="utf-8")
         with self.assertRaises(ValueError):
             ingest_metrics(hub, bad_plat)
+
+        # Generic lowercase platform slugs (e.g. tiktok) must be accepted cleanly
+        good_tiktok = self.tmp / "good_tiktok.json"
+        good_tiktok.write_text(json.dumps({"work_key": "x", "platform": "tiktok", "views": 100}), encoding="utf-8")
+        ok_res = ingest_metrics(hub, good_tiktok, capture_id="tk_ok")
+        self.assertTrue(ok_res["ok"])
 
         bad_neg = self.tmp / "bad_neg.json"
         bad_neg.write_text(json.dumps({"work_key": "x", "platform": "bilibili", "views": -5}), encoding="utf-8")

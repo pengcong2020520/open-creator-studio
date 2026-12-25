@@ -2,6 +2,7 @@
 """Colab environment bootstrap for InfiniteTalk 14B 720P + FusionX 8-step LoRA."""
 from __future__ import annotations
 
+import argparse
 import importlib
 import json
 import os
@@ -43,7 +44,10 @@ def check_vram_gib(min_gib: float = MIN_VRAM_GIB) -> Dict[str, Any]:
         return {"ok": False, "vram_gib": 0.0, "reason": str(exc)}
 
 
-def install_it720_dependencies(install_packages: bool = True) -> Dict[str, Any]:
+def install_it720_dependencies(
+    install_packages: bool = True,
+    min_vram_gib: float = MIN_VRAM_GIB,
+) -> Dict[str, Any]:
     if install_packages:
         pkgs = [
             "transformers>=4.46.0",
@@ -59,7 +63,6 @@ def install_it720_dependencies(install_packages: bool = True) -> Dict[str, Any]:
             subprocess.run(["apt-get", "-qq", "update"], check=True)
             subprocess.run(["apt-get", "-qq", "install", "-y", "ffmpeg"], check=True)
 
-    # Verify import before enabling HF transfer acceleration
     try:
         importlib.import_module("hf_transfer")
         os.environ["HF_HUB_ENABLE_HF_TRANSFER"] = "1"
@@ -69,10 +72,10 @@ def install_it720_dependencies(install_packages: bool = True) -> Dict[str, Any]:
         hf_fast = False
 
     torch_patched = apply_torch_weights_only_compat()
-    vram = check_vram_gib()
+    vram = check_vram_gib(min_gib=min_vram_gib)
     if install_packages and not vram["ok"]:
         raise RuntimeError(
-            f"InfiniteTalk 14B 720P requires >= {MIN_VRAM_GIB} GiB VRAM (got {vram})"
+            f"InfiniteTalk 14B 720P requires >= {min_vram_gib} GiB VRAM (got {vram})"
         )
     return {
         "pipeline_version": PIPELINE_VERSION,
@@ -84,8 +87,11 @@ def install_it720_dependencies(install_packages: bool = True) -> Dict[str, Any]:
 
 
 def main() -> int:
-    install_flag = "--check-only" not in sys.argv
-    report = install_it720_dependencies(install_packages=install_flag)
+    p = argparse.ArgumentParser(description="Colab environment bootstrap for InfiniteTalk 14B 720P")
+    p.add_argument("--check-only", action="store_true")
+    p.add_argument("--min-vram-gib", type=float, default=float(os.environ.get("OCS_IT720_MIN_VRAM_GIB", str(MIN_VRAM_GIB))))
+    args = p.parse_args()
+    report = install_it720_dependencies(install_packages=not args.check_only, min_vram_gib=args.min_vram_gib)
     print(json.dumps(report, ensure_ascii=False))
     return 0
 

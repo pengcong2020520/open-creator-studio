@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .constants import PLATFORMS, TEMPLATES_DIR
+from .constants import TEMPLATES_DIR, is_valid_platform
 
 GUIDE_FILE = TEMPLATES_DIR / "capture_guide_by_platform.json"
 
@@ -17,12 +17,14 @@ def load_guide_catalog(path: Path | None = None) -> dict[str, Any]:
 
 
 def parse_platforms_arg(raw: str | None) -> list[str]:
+    catalog = load_guide_catalog()
+    known = list((catalog.get("platforms") or {}).keys())
     if not raw or raw.strip().lower() == "all":
-        return list(PLATFORMS)
+        return known
     items = [p.strip().lower() for p in raw.split(",") if p.strip()]
-    unknown = [p for p in items if p not in PLATFORMS]
+    unknown = [p for p in items if p not in known and not is_valid_platform(p)]
     if unknown:
-        raise ValueError(f"Unsupported platform(s): {', '.join(unknown)}. Valid: {', '.join(PLATFORMS)}")
+        raise ValueError(f"Unsupported platform(s): {', '.join(unknown)}. Known guides: {', '.join(known)}")
     # Preserve order without duplicates
     seen: set[str] = set()
     result: list[str] = []
@@ -35,12 +37,35 @@ def parse_platforms_arg(raw: str | None) -> list[str]:
 
 def build_guide(platforms: list[str] | None = None, fmt: str = "md") -> str | dict[str, Any]:
     catalog = load_guide_catalog()
-    selected = platforms or list(PLATFORMS)
+    known = list((catalog.get("platforms") or {}).keys())
+    selected = platforms or known
     filtered_platforms: dict[str, Any] = {}
     for p in selected:
-        if p not in catalog["platforms"]:
-            raise ValueError(f"Platform missing in guide catalog: {p}")
-        filtered_platforms[p] = catalog["platforms"][p]
+        if p in catalog["platforms"]:
+            filtered_platforms[p] = catalog["platforms"][p]
+        elif is_valid_platform(p):
+            filtered_platforms[p] = {
+                "display_name": p,
+                "recommended_screenshots": [
+                    {
+                        "name": "Analytics Overview",
+                        "path_hint": "Creator Analytics -> Video Overview & Retention",
+                        "captures": ["impressions", "views", "cover_ctr_pct", "avg_watch_sec", "completion_rate_pct", "likes", "favorites", "comments", "shares"],
+                    }
+                ],
+                "core_metrics": ["impressions", "views", "cover_ctr_pct", "avg_watch_sec", "completion_rate_pct", "favorites"],
+                "extraction_mapping": {
+                    "Impressions": "metrics.impressions",
+                    "Views": "metrics.views",
+                    "CTR": "metrics.cover_ctr_pct",
+                    "Average watch time": "metrics.avg_watch_sec",
+                    "Completion rate": "metrics.completion_rate_pct",
+                },
+                "pitfalls": ["Only extract visible metrics; leave missing fields as null."],
+                "extraction_prompt_template": f"Extract visible metrics for platform='{p}' into flat JSON records with null for missing fields.",
+            }
+        else:
+            raise ValueError(f"Platform invalid or missing in guide catalog: {p}")
 
     payload: dict[str, Any] = {
         "schema_version": catalog.get("schema_version", "1.0"),

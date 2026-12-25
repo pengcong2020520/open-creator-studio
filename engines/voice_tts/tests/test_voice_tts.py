@@ -12,9 +12,19 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from engines.voice_tts.src.audio_ops import _rms_db, audit_wav, overlap_stitch, read_wav_mono, repair_tail_with_room_tone, write_wav_mono
+from engines.voice_tts.src.audio_ops import (
+    _rms_db,
+    audit_wav,
+    measure_acoustic_silence_ms,
+    overlap_stitch,
+    read_wav_mono,
+    repair_tail_with_room_tone,
+    sha256_file_map,
+    verify_untouched_beats_sha256,
+    write_wav_mono,
+)
 from engines.voice_tts.src.normalizer import normalize_script_to_plan, spoken_unit_len
-from engines.voice_tts.src.pace import build_pace_plan, compute_safe_tempo
+from engines.voice_tts.src.pace import build_pace_plan, check_sentence_break_pause, compute_safe_tempo
 from engines.voice_tts.src.render_cmd import build_render_command
 
 
@@ -204,6 +214,54 @@ class TestVoiceTTS(unittest.TestCase):
             self.assertIn("local_ref.wav", r1["command"])
             self.assertEqual(r1["wrapper_cli"], "./custom_tts_wrapper.sh")
             self.assertEqual(r1["wrapper_command"][0], "./custom_tts_wrapper.sh")
+
+    def test_v12_sentence_break_pause_and_surgical_beat_sha256_lock(self) -> None:
+        warm = REPO_ROOT / "community-profiles" / "tech-warm-paper"  # min 180ms
+        dark = REPO_ROOT / "community-profiles" / "geek-dark-minimal"  # min 150ms
+
+        # 165ms pause fails warm-paper (180ms) and passes geek-dark (150ms)
+        r_warm = check_sentence_break_pause(165.0, profile_dir=warm)
+        self.assertFalse(r_warm["ok"])
+        self.assertEqual(r_warm["code"], "E_SENTENCE_BREAK_PAUSE_TOO_SHORT")
+        self.assertEqual(r_warm["min_ms"], 180)
+
+        r_dark = check_sentence_break_pause(165.0, profile_dir=dark)
+        self.assertTrue(r_dark["ok"], r_dark)
+        self.assertEqual(r_dark["min_ms"], 150)
+
+        # Acoustic silence measurement detects 200ms sentence break
+        sr = 16000
+        samples = (
+            [0.3 * math.sin(2.0 * math.pi * 240.0 * (i / sr)) for i in range(int(0.2 * sr))]
+            + [0.0] * int(0.22 * sr)
+            + [0.3 * math.sin(2.0 * math.pi * 240.0 * (i / sr)) for i in range(int(0.2 * sr))]
+        )
+        sil_ms = measure_acoustic_silence_ms(samples, sr)
+        self.assertGreaterEqual(sil_ms, 180.0)
+        self.assertTrue(check_sentence_break_pause(sil_ms, profile_dir=warm)["ok"])
+
+        # Surgical beat SHA-256 bit-lock catches drift on untouched beats
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            b1, b2, b3 = td / "B01.wav", td / "B02.wav", td / "B03.wav"
+            for fp, val in ((b1, 0.2), (b2, 0.3), (b3, 0.4)):
+                write_wav_mono(fp, [val] * 400, sr=16000)
+            before = sha256_file_map({"B01": b1, "B02": b2, "B03": b3})
+
+            # Reroll only B02 -> untouched B01 & B03 remain bit-identical -> PASS
+            write_wav_mono(b2, [0.35] * 400, sr=16000)
+            after_ok = sha256_file_map({"B01": b1, "B02": b2, "B03": b3})
+            ok_lock = verify_untouched_beats_sha256(before, after_ok, edited_ids=["B02"])
+            self.assertTrue(ok_lock["ok"], ok_lock)
+            self.assertEqual(ok_lock["checked_untouched_count"], 2)
+
+            # Mutating untouched B03 triggers E_UNTOUCHED_BEAT_DRIFT
+            write_wav_mono(b3, [0.41] * 400, sr=16000)
+            after_bad = sha256_file_map({"B01": b1, "B02": b2, "B03": b3})
+            bad_lock = verify_untouched_beats_sha256(before, after_bad, edited_ids=["B02"])
+            self.assertFalse(bad_lock["ok"])
+            self.assertEqual(bad_lock["code"], "E_UNTOUCHED_BEAT_DRIFT")
+            self.assertEqual(bad_lock["drifted_ids"], ["B03"])
 
 
 if __name__ == "__main__":

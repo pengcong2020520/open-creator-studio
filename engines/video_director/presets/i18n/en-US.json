@@ -1,0 +1,141 @@
+{
+  "locale": "en-US",
+  "loop_keywords": ["feedback loop", "flywheel", "self-improving", "closed loop", "cycle"],
+  "default_avoid_openings": ["hey guys welcome back", "in my previous video"],
+  "fx_tag_keywords": {
+    "contrast": ["compare", "before", "after", "versus", "vs", "difference"],
+    "warning": ["warning", "pitfall", "mistake", "avoid", "error", "risk"],
+    "metric": ["%", "sec", "ms", "fps", "ratio", "metric", "cost", "latency"],
+    "walkthrough": ["demo", "terminal", "command", "browser", "screen", "walkthrough"]
+  },
+  "visual_kind_keywords": {
+    "terminal_gate": ["terminal", "cli", "command", "script", "gate", "test"],
+    "before_after": ["compare", "before", "after", "versus", "difference"],
+    "pagecam_evidence": ["webpage", "docs", "browser", "benchmark", "evidence"],
+    "screencast": ["step", "workflow", "setup", "config", "walkthrough"]
+  },
+  "visual_kind_labels": {
+    "motion_card": "Motion Card",
+    "screencast": "Screencast Demo",
+    "pagecam_evidence": "Web Evidence",
+    "before_after": "Before / After Split",
+    "terminal_gate": "Verification Panel",
+    "audio_wave_stage": "Audio Wave Stage",
+    "outro_card": "Outro Card",
+    "avatar_full_open": "Fullscreen Open",
+    "static_text_card": "Static Card",
+    "still_image": "Still Image"
+  },
+  "fx_recipe_labels": {
+    "clean_hold": "Steady Hold",
+    "none": "Steady Camera"
+  },
+  "transition_labels": {
+    "soft_cross_dissolve": "Cross Dissolve",
+    "hard_whip_cut": "Whip Cut",
+    "clean_cut": "Clean Cut",
+    "slide_push": "Slide Push",
+    "fade": "Fade",
+    "none": "Direct Cut"
+  },
+  "highlight_labels": {
+    "yellow_marker_underline": "Marker Underline",
+    "warm_accent_pill": "Accent Pill",
+    "neon_glitch_box": "Contrast Frame",
+    "minimal_bar": "Minimal Bar",
+    "none": "No Highlight"
+  },
+  "bgm_labels": {
+    "warm_lo_fi": "Warm Lo-Fi",
+    "driving_synth_beat": "Driving Synth",
+    "ambient_minimal": "Ambient Minimal",
+    "upbeat_acoustic": "Upbeat Acoustic",
+    "none": "Voice Only"
+  },
+  "avatar_role_labels": {
+    "none": "Faceless",
+    "round_corner": "Circle PiP",
+    "full_open": "Fullscreen Open",
+    "silent_listen": "Silent Listen"
+  },
+  "avatar_policy_labels": {
+    "none": "Faceless",
+    "circle_only": "Circle PiP Only",
+    "hybrid_restrained": "Short Open + PiP",
+    "talking_head": "Talking Head",
+    "full_host": "Full Host",
+    "custom": "Custom Avatar"
+  },
+  "phase_labels": {
+    "hook": "Hook",
+    "body": "Body",
+    "insert": "Audio Insert",
+    "outro": "Outro"
+  },
+  "mode_labels": {
+    "review": "Review Mode",
+    "auto": "Auto Mode"
+  },
+  "aspect_labels": {
+    "16:9": "16:9 Landscape",
+    "3:4": "3:4 Portrait",
+    "9:16": "9:16 Vertical",
+    "4:3": "4:3 Cover",
+    "1:1": "1:1 Square"
+  },
+  "ui": {
+    "studio_title": "Storyboard Studio",
+    "timeline_title": "Timeline · Proportional Shot Strip",
+    "queue_title": "Shot Queue",
+    "preview_title": "Storyboard Preview",
+    "gate_rhythm": "Rhythm OK",
+    "gate_relevance": "Visual Fit",
+    "gate_single_caption": "Single Caption",
+    "gate_compliance": "Compliant",
+    "gate_avatar_none": "Faceless Locked",
+    "gate_avatar_cap_fmt": "Avatar <= {cap}%",
+    "gate_avatar_pct_fmt": "Avatar {pct}%",
+    "filter_all": "All",
+    "filter_fx": "With FX",
+    "filter_avatar": "With PiP",
+    "filter_rework": "Rework",
+    "approved_label": "Approved",
+    "shot_unit": "shots",
+    "total_dur_label": "Total",
+    "total_shots_label": "Shots",
+    "avg_dur_label": "Avg",
+    "fx_ratio_label": "FX Ratio",
+    "kbd_hint": "Up/Down Navigate",
+    "btn_prev": "<- Prev",
+    "btn_next": "Next ->",
+    "btn_approve": "Approve Shot",
+    "btn_rework": "Flag Rework",
+    "btn_reset": "Reset",
+    "note_placeholder": "Add review note for this shot",
+    "adjacent_grid_title": "Adjacent Shots",
+    "meta_gain": "Viewer Value",
+    "meta_fx": "FX & Pacing",
+    "meta_aspect": "Aspect & Safe Zone",
+    "meta_caption_avatar": "Caption & Avatar",
+    "caption_single": "Single Line",
+    "caption_silent_tag": "Audio Insert",
+    "caption_silent_text": "Audio playback · No caption",
+    "caption_single_label": "Single bottom caption",
+    "caption_default_sample": "Caption safe band",
+    "avatar_full_title": "Open Host",
+    "avatar_full_sub_fmt": "<= {sec}s",
+    "avatar_circle_title_fmt": "{pct}% PiP",
+    "avatar_circle_sub": "Safe Zone",
+    "shot_prefix": "Shot",
+    "status_approved": "Approved",
+    "status_rework": "Rework",
+    "status_pending": "Pending",
+    "badge_fx": "FX",
+    "badge_avatar": "PiP",
+    "viewer_gain_hook": "Establish immediate hook and expectation at 0s",
+    "viewer_gain_body_fmt": "Deliver beat #{n} core takeaway with visual proof",
+    "viewer_gain_insert": "Audio insert comparison on clean waveform stage",
+    "treatment_title": "Video Director Treatment",
+    "treatment_table_header": "| Shot | Time | Visual Kind | FX Recipe | Avatar | Narration Excerpt |"
+  }
+}

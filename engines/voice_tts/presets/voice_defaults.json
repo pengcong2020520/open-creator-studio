@@ -1,0 +1,37 @@
+{
+  "schema_version": "1.0",
+  "pipeline_version": "v2.6",
+  "backend": {
+    "cli_module": "qwen_tts.cli",
+    "base_model": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+    "sample_rate_hz": 24000,
+    "default_target_lufs": -14.0
+  },
+  "pace": {
+    "fast_clause_voiced_thr": 5.9,
+    "default_desired_rate": 4.8,
+    "tempo_min": 0.93,
+    "tempo_max": 1.07,
+    "max_rate_ratio": 1.15,
+    "max_adj_jump_pct": 10.0,
+    "sliding_window_4s_gate": {
+      "max_f0_span_hz": 20.0,
+      "max_br_span_db": 5.5,
+      "max_rms_span_db": 5.5
+    }
+  },
+  "stitch": {
+    "xfade_ms": 36.0,
+    "floor_dbfs": -48.0,
+    "end_pad_ms": 300,
+    "default_ending_pause_ms": 550
+  },
+  "audit": {
+    "tail_max_dbfs": -42.0,
+    "tail_min_dbfs": -53.0,
+    "max_tilt_span_db": 8.0,
+    "max_rate_ratio": 1.15,
+    "max_adj_jump_pct": 10.0,
+    "silence_threshold_dbfs": -36.0
+  }
+}

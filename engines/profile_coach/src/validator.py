@@ -184,6 +184,20 @@ def validate_cross_fields(docs: Dict[str, Dict[str, Any]]) -> List[str]:
         if isinstance(ul, list) and len(ul) == 2 and _is_integer(ul[0]) and _is_integer(ul[1]):
             if ul[0] > ul[1]:
                 errors.append("edit_grammar.json: focus_overlays.underline_offset_px_range[0] > [1]")
+        lg = eg.get("layout_grammar")
+        if isinstance(lg, dict):
+            slr = lg.get("split_left_ratio")
+            srr = lg.get("split_right_ratio")
+            if _is_number(slr) and _is_number(srr):
+                total_split = float(slr) + float(srr)
+                if abs(total_split - 1.0) > 0.02:
+                    errors.append(
+                        f"edit_grammar.json: layout_grammar.split_left_ratio + split_right_ratio = {total_split:.4f} (must be 1.0 +/- 0.02)"
+                    )
+            stp = lg.get("slider_full_travel_pct")
+            if isinstance(stp, list) and len(stp) == 2 and _is_number(stp[0]) and _is_number(stp[1]):
+                if float(stp[0]) >= float(stp[1]):
+                    errors.append("edit_grammar.json: layout_grammar.slider_full_travel_pct[0] >= [1]")
 
     bv = docs.get("brand_visual.json")
     if isinstance(bv, dict):
@@ -191,6 +205,12 @@ def validate_cross_fields(docs: Dict[str, Dict[str, Any]]) -> List[str]:
         if _is_integer(sub.get("min_chars_per_line")) and _is_integer(sub.get("max_chars_per_line")):
             if sub["min_chars_per_line"] >= sub["max_chars_per_line"]:
                 errors.append("brand_visual.json: subtitle_style.min_chars_per_line >= max_chars_per_line")
+        apd = bv.get("audio_playback_distinction")
+        if isinstance(apd, dict):
+            pnf = apd.get("playback_noise_floor_target_dbfs")
+            if isinstance(pnf, list) and len(pnf) == 2 and _is_number(pnf[0]) and _is_number(pnf[1]):
+                if float(pnf[0]) > float(pnf[1]):
+                    errors.append("brand_visual.json: audio_playback_distinction.playback_noise_floor_target_dbfs[0] > [1]")
 
     ch = docs.get("channel_dna.json")
     if isinstance(ch, dict):
@@ -215,6 +235,25 @@ def validate_cross_fields(docs: Dict[str, Dict[str, Any]]) -> List[str]:
                 if isinstance(arr, list) and len(arr) == 2 and _is_number(arr[0]) and _is_number(arr[1]):
                     if arr[0] > arr[1]:
                         errors.append(f"channel_dna.json: viral_genes.{field}[0] > [1]")
+        tg = ch.get("title_grammar")
+        if isinstance(tg, dict):
+            pcr = tg.get("preferred_char_range")
+            if isinstance(pcr, list) and len(pcr) == 2 and _is_integer(pcr[0]) and _is_integer(pcr[1]):
+                if pcr[0] > pcr[1]:
+                    errors.append("channel_dna.json: title_grammar.preferred_char_range[0] > [1]")
+        pcg = ch.get("platform_compliance_gates")
+        if isinstance(pcg, dict):
+            per_plat = pcg.get("per_platform")
+            if isinstance(per_plat, dict):
+                for plat_slug, gate in per_plat.items():
+                    if not isinstance(gate, dict):
+                        continue
+                    hd = gate.get("highlight_duration_sec")
+                    if isinstance(hd, list) and len(hd) == 2 and _is_integer(hd[0]) and _is_integer(hd[1]):
+                        if hd[0] > hd[1]:
+                            errors.append(
+                                f"channel_dna.json: platform_compliance_gates.per_platform.{plat_slug}.highlight_duration_sec[0] > [1]"
+                            )
 
     return errors
 

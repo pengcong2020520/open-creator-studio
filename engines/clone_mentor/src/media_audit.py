@@ -19,32 +19,26 @@ import wave
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-THRESHOLDS = {
-    "tts": {
-        "tilt_span_db_max": 8.0,
-        "tilt_span_db_ideal": 6.0,
-        "bandwidth_hz_min": 9500.0,
-        "bandwidth_hz_floor": 7500.0,
-        "snr_db_min": 25.0,
-        "clipping_samples_max": 0,
-        "speech_rate_ups_min": 3.8,
-        "speech_rate_ups_max": 5.8,
-        "tail_air_ms_min": 80.0,
-        "tail_air_ms_ideal": 120.0,
-    },
-    "digital_human": {
-        "bitrate_mbps_min": 6.0,
-        "bitrate_mbps_listen_floor": 4.0,
-        "height_px_min": 1080,
-        "av_lag_frames_abs_max": 0,
-        "face_lap_med_min": 35.0,
-        "mouth_lap_med_min": 6.4,
-        "single_face_rate_min": 0.995,
-        "listen_mar_in_max": 0.080,
-        "purple_glare_max": 0.10,
-        "max_abs_roll_deg": 10.0,
-    },
-}
+TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
+
+
+def load_thresholds(override_path: Optional[Path] = None) -> Dict[str, Dict[str, Any]]:
+    base_file = TEMPLATES_DIR / "thresholds.json"
+    data = json.loads(base_file.read_text(encoding="utf-8")).get("media_audit", {}) if base_file.is_file() else {}
+    merged = {
+        "tts": dict(data.get("tts") or {}),
+        "digital_human": dict(data.get("digital_human") or {}),
+    }
+    if override_path is not None:
+        ovr = json.loads(Path(override_path).read_text(encoding="utf-8"))
+        src = ovr.get("media_audit") if isinstance(ovr.get("media_audit"), dict) else ovr
+        for sec in ("tts", "digital_human"):
+            if isinstance(src.get(sec), dict):
+                merged[sec].update(src[sec])
+    return merged
+
+
+THRESHOLDS = load_thresholds()
 
 UNMEASURED_CONTAINER_CHECKS = [
     "av_lag_frames",
@@ -192,8 +186,8 @@ def _compute_real_spectrum_metrics(
     return round(bandwidth_hz, 1), round(tilt_span_db, 2)
 
 
-def _audit_tts_metrics(m: Dict[str, Any]) -> List[Dict[str, Any]]:
-    t = THRESHOLDS["tts"]
+def _audit_tts_metrics(m: Dict[str, Any], thresholds: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+    t = (thresholds or THRESHOLDS)["tts"]
     checks: List[Dict[str, Any]] = []
 
     if "tilt_span_db" in m:
@@ -260,8 +254,8 @@ def _audit_tts_metrics(m: Dict[str, Any]) -> List[Dict[str, Any]]:
     return checks
 
 
-def _audit_dh_metrics(m: Dict[str, Any]) -> List[Dict[str, Any]]:
-    t = THRESHOLDS["digital_human"]
+def _audit_dh_metrics(m: Dict[str, Any], thresholds: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+    t = (thresholds or THRESHOLDS)["digital_human"]
     checks: List[Dict[str, Any]] = []
     is_listen = bool(m.get("is_listening_clip", False))
 
@@ -462,12 +456,16 @@ def _read_video_metrics_ffprobe(video_path: Path) -> Dict[str, Any]:
     }
 
 
-def audit_metrics(payload: Dict[str, Any]) -> Dict[str, Any]:
+def audit_metrics(
+    payload: Dict[str, Any],
+    thresholds: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    active_thresholds = thresholds or THRESHOLDS
     checks: List[Dict[str, Any]] = []
     if isinstance(payload.get("tts"), dict):
-        checks.extend(_audit_tts_metrics(payload["tts"]))
+        checks.extend(_audit_tts_metrics(payload["tts"], active_thresholds))
     if isinstance(payload.get("digital_human"), dict):
-        checks.extend(_audit_dh_metrics(payload["digital_human"]))
+        checks.extend(_audit_dh_metrics(payload["digital_human"], active_thresholds))
 
     if not checks:
         raise ValueError("No auditable metrics found. Expected 'tts' and/or 'digital_human' section.")
@@ -495,26 +493,28 @@ def audit_file(
     input_path: Path,
     mode: str = "auto",
     is_listening_clip: bool = False,
+    thresholds_json: Optional[Path] = None,
 ) -> Dict[str, Any]:
     p = input_path.resolve()
     if not p.exists():
         raise FileNotFoundError(f"Audit input not found: {p}")
     suf = p.suffix.lower()
+    active_thresholds = load_thresholds(thresholds_json)
 
     if suf == ".json":
         payload = json.loads(p.read_text(encoding="utf-8"))
-        return audit_metrics(payload)
+        return audit_metrics(payload, thresholds=active_thresholds)
 
     if suf == ".wav" or mode == "wav":
         wm = _read_wav_metrics(p)
-        res = audit_metrics({"tts": wm})
+        res = audit_metrics({"tts": wm}, thresholds=active_thresholds)
         res["media_probe"] = wm
         return res
 
     if suf in {".mp4", ".mov", ".mkv", ".webm"} or mode == "video":
         vm = _read_video_metrics_ffprobe(p)
         vm["is_listening_clip"] = is_listening_clip
-        res = audit_metrics({"digital_human": vm})
+        res = audit_metrics({"digital_human": vm}, thresholds=active_thresholds)
         res["media_probe"] = vm
         res["unmeasured_checks"] = list(UNMEASURED_CONTAINER_CHECKS)
         if res["ok"]:

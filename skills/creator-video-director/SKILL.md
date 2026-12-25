@@ -11,9 +11,9 @@ description: profile 驱动的视频策划导演 Skill：读取 brand_visual.jso
 
 | 子命令 | 核心作用 |
 | --- | --- |
-| `plan` | 结合 `--profile`、`--script`（可选 `--audio-manifest`、`--cues`）生成 `TREATMENT.md`、`shotlist.json` 与 `lint_report.json` |
-| `validate` | 对 `shotlist.json` 执行 5 大硬门禁校验（时间轴连续、0–3s 冷开场、防干晾静图、出镜预算、相关性与单字幕） |
-| `storyboard` | 渲染动态换肤的单文件离线 HTML 审稿分镜板（0 CDN 外链） |
+| `plan` | 结合 `--profile`、`--script`（可选 `--audio-manifest`、`--cues`、`--title`）按创作者 DNA 显式声明的配置读取 `layout_grammar`、`card_surface_style` 与 `title_grammar`（未声明段不强塞默认审美），输出 `TREATMENT.md`、`shotlist.json` 与 `lint_report.json` |
+| `validate` | 对 `shotlist.json` 执行 5 大基础硬门禁及创作者 DNA 显式声明的扩展校验（具体阈值以 DNA 为准） |
+| `storyboard` | 渲染动态换肤且适配语种的单文件离线 HTML 审稿分镜板（0 CDN 外链，字体与色板全部来自 DNA） |
 | `test` | 运行 `video_director` 回归单元测试 |
 
 ## 标准执行流程

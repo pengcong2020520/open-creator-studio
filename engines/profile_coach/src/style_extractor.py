@@ -10,25 +10,69 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .validator import resolve_public_dir, validate_document
 
-COMMON_TRANSITIONS = [
-    "换句话说", "先说结论", "不过话说回来", "再往深一点看", "顺便提一句",
-    "举个例子", "对比来看", "反过来想", "归根结底", "具体来说",
-    "先看结果", "那问题来了", "重点在于", "接下来", "其实", "但是", "所以",
-]
+PRESETS_DIR = Path(__file__).resolve().parent.parent / "presets"
+LOCALES_DIR = PRESETS_DIR / "locales"
 
-COMMON_PARTICLES = ["啊", "呢", "吧", "呀", "嘛", "其实", "大概", "差不多"]
+_NEUTRAL_LOCALE: Dict[str, Any] = {
+    "language": "neutral",
+    "transitions": [],
+    "fallback_transitions": ["next", "for example", "in contrast"],
+    "particles": [],
+    "fallback_particles": [],
+    "default_cliches": [],
+    "default_avoid_openings": [],
+    "default_tone_keywords": ["conversational", "practical"],
+    "default_persona_summary": "Initial style profile extracted statistically from creator transcripts.",
+    "default_pacing": {
+        "target_chars_per_sec": 6.0,
+        "sweet_spot_beat_chars": [45, 90],
+        "max_beat_chars": 140,
+        "pause_ms": {
+            "continuous": 180,
+            "sentence": 220,
+            "question": 280,
+            "section": 380,
+        },
+    },
+}
 
-DEFAULT_CLICHES = [
-    "赋能", "抓手", "闭环生态", "毫无疑问", "总而言之",
-    "值得一提的是", "让我们拭目以待", "在当今数字化时代",
-]
+
+def _detect_text_language(text: str) -> str:
+    cjk_count = len(re.findall(r"[\u4e00-\u9fff]", text))
+    latin_count = len(re.findall(r"[A-Za-z]", text))
+    if cjk_count >= max(10, latin_count // 3):
+        return "zh-CN"
+    if latin_count > 0:
+        return "en-US"
+    return "neutral"
+
+
+def _load_locale_pack(language: Optional[str]) -> Dict[str, Any]:
+    if not language:
+        return copy.deepcopy(_NEUTRAL_LOCALE)
+    lang = language.strip()
+    candidates = [LOCALES_DIR / f"{lang}.json"]
+    if "-" in lang:
+        base = lang.split("-", 1)[0].lower()
+        for fp in sorted(LOCALES_DIR.glob(f"{base}-*.json")) if LOCALES_DIR.is_dir() else []:
+            candidates.append(fp)
+    elif lang.lower() == "bilingual":
+        candidates.append(LOCALES_DIR / "zh-CN.json")
+    for fp in candidates:
+        if fp.is_file():
+            data = json.loads(fp.read_text(encoding="utf-8"))
+            merged = copy.deepcopy(_NEUTRAL_LOCALE)
+            merged.update(data)
+            return merged
+    return copy.deepcopy(_NEUTRAL_LOCALE)
+
 
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 _URL_RE = re.compile(r"https?://\S+")
 _PHONE_RE = re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)")
 _UNIX_HOME_RE = re.compile(r"/(?:Users|home|Volumes|root)/[^\s\"'<>]+")
 _WIN_HOME_RE = re.compile(r"[A-Za-z]:[\\/][Uu]sers[\\/][^\s\"'<>]+")
-_SENT_SPLIT_RE = re.compile(r"([。！？!?；;\n]+)")
+_SENT_SPLIT_RE = re.compile(r"([。！？!?；;\n]+|(?<!\d)\.(?!\d))")
 
 
 def sanitize_text(text: str) -> str:
@@ -64,11 +108,12 @@ def _split_sentences_with_punct(text: str) -> List[Tuple[str, str]]:
         # Keep the first explicit sentence punctuation if present
         punct = ""
         for ch in sep:
-            if ch in "。！？!?；;":
+            if ch in "。！？!?；;.":
                 punct = ch
                 break
         if len(body) >= 4:
-            out.append((body, punct or "。"))
+            default_punct = "。" if re.search(r"[\u4e00-\u9fff]", body) else "."
+            out.append((body, punct or default_punct))
         i += 2
     return out
 
@@ -98,6 +143,7 @@ def extract_style(
     out_chunks_path: Optional[Path] = None,
     out_style_path: Optional[Path] = None,
     chunk_chars: int = 160,
+    language: Optional[str] = None,
 ) -> Dict[str, Any]:
     docs = _collect_texts(input_paths)
     if not docs:
@@ -109,26 +155,54 @@ def extract_style(
     if not sent_pairs:
         raise ValueError("Input documents produced zero valid sentences.")
 
+    resolved_lang = language
+    if not resolved_lang and profile_dir is not None:
+        prof_fp = resolve_public_dir(profile_dir) / "profile.json"
+        if prof_fp.exists():
+            try:
+                resolved_lang = str(json.loads(prof_fp.read_text(encoding="utf-8")).get("language") or "").strip() or None
+            except Exception:
+                resolved_lang = None
+    if not resolved_lang:
+        resolved_lang = _detect_text_language(full_text)
+    locale = _load_locale_pack(resolved_lang)
+
     sentences = [b for b, _ in sent_pairs]
     lengths = [float(len(re.sub(r"\s+", "", s))) for s in sentences]
     total_chars = max(1, int(sum(lengths)))
     q_count = full_text.count("？") + full_text.count("?")
     ex_count = full_text.count("！") + full_text.count("!")
+    full_lower = full_text.lower()
 
-    trans_counts = {t: full_text.count(t) for t in COMMON_TRANSITIONS if full_text.count(t) > 0}
+    transitions_bank = list(locale.get("transitions") or [])
+    trans_counts = {
+        t: (full_lower.count(t.lower()) if re.fullmatch(r"[A-Za-z0-9\s'-]+", t) else full_text.count(t))
+        for t in transitions_bank
+    }
+    trans_counts = {k: v for k, v in trans_counts.items() if v > 0}
     sorted_trans = [k for k, _ in sorted(trans_counts.items(), key=lambda kv: (-kv[1], kv[0]))][:12]
     if not sorted_trans:
-        sorted_trans = ["先说结论", "换句话说", "具体来看"]
+        sorted_trans = list(locale.get("fallback_transitions") or _NEUTRAL_LOCALE["fallback_transitions"])
 
-    part_counts = {p: full_text.count(p) for p in COMMON_PARTICLES if full_text.count(p) > 0}
+    particles_bank = list(locale.get("particles") or [])
+    part_counts = {
+        p: (full_lower.count(p.lower()) if re.fullmatch(r"[A-Za-z0-9\s'-]+", p) else full_text.count(p))
+        for p in particles_bank
+    }
+    part_counts = {k: v for k, v in part_counts.items() if v > 0}
     total_particles = sum(part_counts.values())
     particles_per_1k = round((total_particles / total_chars) * 1000.0, 2)
     sorted_particles = [k for k, _ in sorted(part_counts.items(), key=lambda kv: (-kv[1], kv[0]))][:10]
     if not sorted_particles:
-        sorted_particles = ["啊", "呢", "其实"]
+        sorted_particles = list(locale.get("fallback_particles") or [])
 
     catchphrases = _extract_candidate_catchphrases(sentences)
-    cliche_hits = {c: full_text.count(c) for c in DEFAULT_CLICHES if full_text.count(c) > 0}
+    cliches_bank = list(locale.get("default_cliches") or [])
+    cliche_hits = {
+        c: (full_lower.count(c.lower()) if re.fullmatch(r"[A-Za-z0-9\s'-]+", c) else full_text.count(c))
+        for c in cliches_bank
+    }
+    cliche_hits = {k: v for k, v in cliche_hits.items() if v > 0}
 
     avg_len = round(sum(lengths) / len(lengths), 2)
     p50_len = _percentile(lengths, 0.50)
@@ -136,23 +210,13 @@ def extract_style(
 
     style_dna: Dict[str, Any] = {
         "schema_version": "creator-dna/v1",
-        "tone_keywords": ["自然口语", "实操导向", "节奏清晰"],
-        "persona_summary": "由用户历史文稿统计生成的初始风格档案，可由宿主 Agent 结合访谈继续细化。",
-        "pacing": {
-            "target_chars_per_sec": 4.8,
-            "sweet_spot_beat_chars": [45, 78],
-            "max_beat_chars": 92,
-            "pause_ms": {
-                "continuous": 180,
-                "sentence": 220,
-                "question": 280,
-                "section": 380,
-            },
-        },
+        "tone_keywords": list(locale.get("default_tone_keywords") or _NEUTRAL_LOCALE["default_tone_keywords"]),
+        "persona_summary": str(locale.get("default_persona_summary") or _NEUTRAL_LOCALE["default_persona_summary"]),
+        "pacing": copy.deepcopy(locale.get("default_pacing") or _NEUTRAL_LOCALE["default_pacing"]),
         "sentence_profile": {
-            "avg_len_chars": max(4.0, min(80.0, avg_len)),
-            "p50_len_chars": max(4.0, min(80.0, p50_len)),
-            "p90_len_chars": max(6.0, min(120.0, p90_len)),
+            "avg_len_chars": max(4.0, min(200.0, avg_len)),
+            "p50_len_chars": max(4.0, min(200.0, p50_len)),
+            "p90_len_chars": max(6.0, min(320.0, p90_len)),
             "question_ratio": round(min(0.8, q_count / max(1, len(sentences))), 3),
             "exclamation_ratio": round(min(0.8, ex_count / max(1, len(sentences))), 3),
         },
@@ -160,12 +224,12 @@ def extract_style(
         "colloquial_markers": {
             "catchphrases": catchphrases,
             "particles": sorted_particles,
-            "min_quirks_per_1k": round(min(10.0, max(1.5, len(catchphrases) * 0.5)), 2),
-            "min_particles_per_1k": round(min(12.0, max(2.0, particles_per_1k * 0.5)), 2),
+            "min_quirks_per_1k": round(min(10.0, max(0.0, len(catchphrases) * 0.5)), 2),
+            "min_particles_per_1k": round(min(12.0, max(0.0, particles_per_1k * 0.5)), 2),
         },
         "deai_rules": {
-            "banned_cliches": DEFAULT_CLICHES,
-            "avoid_openings": ["大家好欢迎来到", "在开始今天的内容之前"],
+            "banned_cliches": cliches_bank,
+            "avoid_openings": list(locale.get("default_avoid_openings") or []),
             "max_consecutive_textbook_starts": 2,
             "prefer_concrete_examples": True,
         },

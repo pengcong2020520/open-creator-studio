@@ -1,28 +1,45 @@
-"""Shared constants, enums, thresholds, and safety whitelists."""
+"""Shared constants, dynamic loaders from templates/, and safety whitelists."""
 
 from __future__ import annotations
 
+import json
+import re
 from pathlib import Path
+from typing import Any
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SCHEMA_DIR = PROJECT_ROOT / "schemas"
 TEMPLATES_DIR = PROJECT_ROOT / "templates"
 
-PLATFORMS: tuple[str, ...] = (
-    "bilibili",
-    "douyin",
-    "xiaohongshu",
-    "wechat_channels",
-    "youtube",
-)
+PLATFORM_SLUG_RE = re.compile(r"^[a-z0-9_-]{2,32}$")
 
-PLATFORM_LABELS: dict[str, str] = {
-    "bilibili": "B站",
-    "douyin": "抖音",
-    "xiaohongshu": "小红书",
-    "wechat_channels": "视频号",
-    "youtube": "YouTube",
-}
+
+def _load_json(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _load_guide_platforms() -> tuple[tuple[str, ...], dict[str, str]]:
+    catalog = _load_json(TEMPLATES_DIR / "capture_guide_by_platform.json")
+    raw_plats = catalog.get("platforms") if isinstance(catalog.get("platforms"), dict) else {}
+    keys = tuple(str(k).strip().lower() for k in raw_plats.keys() if str(k).strip())
+    labels: dict[str, str] = {}
+    for k, info in raw_plats.items():
+        slug = str(k).strip().lower()
+        disp = str((info or {}).get("display_name") or slug).strip()
+        short = disp.split("（", 1)[0].split("(", 1)[0].strip()
+        labels[slug] = short or disp
+    return keys, labels
+
+
+PLATFORMS, PLATFORM_LABELS = _load_guide_platforms()
+
+
+def is_valid_platform(slug: str) -> bool:
+    """Allow any lowercase platform slug matching creator-dna/v1 channel_dna pattern."""
+    return bool(PLATFORM_SLUG_RE.fullmatch(slug.strip().lower()))
+
 
 METRIC_KEYS: tuple[str, ...] = (
     "impressions",
@@ -67,28 +84,19 @@ DELTA_KEYS: tuple[str, ...] = (
 )
 
 DEFAULT_THRESHOLDS: dict[str, float] = {
-    "cold_start_min_views": 300.0,
-    "cold_start_min_impressions": 500.0,
-    "cover_ctr_min_pct": 4.0,
-    "cover_ctr_relative_drop_ratio": 0.30,
-    "cover_ctr_min_impressions": 100.0,
-    "bounce_2s_high_pct": 50.0,
-    "bounce_3s_high_pct": 55.0,
-    "completion_short_min_pct": 15.0,
-    "completion_mid_min_pct": 8.0,
-    "completion_long_min_pct": 1.5,
-    "avg_watch_pct_long_min": 22.0,
-    "short_max_sec": 75.0,
-    "mid_min_sec": 75.0,
-    "mid_max_sec": 240.0,
-    "engagement_weighted_min_pct": 2.5,
-    "winning_favorite_rate_pct": 3.5,
-    "winning_min_views": 50.0,
-    "winning_ctr_pct": 8.0,
-    "winning_ctr_min_impressions": 500.0,
-    "winning_bounce_2s_max_pct": 30.0,
-    "winning_bounce_3s_max_pct": 25.0,
+    str(k): float(v)
+    for k, v in _load_json(TEMPLATES_DIR / "default_thresholds.json").items()
+    if isinstance(v, (int, float))
 }
+
+_MARKERS_CFG = _load_json(TEMPLATES_DIR / "markers.json")
+WEAK_COVER_MARKERS: tuple[str, ...] = tuple(str(x) for x in (_MARKERS_CFG.get("weak_cover_markers") or ()))
+SLOW_HOOK_MARKERS: tuple[str, ...] = tuple(str(x) for x in (_MARKERS_CFG.get("slow_hook_markers") or ()))
+DEFAULT_VERTICAL_PLATFORMS: frozenset[str] = frozenset(
+    str(x).strip().lower() for x in (_MARKERS_CFG.get("default_vertical_preferred_platforms") or ())
+)
+
+EVOLVE_POLICY: dict[str, Any] = _load_json(TEMPLATES_DIR / "evolve_policy.json")
 
 # Only these files inside creator-profile/public/ may be touched by apply-patch.
 ALLOWED_PROFILE_FILES: frozenset[str] = frozenset(
@@ -148,27 +156,4 @@ FORBIDDEN_PRIVACY_KEYS: frozenset[str] = frozenset(
         "face_embedding",
         "voice_embedding",
     }
-)
-
-WEAK_COVER_MARKERS: tuple[str, ...] = (
-    "纯文字",
-    "白底文字",
-    "淡白",
-    "低反差",
-    "ppt",
-    "text_only",
-    "plain_white",
-    "low_contrast",
-)
-
-SLOW_HOOK_MARKERS: tuple[str, ...] = (
-    "回顾",
-    "上期",
-    "之前我",
-    "片名卡",
-    "慢热",
-    "recap",
-    "previous",
-    "intro_card",
-    "title_card",
 )

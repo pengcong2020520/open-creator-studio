@@ -21,11 +21,29 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .validator import PUBLIC_FILES, validate_cross_fields, validate_document, validate_profile
 
+PRESETS_DIR = Path(__file__).resolve().parent.parent / "presets"
+FEEDBACK_TARGETS_PATH = PRESETS_DIR / "feedback_targets.json"
+
+
+def _load_default_targets() -> Dict[str, Tuple[str, str, str]]:
+    if FEEDBACK_TARGETS_PATH.is_file():
+        raw = json.loads(FEEDBACK_TARGETS_PATH.read_text(encoding="utf-8"))
+        return {str(k): (str(v[0]), str(v[1]), str(v[2])) for k, v in raw.items() if isinstance(v, list) and len(v) == 3}
+    return {
+        "avoid_phrase": ("style_dna.json", "deai_rules.banned_cliches", "append_unique"),
+        "prefer_phrase": ("style_dna.json", "colloquial_markers.catchphrases", "append_unique"),
+        "tone": ("style_dna.json", "tone_keywords", "append_unique"),
+        "narrative": ("style_dna.json", "narrative_logic.hook_style", "set"),
+        "pacing": ("style_dna.json", "pacing.target_chars_per_sec", "set"),
+        "visual_fx": ("edit_grammar.json", "motion_fx_profile.highlight_style", "set"),
+        "avatar": ("edit_grammar.json", "avatar_policy.mode", "set"),
+        "compliance": ("channel_dna.json", "publish_defaults.include_chapters", "set"),
+    }
+
+
+DEFAULT_TARGETS: Dict[str, Tuple[str, str, str]] = _load_default_targets()
 VALID_SCOPES = {"recurring", "one_off"}
-VALID_CATEGORIES = {
-    "avoid_phrase", "prefer_phrase", "tone", "narrative",
-    "pacing", "visual_fx", "avatar", "compliance",
-}
+VALID_CATEGORIES = set(DEFAULT_TARGETS.keys())
 VALID_OPERATIONS = {"set", "append_unique", "remove"}
 ALLOWED_PUBLIC_JSON = {fname for fname, _ in PUBLIC_FILES}
 SCHEMA_BY_FILE = dict(PUBLIC_FILES)
@@ -47,17 +65,6 @@ _MEDIA_OR_WEIGHT_EXTS = (
     ".pth", ".pt", ".ckpt", ".safetensors", ".onnx", ".npy", ".bin",
 )
 _SNAPSHOT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{2,80}$")
-
-DEFAULT_TARGETS: Dict[str, Tuple[str, str, str]] = {
-    "avoid_phrase": ("style_dna.json", "deai_rules.banned_cliches", "append_unique"),
-    "prefer_phrase": ("style_dna.json", "colloquial_markers.catchphrases", "append_unique"),
-    "tone": ("style_dna.json", "tone_keywords", "append_unique"),
-    "narrative": ("style_dna.json", "narrative_logic.hook_style", "set"),
-    "pacing": ("style_dna.json", "pacing.target_chars_per_sec", "set"),
-    "visual_fx": ("edit_grammar.json", "motion_fx_profile.highlight_style", "set"),
-    "avatar": ("edit_grammar.json", "avatar_policy.mode", "set"),
-    "compliance": ("channel_dna.json", "publish_defaults.include_chapters", "set"),
-}
 
 
 def _resolve_profile_roots(profile_dir: Path) -> Tuple[Path, Path]:
@@ -294,6 +301,43 @@ def record_feedback(
     entries.append(rec)
     _write_feedback_entries(log_path, entries)
     return {"ok": True, "feedback_log_path": str(log_path), "record": rec}
+
+
+def record_feedback_batch(
+    profile_dir: Path,
+    items: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Batch-record multi-item episode retrospective feedback, separating recurring vs one_off cleanly."""
+    recorded: List[Dict[str, Any]] = []
+    recurring_count = 0
+    one_off_count = 0
+    for item in items:
+        res = record_feedback(
+            profile_dir,
+            stage=str(item["stage"]),
+            category=str(item["category"]),
+            note=str(item["note"]),
+            scope=str(item.get("scope", "recurring")),
+            before=item.get("before"),
+            after=item.get("after"),
+            target_file=item.get("target_file"),
+            target_path=item.get("target_path"),
+            operation=item.get("operation"),
+            proposed_value=item.get("proposed_value"),
+        )
+        rec = res["record"]
+        recorded.append(rec)
+        if rec["scope"] == "recurring":
+            recurring_count += 1
+        else:
+            one_off_count += 1
+    return {
+        "ok": True,
+        "recorded_count": len(recorded),
+        "recurring_count": recurring_count,
+        "one_off_count": one_off_count,
+        "records": recorded,
+    }
 
 
 def _extract_draft_diff_phrases(draft_text: str, final_text: str) -> Tuple[List[str], List[str]]:
