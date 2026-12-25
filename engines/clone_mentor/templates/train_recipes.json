@@ -1,0 +1,82 @@
+{
+  "default_recipe": "default_qwen3_musetalk",
+  "drive_mount_root": "/content/drive/MyDrive",
+  "work_dir": "/content/ocs_work",
+  "gpu_profiles": {
+    "L4": {
+      "vram_gb_min": 20,
+      "eff_bs": 16,
+      "micro_bs": 4,
+      "grad_accum": 4,
+      "chunked_vae": true,
+      "use_grad_ckpt": true,
+      "allow_infinitetalk_720p": false
+    },
+    "A100-40G": {
+      "vram_gb_min": 36,
+      "eff_bs": 16,
+      "micro_bs": 8,
+      "grad_accum": 2,
+      "chunked_vae": false,
+      "use_grad_ckpt": false,
+      "allow_infinitetalk_720p": false
+    },
+    "A100-80G": {
+      "vram_gb_min": 72,
+      "eff_bs": 16,
+      "micro_bs": 16,
+      "grad_accum": 1,
+      "chunked_vae": false,
+      "use_grad_ckpt": false,
+      "allow_infinitetalk_720p": true
+    }
+  },
+  "recipes": {
+    "default_qwen3_musetalk": {
+      "tts": {
+        "base_model": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+        "tokenizer": "Qwen/Qwen3-TTS-Tokenizer-12Hz",
+        "extra_pip_packages": ["qwen-tts", "bitsandbytes>=0.43.0"],
+        "bundled_script": "scripts/sft_12hz.py",
+        "fallback_script": "/content/Qwen3-TTS/finetuning/sft_12hz.py",
+        "output_subdir": "tts_qwen3_out",
+        "tilt_span_db_max": 8.0,
+        "total_speech_sec_min": 180.0,
+        "min_bandwidth_hz": 9500,
+        "valley_silence_min_ms": 140,
+        "lr_talker": 1.2e-5,
+        "lr_speaker_embedding": 2e-4,
+        "epochs": 3,
+        "stop_epoch": 2,
+        "freeze_text_embedding": true,
+        "freeze_text_projection": true
+      },
+      "avatar": {
+        "engine": "MuseTalk 1.5",
+        "extra_pip_packages": ["opencv-python-headless>=4.9.0", "omegaconf>=2.3.0"],
+        "train_script": "scripts/train_musetalk15.py",
+        "eval_script": "scripts/eval_musetalk15_holdout.py",
+        "it720_script": "scripts/run_it720_single_chunk.py",
+        "output_subdir": "dh_musetalk15_out",
+        "phase1_lr": 2e-5,
+        "phase1_mouth_edge_grad": 0.5,
+        "polish_lr": 8e-6,
+        "mouth_edge_grad_p2": 1.0,
+        "mouth_lap_med_min": 6.4,
+        "checkpoint_sync_every_steps": 200,
+        "inference_ref_strategy": "fixed_closed_ref",
+        "whisper_silence_gate_dbfs": -35.0,
+        "min_silence_run_frames": 2,
+        "edge_enter_weight": 0.65,
+        "edge_exit_weight": 0.50,
+        "audio_shift_frames": -1,
+        "allow_pingpong": false,
+        "golden_circle_diameter_px": 252,
+        "golden_iod_ratio_range": [0.16, 0.21],
+        "it720_pad_to_frames": 87,
+        "it720_chunk_threshold_frames": 81,
+        "it720_opening_max_sec": 3.5
+      }
+    }
+  }
+}

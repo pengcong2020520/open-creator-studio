@@ -11,9 +11,9 @@ import wave
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-SUBTITLE_SAFE_Y_RATIO = 920.0 / 1080.0
-AVATAR_SAFE_X_RATIO = 310.0 / 1920.0
-AVATAR_SAFE_Y_RATIO = 760.0 / 1080.0
+ENGINE_ROOT = Path(__file__).resolve().parents[1]
+RECIPES_CATALOG_PATH = ENGINE_ROOT / "recipes" / "catalog.json"
+
 MAX_CANVAS_W = 4096
 MAX_CANVAS_H = 4096
 MAX_CANVAS_PIXELS = 4096 * 2160
@@ -23,6 +23,20 @@ MIN_CLIP_DURATION_SEC = 0.05
 MAX_CLIP_FRAMES = 1800
 MAX_TOTAL_PIXEL_FRAMES = 4096 * 2160 * 300
 TRANSPARENT_PIX_FMTS = {"argb", "rgba", "bgra", "yuva420p", "gbrap", "yuva444p", "yuva422p"}
+
+
+def _load_recipe_config(catalog_path: Path = RECIPES_CATALOG_PATH) -> Dict[str, Any]:
+    return json.loads(catalog_path.read_text(encoding="utf-8"))
+
+
+_CATALOG_CFG = _load_recipe_config()
+LOCAL_RECIPE_CATALOG: List[Dict[str, Any]] = list(_CATALOG_CFG.get("recipes") or [])
+RECIPE_BY_ID: Dict[str, Dict[str, Any]] = {c["recipe_card_id"]: c for c in LOCAL_RECIPE_CATALOG}
+SFX_CUE_TO_FILE: Dict[str, str] = dict(_CATALOG_CFG.get("sfx_cue_to_file") or {})
+_DEFAULTS = dict(_CATALOG_CFG.get("defaults") or {})
+DEFAULT_SUBTITLE_SAFE_Y_RATIO = float(_DEFAULTS.get("subtitle_safe_y_ratio", 0.85185185))
+DEFAULT_SFX_PEAK = float(_DEFAULTS.get("sfx_peak_amplitude", 0.18))
+DEFAULT_SFX_MIX_VOLUME = float(_DEFAULTS.get("sfx_mix_volume", 0.22))
 
 
 def _is_strict_int(value: Any) -> bool:
@@ -79,97 +93,6 @@ def _safe_resolve_under(root: Path, rel_path: str) -> Optional[Path]:
         return None
     return candidate
 
-LOCAL_RECIPE_CATALOG: List[Dict[str, Any]] = [
-    {
-        "recipe_card_id": "yellow_highlighter",
-        "fx_tag": "highlight",
-        "styles": ["editorial_paper_glide", "editorial_clean", "light"],
-        "summary": "暖黄半透明荧光笔从左到右动态手绘扫过，适配暖白编辑风要点强调",
-        "sfx_cue": "soft_highlighter",
-        "box_norm": [0.18, 0.36, 0.64, 0.085],
-    },
-    {
-        "recipe_card_id": "editorial_callout",
-        "fx_tag": "callout",
-        "styles": ["editorial_paper_glide", "editorial_clean", "light"],
-        "summary": "平滑滑入的左竖强调线与柔白注释条，搭配动态下划线",
-        "sfx_cue": "clean_click",
-        "box_norm": [0.22, 0.24, 0.56, 0.14],
-    },
-    {
-        "recipe_card_id": "metric_digit_roll",
-        "fx_tag": "data_callout",
-        "styles": ["editorial_paper_glide", "editorial_clean", "light"],
-        "summary": "关键数字聚焦高亮底衬与递增进度横线",
-        "sfx_cue": "subtle_chime",
-        "box_norm": [0.26, 0.28, 0.48, 0.15],
-    },
-    {
-        "recipe_card_id": "before_after_split",
-        "fx_tag": "comparison",
-        "styles": ["editorial_paper_glide", "editorial_clean", "light"],
-        "summary": "前后对比双框滑入与暖橙箭头分隔线",
-        "sfx_cue": "clean_click",
-        "box_norm": [0.18, 0.24, 0.64, 0.36],
-    },
-    {
-        "recipe_card_id": "cursor_focus_zoom",
-        "fx_tag": "focus_zoom",
-        "styles": ["editorial_paper_glide", "editorial_clean", "light"],
-        "summary": "带缓动缩放脉冲的圆角聚焦线框",
-        "sfx_cue": "clean_click",
-        "box_norm": [0.24, 0.26, 0.52, 0.28],
-    },
-    {
-        "recipe_card_id": "kinetic_typography_pop",
-        "fx_tag": "highlight",
-        "styles": ["kinetic_cyber", "geek_dark", "dark"],
-        "summary": "高反差赛博高亮边框脉冲与冲击角标弹入",
-        "sfx_cue": "kinetic_whoosh",
-        "box_norm": [0.20, 0.30, 0.60, 0.16],
-    },
-    {
-        "recipe_card_id": "terminal_glitch_accent",
-        "fx_tag": "code_terminal",
-        "styles": ["kinetic_cyber", "geek_dark", "dark"],
-        "summary": "终端扫描高亮条与霓虹脉冲边缘角标",
-        "sfx_cue": "kinetic_whoosh",
-        "box_norm": [0.18, 0.24, 0.64, 0.28],
-    },
-    {
-        "recipe_card_id": "chapter_wipe",
-        "fx_tag": "chapter_break",
-        "styles": ["kinetic_cyber", "geek_dark", "dark"],
-        "summary": "利落水平擦除条与高对比章节强调框",
-        "sfx_cue": "kinetic_whoosh",
-        "box_norm": [0.16, 0.40, 0.68, 0.10],
-    },
-    {
-        "recipe_card_id": "neon_progress_bar",
-        "fx_tag": "step",
-        "styles": ["kinetic_cyber", "geek_dark", "dark"],
-        "summary": "顶部纤细霓虹推进进度条与节点闪标",
-        "sfx_cue": "clean_click",
-        "box_norm": [0.20, 0.10, 0.60, 0.04],
-    },
-    {
-        "recipe_card_id": "pulse_border_focus",
-        "fx_tag": "focus_zoom",
-        "styles": ["kinetic_cyber", "geek_dark", "dark"],
-        "summary": "高反差科技蓝脉冲瞄准框与四角折线",
-        "sfx_cue": "subtle_chime",
-        "box_norm": [0.24, 0.26, 0.52, 0.28],
-    },
-]
-
-RECIPE_BY_ID: Dict[str, Dict[str, Any]] = {c["recipe_card_id"]: c for c in LOCAL_RECIPE_CATALOG}
-SFX_CUE_TO_FILE: Dict[str, str] = {
-    "soft_highlighter": "soft_highlighter.wav",
-    "clean_click": "soft_click.wav",
-    "kinetic_whoosh": "gentle_whoosh.wav",
-    "subtle_chime": "warm_chime.wav",
-}
-
 
 def _sha256_file(path: Path) -> str:
     h = hashlib.sha256()
@@ -179,7 +102,7 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def _parse_hex_rgb(color: str, default: Tuple[int, int, int] = (253, 224, 71)) -> Tuple[int, int, int]:
+def _parse_hex_rgb(color: str, default: Tuple[int, int, int] = (128, 128, 128)) -> Tuple[int, int, int]:
     s = str(color or "").strip().lstrip("#")
     if len(s) == 3:
         s = "".join(ch * 2 for ch in s)
@@ -207,16 +130,35 @@ def _load_profile_fx_context(profile_dir: Path) -> Dict[str, Any]:
     prof = json.loads((pub / "profile.json").read_text(encoding="utf-8"))
     mf = dict(eg.get("motion_fx_profile") or {})
     pal = dict(bv.get("palette") or {})
+    card_style = dict(bv.get("card_surface_style") or {})
+    avatar_policy = dict(eg.get("avatar_policy") or {})
+    subtitle_style = dict(bv.get("subtitle_style") or {})
+
+    accent_hex = str(pal.get("accent") or "")
+    accent_soft_hex = str(pal.get("accent_soft") or accent_hex)
+    highlight_hex = str(pal.get("highlight") or accent_soft_hex or accent_hex)
+    focus_hex = str(pal.get("focus_ring") or pal.get("accent_bright") or accent_hex)
+    accent_bright_hex = str(pal.get("accent_bright") or accent_hex)
+    text_primary_hex = str(pal.get("text_primary") or accent_hex)
+
     return {
         "profile_id": str(prof.get("profile_id") or "default"),
         "polarity": str(bv.get("polarity") or "light"),
-        "accent_hex": str(pal.get("accent") or "#B4531A"),
-        "accent_soft_hex": str(pal.get("accent_soft") or "#FDE047"),
-        "fx_family": str(mf.get("fx_family") or "editorial_paper_glide"),
-        "highlight_style": str(mf.get("highlight_style") or "yellow_marker_underline"),
-        "transition_style": str(mf.get("transition_style") or "soft_cross_dissolve"),
-        "subtitle_motion": str(mf.get("subtitle_motion") or "steady_fade"),
-        "bgm_energy": str(mf.get("bgm_energy") or "warm_lo_fi"),
+        "palette": pal,
+        "accent_hex": accent_hex,
+        "accent_soft_hex": accent_soft_hex,
+        "highlight_hex": highlight_hex,
+        "focus_hex": focus_hex,
+        "accent_bright_hex": accent_bright_hex,
+        "text_primary_hex": text_primary_hex,
+        "forbid_left_accent_stripe": bool(card_style.get("forbid_left_accent_stripe", False)),
+        "avatar_policy": avatar_policy,
+        "subtitle_style": subtitle_style,
+        "fx_family": str(mf.get("fx_family") or "neutral"),
+        "highlight_style": str(mf.get("highlight_style") or ""),
+        "transition_style": str(mf.get("transition_style") or "clean_cut"),
+        "subtitle_motion": str(mf.get("subtitle_motion") or ""),
+        "bgm_energy": str(mf.get("bgm_energy") or ""),
         "cue_tag_map": dict(mf.get("cue_tag_map") or {}),
     }
 
@@ -302,27 +244,23 @@ def match_shotcraft_card(
         return None
     dark = _is_dark_family(fx_family, polarity)
     want_tokens = set(re.findall(r"[a-z0-9]+", f"{fx_tag} {fx_recipe} {fx_family}".lower()))
-    if dark:
-        want_tokens.update({"cyber", "dark", "neon", "glitch", "kinetic", "fast", "pop"})
-        pos_zh = ("暗", "快", "高", "冲", "切", "弹", "酷", "霓虹", "赛博")
-    else:
-        want_tokens.update({"paper", "light", "editorial", "highlight", "underline", "clean", "soft"})
-        pos_zh = ("暖", "白", "柔", "缓", "标", "框", "对", "纸", "线", "展")
+    kw_cfg = (_CATALOG_CFG.get("match_keywords") or {}).get("dark" if dark else "light") or {}
+    want_tokens.update(str(t).lower() for t in (kw_cfg.get("en") or []))
+    pos_cjk = tuple(str(t) for t in (kw_cfg.get("cjk") or []))
 
     used = used_names if used_names is not None else set()
     best_score = -10**9
     best_card: Optional[Dict[str, Any]] = None
     for c in cards:
         hay_en = f"{c['name']} {c['category']} {' '.join(c['styles'])} {' '.join(c.get('tags') or [])}".lower()
-        hay_zh = f"{c['summary']} {c.get('use') or ''} {c['energy']}"
+        hay_text = f"{c['summary']} {c.get('use') or ''} {c['energy']}"
         score = 0
         for tok in want_tokens:
             if len(tok) >= 3 and tok in hay_en:
                 score += 4
-        for kw in pos_zh:
-            if kw in hay_zh:
+        for kw in pos_cjk:
+            if kw in hay_text:
                 score += 1
-        # Prefer unused cards to avoid repeating the same recipe within one video
         if c["name"] in used:
             score -= 6
         if score > best_score:
@@ -343,11 +281,50 @@ def match_shotcraft_card(
     }
 
 
+def _resolve_safe_bounds(
+    width: int,
+    height: int,
+    avatar_policy: Optional[Dict[str, Any]] = None,
+    subtitle_style: Optional[Dict[str, Any]] = None,
+) -> Tuple[int, int, int]:
+    """Compute bottom caption limit and avatar exclusion corner dynamically from DNA."""
+    sub_ratio = DEFAULT_SUBTITLE_SAFE_Y_RATIO
+    if isinstance(subtitle_style, dict):
+        pos = str(subtitle_style.get("position") or "")
+        if pos == "lower_third":
+            sub_ratio = 0.80
+        elif pos == "top_safe":
+            sub_ratio = 0.96
+    bottom_limit = int(math.floor(height * sub_ratio))
+
+    # Avatar PiP exclusion rectangle derived from circle_diameter_px & circle_position_norm
+    ap = avatar_policy if isinstance(avatar_policy, dict) else {}
+    diam = int(ap.get("circle_diameter_px") or 0)
+    margin = int(_DEFAULTS.get("avatar_safe_margin_px", 24))
+    pos_norm = ap.get("circle_position_norm")
+    if diam > 0 and isinstance(pos_norm, list) and len(pos_norm) == 2:
+        cx = float(pos_norm[0]) * width
+        cy = float(pos_norm[1]) * height
+        rad = (diam * (height / 1080.0)) / 2.0
+        avatar_x_limit = int(math.ceil(cx + rad + margin))
+        avatar_y_limit = int(math.floor(cy - rad - margin))
+    elif diam > 0:
+        rad_w = (diam * (height / 1080.0))
+        avatar_x_limit = int(math.ceil(rad_w + margin * 2.5))
+        avatar_y_limit = int(math.floor(height - rad_w - margin * 3.0))
+    else:
+        avatar_x_limit = int(math.ceil(width * 0.1615))
+        avatar_y_limit = int(math.floor(height * 0.7037))
+    return bottom_limit, avatar_x_limit, avatar_y_limit
+
+
 def compute_safe_zone(
     box_norm: List[float],
     width: int = 1920,
     height: int = 1080,
     has_avatar_circle: bool = False,
+    avatar_policy: Optional[Dict[str, Any]] = None,
+    subtitle_style: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     width, height = validate_canvas_spec(width, height)
     nx, ny, nw, nh = (list(box_norm) + [0.2, 0.3, 0.5, 0.12])[:4]
@@ -356,9 +333,9 @@ def compute_safe_zone(
     w = max(80, min(width - x - 24, int(round(nw * width))))
     h = max(24, min(height - y - 24, int(round(nh * height))))
 
-    bottom_limit = int(math.floor(height * SUBTITLE_SAFE_Y_RATIO))
-    avatar_x_limit = int(math.ceil(width * AVATAR_SAFE_X_RATIO))
-    avatar_y_limit = int(math.floor(height * AVATAR_SAFE_Y_RATIO))
+    bottom_limit, avatar_x_limit, avatar_y_limit = _resolve_safe_bounds(
+        width, height, avatar_policy=avatar_policy, subtitle_style=subtitle_style
+    )
 
     if y + h > bottom_limit:
         if h < bottom_limit - 24:
@@ -367,7 +344,6 @@ def compute_safe_zone(
             h = max(24, bottom_limit - y - 8)
 
     if has_avatar_circle and x < avatar_x_limit and (y + h) > avatar_y_limit:
-        # Shift right out of the bottom-left d=252px avatar circle corner
         shift_x = avatar_x_limit + 12
         if shift_x + 80 < width - 24:
             w = min(w, width - shift_x - 24)
@@ -390,6 +366,8 @@ def check_safe_zone_box(
     width: int = 1920,
     height: int = 1080,
     has_avatar_circle: bool = False,
+    avatar_policy: Optional[Dict[str, Any]] = None,
+    subtitle_style: Optional[Dict[str, Any]] = None,
 ) -> Tuple[bool, List[str]]:
     width, height = validate_canvas_spec(width, height)
     if not isinstance(box, dict):
@@ -409,9 +387,9 @@ def check_safe_zone_box(
     if x + w > width or y + h > height:
         violations.append(f"box_outside_canvas:x2={x+w},y2={y+h},canvas={width}x{height}")
 
-    bottom_limit = int(math.floor(height * SUBTITLE_SAFE_Y_RATIO))
-    avatar_x_limit = int(math.ceil(width * AVATAR_SAFE_X_RATIO))
-    avatar_y_limit = int(math.floor(height * AVATAR_SAFE_Y_RATIO))
+    bottom_limit, avatar_x_limit, avatar_y_limit = _resolve_safe_bounds(
+        width, height, avatar_policy=avatar_policy, subtitle_style=subtitle_style
+    )
 
     if y + h > bottom_limit:
         violations.append(f"bottom_caption_overlap:y2={int(y+h)}>{bottom_limit}")
@@ -494,6 +472,11 @@ def _render_fx_frame(
     box: Dict[str, Any],
     progress: float,
     accent_rgb: Tuple[int, int, int],
+    *,
+    highlight_rgb: Optional[Tuple[int, int, int]] = None,
+    focus_rgb: Optional[Tuple[int, int, int]] = None,
+    bright_rgb: Optional[Tuple[int, int, int]] = None,
+    forbid_left_accent_stripe: bool = False,
 ) -> bytearray:
     buf = bytearray(width * height * 4)
     x = int(box["x"])
@@ -504,9 +487,13 @@ def _render_fx_frame(
     fade_out = 1.0 if progress < 0.85 else max(0.0, (1.0 - progress) / 0.15)
     alpha_scale = max(0.0, min(1.0, fade_out))
 
+    hl_r, hl_g, hl_b = highlight_rgb or accent_rgb
+    fc_r, fc_g, fc_b = focus_rgb or accent_rgb
+    br_r, br_g, br_b = bright_rgb or accent_rgb
+    ar, ag, ab = accent_rgb
+
     rid = str(recipe_id or "yellow_highlighter")
     if rid == "yellow_highlighter":
-        # Non-overlapping editorial underline marker strictly along the bottom edge (10-14px at 1080p)
         cur_w = int(round(w * e))
         a_main = int(round(225 * alpha_scale))
         a_edge = int(round(135 * alpha_scale))
@@ -518,43 +505,33 @@ def _render_fx_frame(
             sy = uy + s_idx * sh
             sy_end = min(y + h, sy + sh) if s_idx < strips - 1 else (y + h)
             wave_off = int(round(math.sin((progress * 5.0) + s_idx * 0.8) * max(1, min(3, stroke_h // 6))))
-            col = (253, 224, 71, a_main if 0 < s_idx < strips - 1 else a_edge)
+            col = (hl_r, hl_g, hl_b, a_main if 0 < s_idx < strips - 1 else a_edge)
             _fill_rect_rgba(buf, width, height, x, sy + wave_off, x + cur_w, sy_end + wave_off, col)
-        # Subtle amber nib moving along the underline edge only
         if 0.05 < e < 0.99:
             nib_w = max(3, min(6, width // 260))
-            _fill_rect_rgba(buf, width, height, x + cur_w - nib_w, uy - 2, x + cur_w + nib_w, y + h + 2, (245, 158, 11, int(round(235 * alpha_scale))))
+            _fill_rect_rgba(buf, width, height, x + cur_w - nib_w, uy - 2, x + cur_w + nib_w, y + h + 2, (br_r, br_g, br_b, int(round(235 * alpha_scale))))
     elif rid in ("kinetic_typography_pop", "terminal_glitch_accent", "neon_progress_bar", "pulse_border_focus"):
-        # ZERO interior washout (alpha=0 inside box!): outer neon L-brackets + thin top/bottom progress pulse bars
-        ar, ag, ab = accent_rgb
         pulse = 0.82 + 0.18 * math.sin(progress * math.pi * 6.0)
         t = max(3, min(6, int(round(min(width, height) * 0.0045))))
         border_a = int(round(240 * alpha_scale * pulse))
         arm_x = max(18, min(w // 3, int(round(w * 0.14 * (0.4 + 0.6 * e)))))
         arm_y = max(18, min(h // 3, int(round(h * 0.24 * (0.4 + 0.6 * e)))))
-        # Top-left L-bracket
         _fill_rect_rgba(buf, width, height, x, y, x + arm_x, y + t, (ar, ag, ab, border_a))
         _fill_rect_rgba(buf, width, height, x, y, x + t, y + arm_y, (ar, ag, ab, border_a))
-        # Top-right L-bracket
         _fill_rect_rgba(buf, width, height, x + w - arm_x, y, x + w, y + t, (ar, ag, ab, border_a))
         _fill_rect_rgba(buf, width, height, x + w - t, y, x + w, y + arm_y, (ar, ag, ab, border_a))
-        # Bottom-left L-bracket
         _fill_rect_rgba(buf, width, height, x, y + h - t, x + arm_x, y + h, (ar, ag, ab, border_a))
         _fill_rect_rgba(buf, width, height, x, y + h - arm_y, x + t, y + h, (ar, ag, ab, border_a))
-        # Bottom-right L-bracket
         _fill_rect_rgba(buf, width, height, x + w - arm_x, y + h - t, x + w, y + h, (ar, ag, ab, border_a))
         _fill_rect_rgba(buf, width, height, x + w - t, y + h - arm_y, x + w, y + h, (ar, ag, ab, border_a))
-        # Thin top/bottom energy pulse bars (never cross the text interior!)
         bar_h = max(3, t)
         cur_w = max(12, int(round(w * e)))
-        _fill_rect_rgba(buf, width, height, x, y + h - bar_h, x + cur_w, y + h, (255, 255, 255, int(round(205 * alpha_scale))))
+        _fill_rect_rgba(buf, width, height, x, y + h - bar_h, x + cur_w, y + h, (hl_r, hl_g, hl_b, int(round(205 * alpha_scale))))
         if rid == "terminal_glitch_accent":
             shift = int(round(math.sin(progress * 26.0) * max(3, width * 0.004)))
             g_w = max(24, int(round(w * 0.24)))
-            _fill_rect_rgba(buf, width, height, x + shift, y, x + shift + g_w, y + bar_h, (56, 189, 248, int(round(220 * alpha_scale))))
+            _fill_rect_rgba(buf, width, height, x + shift, y, x + shift + g_w, y + bar_h, (br_r, br_g, br_b, int(round(220 * alpha_scale))))
     elif rid in ("cursor_focus_zoom", "chapter_wipe"):
-        # ZERO interior fill: crisp outer stroke frame or thin edge wipe bar
-        ar, ag, ab = accent_rgb
         pad = int(round((1.0 - e) * max(8, width * 0.012)))
         t = max(3, min(5, min(width, height) // 200))
         if rid == "chapter_wipe":
@@ -564,16 +541,17 @@ def _render_fx_frame(
             _fill_rect_rgba(buf, width, height, x, y + h - bar_h, x + cur_w, y + h, (ar, ag, ab, int(round(215 * alpha_scale))))
         else:
             fx0, fy0, fx1, fy1 = max(0, x - pad), max(0, y - pad), min(width, x + w + pad), min(height, y + h + pad)
-            _stroke_rect_rgba(buf, width, height, fx0, fy0, fx1, fy1, t, (220, 68, 38, int(round(235 * alpha_scale))))
+            _stroke_rect_rgba(buf, width, height, fx0, fy0, fx1, fy1, t, (fc_r, fc_g, fc_b, int(round(235 * alpha_scale))))
             corner = max(14, min(w, h) // 5)
             _fill_rect_rgba(buf, width, height, fx0, fy0, fx0 + corner, fy0 + t * 2, (ar, ag, ab, int(round(245 * alpha_scale))))
             _fill_rect_rgba(buf, width, height, fx1 - corner, fy1 - t * 2, fx1, fy1, (ar, ag, ab, int(round(245 * alpha_scale))))
     else:
         # editorial_callout / metric_digit_roll / before_after_split: ZERO interior washout!
-        ar, ag, ab = accent_rgb
+        # Respect card_surface_style.forbid_left_accent_stripe from DNA.
         cur_w = max(16, int(round(w * e)))
         t = max(3, min(6, width // 320))
-        _fill_rect_rgba(buf, width, height, x, y, x + t * 2, y + h, (ar, ag, ab, int(round(240 * alpha_scale))))
+        if not forbid_left_accent_stripe:
+            _fill_rect_rgba(buf, width, height, x, y, x + t * 2, y + h, (ar, ag, ab, int(round(240 * alpha_scale))))
         _fill_rect_rgba(buf, width, height, x, y + h - t, x + cur_w, y + h, (ar, ag, ab, int(round(225 * alpha_scale))))
         _fill_rect_rgba(buf, width, height, x, y, x + cur_w, y + t, (ar, ag, ab, int(round(125 * alpha_scale))))
         if rid == "before_after_split" and cur_w > w // 2:
@@ -593,6 +571,11 @@ def _render_native_mov(
     duration_sec: float,
     box: Dict[str, Any],
     accent_rgb: Tuple[int, int, int],
+    *,
+    highlight_rgb: Optional[Tuple[int, int, int]] = None,
+    focus_rgb: Optional[Tuple[int, int, int]] = None,
+    bright_rgb: Optional[Tuple[int, int, int]] = None,
+    forbid_left_accent_stripe: bool = False,
 ) -> Dict[str, Any]:
     total_frames = max(3, int(round(max(0.12, duration_sec) * fps)))
     out_mov.parent.mkdir(parents=True, exist_ok=True)
@@ -608,7 +591,13 @@ def _render_native_mov(
     try:
         for f_idx in range(total_frames):
             prog = f_idx / max(1, total_frames - 1)
-            frame = _render_fx_frame(recipe_id, width, height, box, prog, accent_rgb)
+            frame = _render_fx_frame(
+                recipe_id, width, height, box, prog, accent_rgb,
+                highlight_rgb=highlight_rgb,
+                focus_rgb=focus_rgb,
+                bright_rgb=bright_rgb,
+                forbid_left_accent_stripe=forbid_left_accent_stripe,
+            )
             proc.stdin.write(frame)
         proc.stdin.close()
     except BrokenPipeError:
@@ -631,10 +620,13 @@ def _render_native_mov(
     }
 
 
-def _synthesize_sfx_wavs(sfx_dir: Path, sample_rate: int = 44100) -> Dict[str, str]:
-    """Synthesize gentle, click-free SFX WAVs (peak <= -14 dBFS ~= 0.199) using pure stdlib."""
+def _synthesize_sfx_wavs(
+    sfx_dir: Path,
+    sample_rate: int = 44100,
+    peak: float = DEFAULT_SFX_PEAK,
+) -> Dict[str, str]:
+    """Synthesize gentle, click-free SFX WAVs using pure stdlib."""
     sfx_dir.mkdir(parents=True, exist_ok=True)
-    peak = 0.18  # -14.9 dBFS
 
     def write_wav(name: str, samples: List[float]) -> str:
         fp = sfx_dir / name
@@ -650,25 +642,21 @@ def _synthesize_sfx_wavs(sfx_dir: Path, sample_rate: int = 44100) -> Dict[str, s
         return str(fp)
 
     out: Dict[str, str] = {}
-    # soft_click.wav (0.09s)
     n = int(sample_rate * 0.09)
     out["clean_click"] = write_wav(
         "soft_click.wav",
         [peak * math.exp(-i / (sample_rate * 0.012)) * math.sin(2 * math.pi * 1180 * i / sample_rate) * min(1.0, i / 40.0) for i in range(n)],
     )
-    # soft_highlighter.wav (0.28s gentle filtered sweep)
     n = int(sample_rate * 0.28)
     out["soft_highlighter"] = write_wav(
         "soft_highlighter.wav",
         [peak * 0.65 * math.sin(math.pi * i / n) * math.sin(2 * math.pi * (380 + 260 * i / n) * i / sample_rate) for i in range(n)],
     )
-    # gentle_whoosh.wav (0.30s soft rising-falling harmonic)
     n = int(sample_rate * 0.30)
     out["kinetic_whoosh"] = write_wav(
         "gentle_whoosh.wav",
         [peak * 0.72 * (math.sin(math.pi * i / n) ** 1.4) * (0.6 * math.sin(2 * math.pi * (240 + 480 * i / n) * i / sample_rate) + 0.4 * math.sin(2 * math.pi * (120 + 240 * i / n) * i / sample_rate)) for i in range(n)],
     )
-    # warm_chime.wav (0.35s soft bell)
     n = int(sample_rate * 0.35)
     out["subtle_chime"] = write_wav(
         "warm_chime.wav",
@@ -688,6 +676,7 @@ def generate_fx_assets(
     fps: int = 25,
     render_sfx: bool = False,
     fallback_native: bool = False,
+    sfx_peak: float = DEFAULT_SFX_PEAK,
 ) -> Dict[str, Any]:
     if backend not in ("native", "remotion-shotcraft"):
         raise ValueError(f"Unsupported FX backend: {backend}")
@@ -702,7 +691,6 @@ def generate_fx_assets(
         if shotcraft_dir is None:
             raise ValueError("--shotcraft-dir is required when --backend remotion-shotcraft.")
         sc_root = Path(shotcraft_dir).resolve()
-        # P1-2: forbid writing inside the read-only shotcraft directory BEFORE any mkdir
         if out_dir == sc_root or out_dir.is_relative_to(sc_root):
             raise ValueError(f"Refusing to write FX outputs inside read-only shotcraft directory: {out_dir}")
         lib_fp = sc_root / "gallery" / "api" / "library.json"
@@ -714,14 +702,21 @@ def generate_fx_assets(
             effective_backend = "remotion-shotcraft->native-fallback"
 
     ctx = _load_profile_fx_context(profile_dir)
-    accent_rgb = _parse_hex_rgb(ctx["accent_hex"], default=(56, 189, 248) if _is_dark_family(ctx["fx_family"], ctx["polarity"]) else (180, 83, 26))
+    accent_rgb = _parse_hex_rgb(ctx["accent_hex"])
+    highlight_rgb = _parse_hex_rgb(ctx["highlight_hex"], default=accent_rgb)
+    focus_rgb = _parse_hex_rgb(ctx["focus_hex"], default=accent_rgb)
+    bright_rgb = _parse_hex_rgb(ctx["accent_bright_hex"], default=accent_rgb)
+    forbid_stripe = bool(ctx.get("forbid_left_accent_stripe", False))
+    avatar_policy = ctx.get("avatar_policy")
+    subtitle_style = ctx.get("subtitle_style")
+
     clips_dir = out_dir / "clips"
     out_dir.mkdir(parents=True, exist_ok=True)
 
     enabled_shots = [s for s in (fx_plan.get("shots") or []) if bool(s.get("fx_enabled", False))]
     sfx_map: Dict[str, str] = {}
     if render_sfx:
-        sfx_map = _synthesize_sfx_wavs(out_dir / "sfx")
+        sfx_map = _synthesize_sfx_wavs(out_dir / "sfx", peak=sfx_peak)
 
     clips: List[Dict[str, Any]] = []
     remotion_commands: List[Dict[str, Any]] = []
@@ -763,7 +758,10 @@ def generate_fx_assets(
             if not isinstance(raw_sz, dict):
                 raise ValueError(f"Shot {sid} target_box/safe_zone must be an object with x,y,w,h")
             if int(raw_sz.get("canvas_width", width)) == width and int(raw_sz.get("canvas_height", height)) == height:
-                sz_ok, sz_viols = check_safe_zone_box(raw_sz, width=width, height=height, has_avatar_circle=has_avatar)
+                sz_ok, sz_viols = check_safe_zone_box(
+                    raw_sz, width=width, height=height, has_avatar_circle=has_avatar,
+                    avatar_policy=avatar_policy, subtitle_style=subtitle_style,
+                )
                 if not sz_ok:
                     raise ValueError(f"Shot {sid} target_box/safe_zone invalid: {sz_viols}")
                 box = {
@@ -777,10 +775,15 @@ def generate_fx_assets(
                     "avoids_avatar_circle": True,
                 }
             else:
-                # Recompute cleanly for requested canvas dimensions
-                box = compute_safe_zone(recipe_meta["box_norm"], width=width, height=height, has_avatar_circle=has_avatar)
+                box = compute_safe_zone(
+                    recipe_meta["box_norm"], width=width, height=height, has_avatar_circle=has_avatar,
+                    avatar_policy=avatar_policy, subtitle_style=subtitle_style,
+                )
         else:
-            box = compute_safe_zone(recipe_meta["box_norm"], width=width, height=height, has_avatar_circle=has_avatar)
+            box = compute_safe_zone(
+                recipe_meta["box_norm"], width=width, height=height, has_avatar_circle=has_avatar,
+                avatar_policy=avatar_policy, subtitle_style=subtitle_style,
+            )
 
         clip_entry: Dict[str, Any] = {
             "shot_id": sid,
@@ -802,7 +805,6 @@ def generate_fx_assets(
             )
             src_rel = str((matched or {}).get("source") or "")
             assert sc_root is not None
-            # P1-1: prevent absolute path, '..', and symlink escapes
             resolved_src = _safe_resolve_under(sc_root, src_rel)
             src_ok = bool(resolved_src is not None and resolved_src.is_file())
             clip_entry["shotcraft_match"] = matched
@@ -823,7 +825,13 @@ def generate_fx_assets(
             })
         else:
             out_mov = clips_dir / clip_filename
-            meta = _render_native_mov(recipe_id, out_mov, width, height, fps, dur, box, accent_rgb)
+            meta = _render_native_mov(
+                recipe_id, out_mov, width, height, fps, dur, box, accent_rgb,
+                highlight_rgb=highlight_rgb,
+                focus_rgb=focus_rgb,
+                bright_rgb=bright_rgb,
+                forbid_left_accent_stripe=forbid_stripe,
+            )
             clip_entry["status"] = "rendered"
             clip_entry["path"] = str(out_mov)
             clip_entry.update(meta)
@@ -876,6 +884,7 @@ def insert_fx_into_video(
     mix_sfx: bool = False,
     plan_only: bool = False,
     profile_dir: Optional[Path] = None,
+    sfx_volume: Optional[float] = None,
 ) -> Dict[str, Any]:
     base_fp = Path(base_video).resolve()
     if not base_fp.is_file():
@@ -884,6 +893,15 @@ def insert_fx_into_video(
     out_rep = Path(out_report).resolve()
     if out_vid == base_fp:
         raise ValueError("out_video must not overwrite base_video.")
+
+    avatar_policy: Optional[Dict[str, Any]] = None
+    subtitle_style: Optional[Dict[str, Any]] = None
+    if profile_dir is not None:
+        ctx = _load_profile_fx_context(profile_dir)
+        avatar_policy = ctx.get("avatar_policy")
+        subtitle_style = ctx.get("subtitle_style")
+
+    eff_sfx_vol = float(sfx_volume if sfx_volume is not None else DEFAULT_SFX_MIX_VOLUME)
 
     base_info = _probe_media(base_fp)
     if not base_info["has_video"]:
@@ -923,7 +941,10 @@ def insert_fx_into_video(
             )
         s_t = max(0.0, s_t)
         box = c.get("safe_zone")
-        sz_ok, viols = check_safe_zone_box(box, width=width, height=height, has_avatar_circle=bool(c.get("has_avatar_circle", False)))
+        sz_ok, viols = check_safe_zone_box(
+            box, width=width, height=height, has_avatar_circle=bool(c.get("has_avatar_circle", False)),
+            avatar_policy=avatar_policy, subtitle_style=subtitle_style,
+        )
         if not sz_ok:
             safe_zone_violations.append({"shot_id": c.get("shot_id"), "violations": viols})
         clip_info = _probe_media(clip_fp)
@@ -938,7 +959,6 @@ def insert_fx_into_video(
         })
         valid_clips.append({**c, "start_sec": s_t, "end_sec": e_t, "resolved_path": str(clip_fp), "needs_scale": scaled})
 
-    # P0-3 & P1-3: fail-fast on insufficient rendered clips or safe-zone violations without running ffmpeg
     inserted_count = len(valid_clips)
     safe_zone_ok = len(safe_zone_violations) == 0
     preflight_error: Optional[str] = None
@@ -1008,7 +1028,7 @@ def insert_fx_into_video(
             for s_i, (inp_idx, s_t) in enumerate(sfx_inputs, start=1):
                 delay_ms = int(round(s_t * 1000.0))
                 lbl = f"sfx{s_i}"
-                filter_parts.append(f"[{inp_idx}:a]adelay={delay_ms}|{delay_ms},volume=0.22[{lbl}]")
+                filter_parts.append(f"[{inp_idx}:a]adelay={delay_ms}|{delay_ms},volume={eff_sfx_vol:.3f}[{lbl}]")
                 mix_labels.append(f"[{lbl}]")
             filter_parts.append(f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:normalize=0[aout]")
             audio_map = "[aout]"

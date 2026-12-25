@@ -1,0 +1,11 @@
+{
+  "locale": "zh-CN",
+  "continuous_head_prefixes": [
+    "然后", "但是", "所以", "而且", "再加上", "或者", "毕竟", "另外", "同时", "接着", "甚至", "反而"
+  ],
+  "numeric_boundary_rules": [
+    {"pattern": "(?<![0-9第])2(?=句)", "replacement": "两", "note": "2句->两句"},
+    {"pattern": "(?<![0-9第])2(?=个)", "replacement": "两", "note": "2个->两个"},
+    {"pattern": "(?<![0-9第])2(?=步)", "replacement": "两", "note": "2步->两步"}
+  ]
+}

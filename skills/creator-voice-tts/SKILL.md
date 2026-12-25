@@ -1,6 +1,6 @@
 ---
 name: creator-voice-tts
-description: 面向 Qwen3-TTS 的 v2.6 本地语音工程闭环 Skill：零导演标记校验、边界保护词库替换、中英混合发声单元计速、超速防误提速锁、真实房声尾气口修补、等功率交叉淡化拼接与纯标准库音频质检门禁，兼容 L0 Zero-Shot 与 L1/L2 微调权重。
+description: 底座可配置的本地语音工程闭环 Skill（参考默认 Qwen3-TTS，可通过 voice_config.json 替换为任意兼容本地 TTS 后端）：零导演标记校验、边界保护词库替换、多语种发声单元计速、超速防误提速锁、真实房声尾气口修补、等功率交叉淡化拼接与纯标准库音频质检门禁，参数以创作者 DNA 为准。
 ---
 
 # `creator-voice-tts`（本地语音合成工程引擎）
@@ -12,10 +12,10 @@ description: 面向 Qwen3-TTS 的 v2.6 本地语音工程闭环 Skill：零导�
 | 子命令 | 核心作用 |
 | --- | --- |
 | `normalize` | 强断言 0 残留 `【...】`、边界保护词库替换、按 v2.6 中英混合 `spoken_unit_len` 切拍生成 `tts_plan.json` |
-| `pace-plan` | 生成含 **超速防误提速锁**（`fast_clauses >= 2` 或 `max_voiced_han_s >= 5.9` 时强制 `tempo <= 1.00`）的 `pace_plan.json`，并提供 `check_sentence_break_pause` 句间物理停顿校验（默认读 `expression_guardrails.sentence_break_pause_min_ms`） |
-| `stitch` | 纯 Python PCM WAV 真实房声尾气口修补（消除 `-80/-120 dB` 死静音断崖）+ 等功率交叉淡化（默认 `36ms`）+ 输出 `audio_manifest.json`（配套 `verify_untouched_beats_sha256` 增量单拍重配位级防漂移工具） |
-| `audit` | 纯标准库质检门禁（0 削波、0 热尾、0 死静音尾 `<-53 dB`、FFT 频谱倾斜跨度、语速极差 `<=1.15x`、相邻跳变 `<=10%`） |
-| `render-cmd` | 读取 `private/voice/voice_config.json` 生成可复现本地 `Qwen3-TTS` 合成命令（支持 `--tier L0/L1/L2` 与 `--dry-run-wav`） |
+| `pace-plan` | 生成含 **超速防误提速锁** 的 `pace_plan.json`，并提供 `check_sentence_break_pause` 句间物理停顿校验（仅当 DNA 显式声明 `expression_guardrails.sentence_break_pause_min_ms` 或显式传参时启用，未声明时标注 `skipped: true`） |
+| `stitch` | 纯 Python PCM WAV 真实房声尾气口修补 + 等功率交叉淡化 + 输出 `audio_manifest.json`（配套 `verify_untouched_beats_sha256` 增量单拍重配位级防漂移工具） |
+| `audit` | 纯标准库质检门禁（0 削波、0 热尾、0 死静音尾、FFT 频谱倾斜跨度、语速极差与相邻跳变；阈值可通过配置文件自定义） |
+| `render-cmd` | 读取 `private/voice/voice_config.json` 与 `brand_visual.bgm_profile` 生成可复现本地语音合成命令（参考默认 Qwen3-TTS，支持 `--tier L0/L1/L2` 与 `--dry-run-wav`，所有模型与响度参数均以配置/DNA 为准） |
 | `test` | 运行 `voice_tts` 回归单元测试 |
 
 ## 标准执行流程

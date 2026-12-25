@@ -1,0 +1,29 @@
+{
+  "language": "en-US",
+  "transitions": [
+    "in other words", "here is the thing", "for example", "on the other hand",
+    "next up", "let us look at", "the key point is", "to be specific",
+    "by contrast", "as a result", "however", "actually", "so"
+  ],
+  "fallback_transitions": ["for example", "by contrast", "next up"],
+  "particles": ["actually", "basically", "honestly", "pretty much", "kind of", "right"],
+  "fallback_particles": ["actually", "honestly", "right"],
+  "default_cliches": [
+    "delve into", "in today's digital landscape", "game-changer",
+    "it is worth noting", "in conclusion", "synergy", "revolutionary paradigm"
+  ],
+  "default_avoid_openings": ["hey guys welcome back to my channel", "before we dive in today"],
+  "default_tone_keywords": ["conversational", "practical", "clear"],
+  "default_persona_summary": "Initial style profile extracted statistically from creator transcripts; refine via host agent interview.",
+  "default_pacing": {
+    "target_chars_per_sec": 12.0,
+    "sweet_spot_beat_chars": [70, 140],
+    "max_beat_chars": 180,
+    "pause_ms": {
+      "continuous": 160,
+      "sentence": 220,
+      "question": 280,
+      "section": 380
+    }
+  }
+}

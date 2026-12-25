@@ -1,4 +1,4 @@
-"""Build reproducible local Qwen3-TTS render commands (L0 Zero-Shot / L1 / L2) + offline dry-run WAV."""
+"""Build reproducible local TTS render commands (L0/L1/L2) from voice_config.json / presets + offline dry-run WAV."""
 from __future__ import annotations
 
 import json
@@ -7,6 +7,14 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from .audio_ops import _make_room_tone, write_wav_mono
+
+ENGINE_ROOT = Path(__file__).resolve().parents[1]
+VOICE_DEFAULTS_PATH = ENGINE_ROOT / "presets" / "voice_defaults.json"
+
+
+def _load_backend_defaults() -> Dict[str, Any]:
+    data = json.loads(VOICE_DEFAULTS_PATH.read_text(encoding="utf-8"))
+    return dict(data.get("backend") or {})
 
 
 def _resolve_profile_paths(profile_dir: Optional[Path]) -> tuple[Optional[Path], Optional[Path]]:
@@ -29,7 +37,8 @@ def build_render_command(
     if tier_up not in {"L0", "L1", "L2"}:
         raise ValueError(f"Unsupported tier '{tier}'. Choose from L0, L1, L2.")
 
-    _, priv = _resolve_profile_paths(profile_dir)
+    bdef = _load_backend_defaults()
+    pub, priv = _resolve_profile_paths(profile_dir)
     voice_cfg: Dict[str, Any] = {}
     cfg_path: Optional[Path] = None
     if priv is not None:
@@ -38,14 +47,33 @@ def build_render_command(
             cfg_path = candidate
             voice_cfg = json.loads(candidate.read_text(encoding="utf-8"))
 
+    dna_lufs: Optional[float] = None
+    if pub is not None and (pub / "brand_visual.json").exists():
+        bv = json.loads((pub / "brand_visual.json").read_text(encoding="utf-8"))
+        bgm = bv.get("bgm_profile") if isinstance(bv.get("bgm_profile"), dict) else {}
+        if bgm.get("target_lufs_narration") is not None:
+            dna_lufs = float(bgm["target_lufs_narration"])
+
+    cli_module = str(voice_cfg.get("cli_module") or bdef.get("cli_module", "qwen_tts.cli"))
+    sample_rate = int(voice_cfg.get("sample_rate_hz") or bdef.get("sample_rate_hz", 24000))
+    eff_lufs = float(
+        voice_cfg.get(
+            "target_lufs_video",
+            voice_cfg.get(
+                "target_lufs_narration",
+                dna_lufs if dna_lufs is not None else bdef.get("default_target_lufs", -14.0),
+            ),
+        )
+    )
+
     if tier_up == "L0":
-        model_id = str(voice_cfg.get("base_model") or "Qwen/Qwen3-TTS-12Hz-1.7B-Base")
+        model_id = str(voice_cfg.get("base_model") or bdef.get("base_model", ""))
         ref_audio = str(voice_cfg.get("ref_audio_path") or "<OPTIONAL_REF_AUDIO_WAV>")
         mode_desc = "L0 Zero-Shot (no fine-tuning required)"
     else:
         model_id = str(voice_cfg.get("finetuned_model_path") or "<PATH_TO_PRIVATE_FINETUNED_TTS_WEIGHT>")
         ref_audio = str(voice_cfg.get("ref_audio_path") or "<PATH_TO_PRIVATE_REF_AUDIO_WAV>")
-        mode_desc = f"{tier_up} Fine-tuned single-session Qwen3-TTS"
+        mode_desc = f"{tier_up} Fine-tuned single-session local TTS"
 
     wrapper_cli = str(voice_cfg.get("wrapper_cli") or "").strip() or None
     wrapper_cmd = None
@@ -54,21 +82,21 @@ def build_render_command(
             wrapper_cli,
             "--script", "<CLEAN_SCRIPT_PATH>",
             "--out_dir", str(out_dir.resolve()),
-            "--lufs", str(voice_cfg.get("target_lufs_video", voice_cfg.get("target_lufs_narration", -14.0))),
+            "--lufs", str(eff_lufs),
         ]
 
     cmd = [
-        "python3", "-m", "qwen_tts.cli",
+        "python3", "-m", cli_module,
         "--model", model_id,
         "--plan", str(plan_path.resolve()),
         "--ref-audio", ref_audio,
         "--out-dir", str(out_dir.resolve()),
-        "--sample-rate", "24000",
+        "--sample-rate", str(sample_rate),
     ]
 
     dry_wav_written: Optional[str] = None
     if dry_run_wav is not None:
-        sr = 24000
+        sr = sample_rate
         dur = 0.6
         tone_n = int(sr * 0.45)
         bed = _make_room_tone(int(sr * dur), sr, floor_dbfs=-48.0, seed=12345)
@@ -88,11 +116,13 @@ def build_render_command(
         "tier": tier_up,
         "mode_description": mode_desc,
         "voice_config_loaded": str(cfg_path) if cfg_path else None,
+        "target_lufs": eff_lufs,
+        "sample_rate_hz": sample_rate,
         "wrapper_cli": wrapper_cli,
         "wrapper_command": wrapper_cmd,
         "adapter_note": (
-            "Map this deterministic command plan to your local Qwen3-TTS entrypoint "
-            "(for example Qwen3TTSModel.from_pretrained / custom batch wrapper reading tts_plan.json)."
+            "Map this deterministic command plan to your configured local TTS backend "
+            "(override cli_module, base_model, and sample_rate_hz in private/voice/voice_config.json)."
         ),
         "command": cmd,
         "dry_run_wav": dry_wav_written,

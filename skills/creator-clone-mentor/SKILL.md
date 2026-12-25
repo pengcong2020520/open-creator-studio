@@ -1,6 +1,6 @@
 ---
 name: creator-clone-mentor
-description: 带跑「一鱼两吃」专属声音与轻量数字人素材录制、行业专词与词库提词卡定制、真实频谱与容器自动体检及白话返工单、以及防丢机 Google Drive 持久化 Colab 训练（Qwen3-TTS + MuseTalk 1.5 + 可选 InfiniteTalk 14B 720P 单 chunk 开场）与验收报告的教练 Skill。
+description: 带跑「一鱼两吃」专属声音与轻量数字人素材录制、多语种与 DNA 联动提词卡定制、真实频谱与容器自动体检及返工单、以及可配置配方（参考默认 Qwen3-TTS + MuseTalk 1.5 + 可选全屏单段引擎）的云盘持久化训练与验收报告教练 Skill。
 ---
 
 # `creator-clone-mentor`（克隆训练教父）
@@ -18,11 +18,11 @@ description: 带跑「一鱼两吃」专属声音与轻量数字人素材录制�
 | `eval-report` | 生成必填项完整校验的训练验收评估报告（JSON / Markdown） |
 | `test` | 运行 `clone_mentor` 回归单元测试 |
 
-## 三档门槛选择
+## 三档门槛选择（以下底座与数值为参考示例，以创作者 DNA 与 `--recipe` / `--thresholds-json` 配置为准）
 
 - **L0（零训练起步）**：纯本机运行，直接用实录原声或存量视频跑通剪辑与发布闭环。
-- **L1（标准 L4 单卡）**：15 分钟「一鱼两吃」同场采集 → `Qwen3-TTS 1.7B` 纯单场声音微调 + `MuseTalk 1.5` 双轨圆窗微调（`d=252px`，`fixed_closed_ref` + Whisper `-35 dBFS` 静音特征门控 + `-1f` 提前量）。
-- **L2（旗舰 80GB）**：在 L1 基础上增加 `InfiniteTalk 14B 720P` 单 chunk 全屏开场（2–3 秒，上限 `<= 3.5s`，推理侧静音尾补零至 `87f > 81f` 后裁回原长重封原音）。
+- **L1（标准单卡档，参考 24GB GPU）**：约 15 分钟「一鱼两吃」同场采集 → 单场声音微调 + 双轨圆窗微调（默认配方见 `templates/train_recipes.json`，可自由替换为兼容底座）。
+- **L2（旗舰全模态档，参考 80GB GPU）**：在 L1 基础上增加高清晰单段全屏开场（具体开场时长与出镜比以创作者 DNA `avatar_policy` 为准）。
 
 ## 标准执行流程
 

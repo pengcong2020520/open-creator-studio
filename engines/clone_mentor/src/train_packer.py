@@ -4,37 +4,18 @@ from __future__ import annotations
 import ast
 import json
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
-GPU_PROFILES: Dict[str, Dict[str, Any]] = {
-    "L4": {
-        "vram_gb_min": 20,
-        "eff_bs": 16,
-        "micro_bs": 4,
-        "grad_accum": 4,
-        "chunked_vae": True,
-        "use_grad_ckpt": True,
-        "allow_infinitetalk_720p": False,
-    },
-    "A100-40G": {
-        "vram_gb_min": 36,
-        "eff_bs": 16,
-        "micro_bs": 8,
-        "grad_accum": 2,
-        "chunked_vae": False,
-        "use_grad_ckpt": False,
-        "allow_infinitetalk_720p": False,
-    },
-    "A100-80G": {
-        "vram_gb_min": 72,
-        "eff_bs": 16,
-        "micro_bs": 16,
-        "grad_accum": 1,
-        "chunked_vae": False,
-        "use_grad_ckpt": False,
-        "allow_infinitetalk_720p": True,
-    },
-}
+TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
+
+
+def load_train_recipes(recipe_path: Optional[Path] = None) -> Dict[str, Any]:
+    fp = recipe_path if recipe_path is not None else (TEMPLATES_DIR / "train_recipes.json")
+    return json.loads(fp.read_text(encoding="utf-8"))
+
+
+_DEFAULT_RECIPES_CFG = load_train_recipes()
+GPU_PROFILES: Dict[str, Dict[str, Any]] = dict(_DEFAULT_RECIPES_CFG.get("gpu_profiles") or {})
 
 MODE_ALIASES: Dict[str, str] = {
     "tts": "tts",
@@ -77,8 +58,19 @@ def _code_cell(text: str) -> Dict[str, Any]:
 
 
 def _py_lit(value: Any) -> str:
-    """Safe Python literal serialization to avoid quote/injection breakage."""
-    return json.dumps(value, ensure_ascii=False)
+    """Safe Python literal serialization (valid Python bool/None + double-quoted strings)."""
+    if value is None:
+        return "None"
+    if isinstance(value, bool):
+        return "True" if value else "False"
+    if isinstance(value, (int, float, str)):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, list):
+        return "[" + ", ".join(_py_lit(v) for v in value) + "]"
+    if isinstance(value, dict):
+        items = ", ".join(f"{json.dumps(str(k), ensure_ascii=False)}: {_py_lit(v)}" for k, v in value.items())
+        return "{" + items + "}"
+    return repr(value)
 
 
 def build_training_notebook(
@@ -89,17 +81,38 @@ def build_training_notebook(
     drive_subdir: str = "open_creator_studio_runs",
     silent_ratio: float = 0.125,
     auto_unassign_after_done: bool = True,
+    recipe: Optional[str] = None,
+    drive_mount_root: Optional[str] = None,
 ) -> Dict[str, Any]:
     if mode not in MODE_ALIASES:
         raise ValueError(f"Unsupported training mode: {mode}. Choose from {sorted(MODE_ALIASES.keys())}")
     norm_mode = MODE_ALIASES[mode]
 
-    if gpu_profile not in GPU_PROFILES:
-        raise ValueError(f"Unsupported gpu_profile: {gpu_profile}. Choose from {sorted(GPU_PROFILES.keys())}")
+    recipes_cfg = _DEFAULT_RECIPES_CFG
+    recipe_key = recipes_cfg.get("default_recipe", "default_qwen3_musetalk")
+    if recipe:
+        cand_path = Path(recipe)
+        if cand_path.is_file():
+            custom = load_train_recipes(cand_path)
+            recipes_cfg = custom
+            recipe_key = custom.get("default_recipe") or next(iter((custom.get("recipes") or {}).keys()), recipe_key)
+        else:
+            recipe_key = recipe
+    gpu_profiles = recipes_cfg.get("gpu_profiles") or GPU_PROFILES
+    if gpu_profile not in gpu_profiles:
+        raise ValueError(f"Unsupported gpu_profile: {gpu_profile}. Choose from {sorted(gpu_profiles.keys())}")
     if not (0.0 <= silent_ratio <= 0.25):
         raise ValueError("silent_ratio must be within [0.0, 0.25]")
 
-    gp = GPU_PROFILES[gpu_profile]
+    recipe_obj = (recipes_cfg.get("recipes") or {}).get(recipe_key)
+    if not isinstance(recipe_obj, dict):
+        raise ValueError(f"Unknown recipe '{recipe_key}'. Available: {sorted((recipes_cfg.get('recipes') or {}).keys())}")
+    tts_recipe = dict(recipe_obj.get("tts") or {})
+    av_recipe = dict(recipe_obj.get("avatar") or {})
+    mount_root = drive_mount_root or str(recipes_cfg.get("drive_mount_root") or "/content/drive/MyDrive")
+    work_dir = str(recipes_cfg.get("work_dir") or "/content/ocs_work")
+
+    gp = gpu_profiles[gpu_profile]
 
     cells: List[Dict[str, Any]] = []
     cells.append(_md_cell(
@@ -149,11 +162,11 @@ AUTO_UNASSIGN_AFTER_DONE = {_py_lit(bool(auto_unassign_after_done))}
 
 drive.mount("/content/drive")
 
-DRIVE_RUN_DIR = Path("/content/drive/MyDrive") / {_py_lit(drive_subdir)}
+DRIVE_RUN_DIR = Path({_py_lit(mount_root)}) / {_py_lit(drive_subdir)}
 DRIVE_RUN_DIR.mkdir(parents=True, exist_ok=True)
 ARCHIVE_PATH = DRIVE_RUN_DIR / {_py_lit(archive_name)}
 EXPECTED_SHA256 = {_py_lit(expected_sha256)}
-WORK_DIR = Path("/content/ocs_work")
+WORK_DIR = Path({_py_lit(work_dir)})
 DATASET_DIR = WORK_DIR / "dataset"
 REGISTRY_PATH = DRIVE_RUN_DIR / "artifacts_sha256.json"
 
@@ -254,8 +267,10 @@ print(json.dumps({{
 }}, ensure_ascii=False))
 """))
 
-    # Cell 2: Pure-Python dependency installation (no ! magic)
-    cells.append(_code_cell("""
+    # Cell 2: Pure-Python dependency installation (packages loaded from recipe)
+    tts_extra_pkgs = list(tts_recipe.get("extra_pip_packages") or [])
+    av_extra_pkgs = list(av_recipe.get("extra_pip_packages") or [])
+    cells.append(_code_cell(f"""
 import importlib
 import shutil
 import subprocess
@@ -275,9 +290,9 @@ base_pkgs = [
     "hf_transfer>=0.1.8",
 ]
 if MODE in ("tts", "both"):
-    base_pkgs.extend(["qwen-tts", "bitsandbytes>=0.43.0"])
+    base_pkgs.extend({_py_lit(tts_extra_pkgs)})
 if MODE in ("avatar", "both"):
-    base_pkgs.extend(["opencv-python-headless>=4.9.0", "omegaconf>=2.3.0"])
+    base_pkgs.extend({_py_lit(av_extra_pkgs)})
 
 pip_install(base_pkgs)
 
@@ -293,43 +308,31 @@ if shutil.which("ffmpeg") is None:
     subprocess.run(["apt-get", "-qq", "update"], check=True)
     subprocess.run(["apt-get", "-qq", "install", "-y", "ffmpeg"], check=True)
 
-print(json.dumps({
+print(json.dumps({{
     "status": "env_ready",
     "mode": MODE,
     "hf_transfer_enabled": hf_transfer_enabled,
     "ffmpeg": shutil.which("ffmpeg"),
-}, ensure_ascii=False))
+}}, ensure_ascii=False))
 """))
 
-    # Cell 3: TTS Qwen3-TTS SFT stage
+    # Cell 3: TTS SFT stage (parameterized from recipe)
     if norm_mode in {"tts", "both"}:
-        cells.append(_code_cell("""
-# Stage A: Qwen3-TTS 1.7B Base real SFT execution + atomic Drive sync
-TTS_CONFIG = {
-    "base_model": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
-    "tokenizer": "Qwen/Qwen3-TTS-Tokenizer-12Hz",
-    "tilt_span_db_max": 8.0,
-    "total_speech_sec_min": 180.0,
-    "min_bandwidth_hz": 9500,
-    "valley_silence_min_ms": 140,
-    "lr_talker": 1.2e-5,
-    "lr_speaker_embedding": 2e-4,
-    "epochs": 3,
-    "stop_epoch": 2,
-    "freeze_text_embedding": True,
-    "freeze_text_projection": True,
-}
+        tts_cfg_payload = {k: v for k, v in tts_recipe.items() if k != "extra_pip_packages"}
+        cells.append(_code_cell(f"""
+# Stage A: TTS SFT execution + atomic Drive sync (recipe-driven)
+TTS_CONFIG = {_py_lit(tts_cfg_payload)}
 
 def assert_tts_gate(stats: dict) -> None:
     if float(stats["tilt_span_db"]) > TTS_CONFIG["tilt_span_db_max"]:
-        raise ValueError(f"TTS gate blocked: tilt_span_db={stats['tilt_span_db']} > 8.0")
+        raise ValueError(f"TTS gate blocked: tilt_span_db={{stats['tilt_span_db']}} > {{TTS_CONFIG['tilt_span_db_max']}}")
     if float(stats["total_speech_sec"]) < TTS_CONFIG["total_speech_sec_min"]:
-        raise ValueError(f"TTS gate blocked: total_speech_sec={stats['total_speech_sec']} < 180")
+        raise ValueError(f"TTS gate blocked: total_speech_sec={{stats['total_speech_sec']}} < {{TTS_CONFIG['total_speech_sec_min']}}")
     if not bool(stats.get("single_mic_session", False)):
         raise ValueError("TTS gate blocked: single_mic_session must be True")
 
 TTS_WORK_OUT = WORK_DIR / "tts_out"
-TTS_DRIVE_OUT = DRIVE_RUN_DIR / "tts_qwen3_out"
+TTS_DRIVE_OUT = DRIVE_RUN_DIR / str(TTS_CONFIG.get("output_subdir") or "tts_out")
 TTS_WORK_OUT.mkdir(parents=True, exist_ok=True)
 TTS_DRIVE_OUT.mkdir(parents=True, exist_ok=True)
 
@@ -345,11 +348,11 @@ tts_manifest_path = DATASET_DIR / "tts_manifest.jsonl"
 if not tts_manifest_path.exists():
     raise FileNotFoundError("Missing tts_manifest.jsonl inside extracted dataset.")
 
-bundled_sft = DATASET_DIR / "scripts" / "sft_12hz.py"
-official_sft = Path("/content/Qwen3-TTS/finetuning/sft_12hz.py")
+bundled_sft = DATASET_DIR / str(TTS_CONFIG.get("bundled_script") or "scripts/sft_12hz.py")
+official_sft = Path(str(TTS_CONFIG.get("fallback_script") or "/content/sft_entrypoint.py"))
 sft_script = bundled_sft if bundled_sft.exists() else (official_sft if official_sft.exists() else None)
 if sft_script is None:
-    raise FileNotFoundError("Missing sft_12hz.py training entrypoint (bundle scripts/sft_12hz.py or clone Qwen3-TTS).")
+    raise FileNotFoundError(f"Missing TTS training entrypoint: {{bundled_sft}} or {{official_sft}}")
 
 tts_cmd = [
     sys.executable, str(sft_script),
@@ -365,13 +368,13 @@ subprocess.run(tts_cmd, check=True)
 
 tts_ckpt_candidates = sorted(TTS_WORK_OUT.glob("*.safetensors")) + sorted(TTS_WORK_OUT.glob("*.pth"))
 if not tts_ckpt_candidates:
-    raise FileNotFoundError(f"No TTS checkpoint emitted in {TTS_WORK_OUT}")
+    raise FileNotFoundError(f"No TTS checkpoint emitted in {{TTS_WORK_OUT}}")
 
 tts_ckpt_drive = TTS_DRIVE_OUT / tts_ckpt_candidates[-1].name
 atomic_copy_to_drive(tts_ckpt_candidates[-1], tts_ckpt_drive)
 register_artifact("tts_checkpoint", tts_ckpt_drive)
 
-tts_eval_summary = {
+tts_eval_summary = {{
     "status": "completed",
     "base_model": TTS_CONFIG["base_model"],
     "manifest_stats": tts_stats,
@@ -379,37 +382,21 @@ tts_eval_summary = {
     "checkpoint_sha256": sha256_file(tts_ckpt_drive),
     "micro_bs": MICRO_BS,
     "grad_accum": GRAD_ACCUM,
-}
+}}
 tts_eval_path = TTS_DRIVE_OUT / "tts_eval_summary.json"
 atomic_write_json(tts_eval_path, tts_eval_summary)
 register_artifact("tts_eval_summary", tts_eval_path)
 print(json.dumps(tts_eval_summary, ensure_ascii=False))
 """))
 
-    # Cell 4: Digital Human MuseTalk 1.5 two-phase fine-tuning + holdout eval + optional IT720 87f opening
+    # Cell 4: Avatar fine-tuning + holdout eval + optional high-res single-chunk opening (recipe-driven)
     if norm_mode in {"avatar", "both"}:
-        cells.append(_code_cell("""
-# Stage B: MuseTalk 1.5 two-phase fine-tuning + fixed_closed_ref / -35 dBFS / -1f eval
-DH_CONFIG = {
-    "engine": "MuseTalk 1.5",
-    "silent_ratio": SILENT_RATIO,
-    "polish_lr": 8e-6,
-    "mouth_edge_grad_p2": 1.0,
-    "checkpoint_sync_every_steps": 200,
-    "inference_ref_strategy": "fixed_closed_ref",
-    "whisper_silence_gate_dbfs": -35.0,
-    "min_silence_run_frames": 2,
-    "edge_enter_weight": 0.65,
-    "edge_exit_weight": 0.50,
-    "audio_shift_frames": -1,
-    "allow_pingpong": False,
-    "golden_circle_diameter_px": 252,
-    "golden_iod_ratio_range": [0.16, 0.21],
-    "it720_single_chunk_enabled": ALLOW_INFINITETALK_720P,
-    "it720_pad_to_frames": 87,
-    "it720_chunk_threshold_frames": 81,
-    "it720_opening_max_sec": 3.5,
-}
+        av_cfg_payload = {k: v for k, v in av_recipe.items() if k != "extra_pip_packages"}
+        cells.append(_code_cell(f"""
+# Stage B: Avatar two-phase fine-tuning + holdout eval (recipe-driven)
+DH_CONFIG = {_py_lit(av_cfg_payload)}
+DH_CONFIG["silent_ratio"] = SILENT_RATIO
+DH_CONFIG["it720_single_chunk_enabled"] = ALLOW_INFINITETALK_720P
 
 def allocate_silent_quotas(eff_bs: int, micro_bs: int, ratio: float):
     assert eff_bs % micro_bs == 0
@@ -421,16 +408,16 @@ def allocate_silent_quotas(eff_bs: int, micro_bs: int, ratio: float):
 def assert_avatar_gate(stats: dict) -> None:
     if float(stats["silent_closed_ratio"]) < DH_CONFIG["silent_ratio"]:
         raise ValueError(
-            f"Avatar gate blocked: silent_closed_ratio={stats['silent_closed_ratio']} < {DH_CONFIG['silent_ratio']}"
+            f"Avatar gate blocked: silent_closed_ratio={{stats['silent_closed_ratio']}} < {{DH_CONFIG['silent_ratio']}}"
         )
     if abs(int(stats["av_lag_frames"])) > 1:
-        raise ValueError(f"Avatar gate blocked: av_lag_frames={stats['av_lag_frames']} (must be <= 1, target 0)")
-    # Unified 252x252 circle ROI Laplacian sharpness standard (matches media_audit.py & guide.py).
-    if float(stats["mouth_lap_med"]) < 6.4:
-        raise ValueError(f"Avatar gate blocked: mouth_lap_med={stats['mouth_lap_med']} < 6.4 (252x252 ROI)")
+        raise ValueError(f"Avatar gate blocked: av_lag_frames={{stats['av_lag_frames']}} (must be <= 1, target 0)")
+    lap_min = float(DH_CONFIG.get("mouth_lap_med_min", 6.4))
+    if float(stats["mouth_lap_med"]) < lap_min:
+        raise ValueError(f"Avatar gate blocked: mouth_lap_med={{stats['mouth_lap_med']}} < {{lap_min}}")
 
 DH_WORK_OUT = WORK_DIR / "avatar_out"
-DH_DRIVE_OUT = DRIVE_RUN_DIR / "dh_musetalk15_out"
+DH_DRIVE_OUT = DRIVE_RUN_DIR / str(DH_CONFIG.get("output_subdir") or "avatar_out")
 DH_WORK_OUT.mkdir(parents=True, exist_ok=True)
 DH_DRIVE_OUT.mkdir(parents=True, exist_ok=True)
 
@@ -445,10 +432,9 @@ assert_avatar_gate(av_stats)
 silent_quotas = allocate_silent_quotas(EFF_BS, MICRO_BS, DH_CONFIG["silent_ratio"])
 assert sum(silent_quotas) == int(round(EFF_BS * DH_CONFIG["silent_ratio"]))
 
-# Phase 1: Base dual-track training; Phase 2: Mouth-edge polish (lr=8e-6, grad=1.0)
-train_script = DATASET_DIR / "scripts" / "train_musetalk15.py"
+train_script = DATASET_DIR / str(DH_CONFIG.get("train_script") or "scripts/train_musetalk15.py")
 if not train_script.exists():
-    raise FileNotFoundError("Missing scripts/train_musetalk15.py inside dataset archive.")
+    raise FileNotFoundError(f"Missing avatar training script inside dataset archive: {{train_script}}")
 
 def run_avatar_phase(phase_name: str, lr: float, mouth_edge_grad: float) -> Path:
     phase_out = DH_WORK_OUT / phase_name
@@ -470,24 +456,27 @@ def run_avatar_phase(phase_name: str, lr: float, mouth_edge_grad: float) -> Path
     subprocess.run(cmd, check=True)
     ckpt = phase_out / "unet_avatar_fp16.pth"
     if not ckpt.exists():
-        raise FileNotFoundError(f"Expected checkpoint missing after {phase_name}: {ckpt}")
+        raise FileNotFoundError(f"Expected checkpoint missing after {{phase_name}}: {{ckpt}}")
     return ckpt
 
-p1_ckpt = run_avatar_phase("phase1_base", lr=2e-5, mouth_edge_grad=0.5)
+p1_ckpt = run_avatar_phase(
+    "phase1_base",
+    lr=float(DH_CONFIG.get("phase1_lr", 2e-5)),
+    mouth_edge_grad=float(DH_CONFIG.get("phase1_mouth_edge_grad", 0.5)),
+)
 atomic_copy_to_drive(p1_ckpt, DH_DRIVE_OUT / "unet_avatar_phase1_fp16.pth")
 
 p2_ckpt = run_avatar_phase(
     "phase2_polish",
-    lr=DH_CONFIG["polish_lr"],
-    mouth_edge_grad=DH_CONFIG["mouth_edge_grad_p2"],
+    lr=float(DH_CONFIG["polish_lr"]),
+    mouth_edge_grad=float(DH_CONFIG["mouth_edge_grad_p2"]),
 )
 final_ckpt_drive = DH_DRIVE_OUT / "unet_avatar_fp16.pth"
 atomic_copy_to_drive(p2_ckpt, final_ckpt_drive)
 register_artifact("avatar_unet_fp16", final_ckpt_drive)
 
-# Holdout inference verification with fixed_closed_ref, -35 dBFS silence gate, and -1f shift
-eval_script = DATASET_DIR / "scripts" / "eval_musetalk15_holdout.py"
-holdout_metrics = {}
+eval_script = DATASET_DIR / str(DH_CONFIG.get("eval_script") or "scripts/eval_musetalk15_holdout.py")
+holdout_metrics = {{}}
 if eval_script.exists():
     eval_out = DH_WORK_OUT / "holdout_eval.json"
     subprocess.run([
@@ -497,15 +486,14 @@ if eval_script.exists():
         "--ref_strategy", DH_CONFIG["inference_ref_strategy"],
         "--silence_gate_dbfs", str(DH_CONFIG["whisper_silence_gate_dbfs"]),
         "--audio_shift_frames", str(DH_CONFIG["audio_shift_frames"]),
-        "--allow_pingpong", "0",
+        "--allow_pingpong", str(int(bool(DH_CONFIG.get("allow_pingpong", False)))),
         "--out_json", str(eval_out),
     ], check=True)
     holdout_metrics = json.loads(eval_out.read_text(encoding="utf-8"))
 
-# Optional InfiniteTalk 14B 720P single-chunk opening (87f tail pad) on A100-80G
-it720_status = "skipped_requires_a100_80g"
+it720_status = "skipped_requires_high_vram_gpu"
 if ALLOW_INFINITETALK_720P:
-    it_script = DATASET_DIR / "scripts" / "run_it720_single_chunk.py"
+    it_script = DATASET_DIR / str(DH_CONFIG.get("it720_script") or "scripts/run_it720_single_chunk.py")
     if it_script.exists():
         it_out = DH_DRIVE_OUT / "opening_it720_verify.json"
         subprocess.run([
@@ -515,26 +503,26 @@ if ALLOW_INFINITETALK_720P:
             "--max_sec", str(DH_CONFIG["it720_opening_max_sec"]),
             "--out_json", str(it_out),
         ], check=True)
-        it720_status = "verified_87f_single_chunk"
+        it720_status = "verified_single_chunk"
     else:
         it720_status = "ready_script_not_bundled"
 
-avatar_eval_report = {
+avatar_eval_report = {{
     "status": "completed",
     "engine": DH_CONFIG["engine"],
     "manifest_stats": av_stats,
     "silent_quotas": silent_quotas,
-    "inference_contract": {
+    "inference_contract": {{
         "ref_strategy": DH_CONFIG["inference_ref_strategy"],
         "whisper_silence_gate_dbfs": DH_CONFIG["whisper_silence_gate_dbfs"],
         "audio_shift_frames": DH_CONFIG["audio_shift_frames"],
-        "allow_pingpong": False,
-    },
+        "allow_pingpong": bool(DH_CONFIG.get("allow_pingpong", False)),
+    }},
     "it720_opening_status": it720_status,
     "holdout_metrics": holdout_metrics,
     "checkpoint_file": final_ckpt_drive.name,
     "checkpoint_sha256": sha256_file(final_ckpt_drive),
-}
+}}
 avatar_eval_path = DH_DRIVE_OUT / "avatar_eval_report.json"
 atomic_write_json(avatar_eval_path, avatar_eval_report)
 register_artifact("avatar_eval_report", avatar_eval_path)

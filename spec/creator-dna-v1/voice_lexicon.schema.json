@@ -54,6 +54,25 @@
           "spoken_hint": { "type": "string", "maxLength": 64 }
         }
       }
+    },
+    "continuous_head_prefixes": {
+      "type": "array",
+      "maxItems": 64,
+      "items": { "type": "string", "minLength": 1, "maxLength": 24 }
+    },
+    "numeric_boundary_rules": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["pattern", "replacement"],
+        "properties": {
+          "pattern": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "replacement": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "note": { "type": "string", "maxLength": 120 }
+        }
+      }
     }
   }
 }

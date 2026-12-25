@@ -53,13 +53,14 @@ description: Cross-stage DNA-aligned independent QA reviewer for open-creator-st
 ```bash
 ./engines/qa_reviewer/review.sh verdict \
   --scores work/review_scores.json \
+  --profile /path/to/creator-profile \
   --round 1 \
-  --min-score 90.0 \
   --out work/qa_verdict.json
 ```
+（`--min-score` 与 `--max-rounds` 省略时自动读取创作者 DNA `qa_and_delivery_policy`，参考示例值 `90.0` / `3` 仅作缺省参考。）
 - 均分与单评委均 `>= min_score` 且 `total_p0 == 0` → `PASS`；
-- 未达标且 `round < 3` → 生成结构化 `repair_ticket` 定点返修单（`REPAIR_REQUIRED`）；
-- `round >= 3` 仍未通过 → 自动熔断并输出 `ESCALATE_TO_OWNER`，交创作者拍板。
+- 未达标且 `round < max_rounds` → 生成结构化 `repair_ticket` 定点返修单（`REPAIR_REQUIRED`）；
+- `round >= max_rounds` 仍未通过 → 自动熔断并输出 `ESCALATE_TO_OWNER`，交创作者拍板。
 
 ### 4. 自检测试（`test`）
 ```bash

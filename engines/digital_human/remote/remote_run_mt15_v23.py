@@ -181,23 +181,38 @@ def build_v23_runtime_manifest(
     audio_wav: Path,
     fps: float = 25.0,
     unet_sha256: str = "",
+    silence_gate_dbfs: float = DEFAULT_SILENCE_GATE_DBFS,
+    min_silence_frames: int = DEFAULT_MIN_SILENCE_FRAMES,
+    edge_enter_weight: float = DEFAULT_EDGE_ENTER_WEIGHT,
+    edge_exit_weight: float = DEFAULT_EDGE_EXIT_WEIGHT,
+    audio_shift_frames: int = DEFAULT_AUDIO_SHIFT_FRAMES,
+    zero_whisper_pad_sec: float = ZERO_WHISPER_PAD_SEC,
+    pipeline_version: str = PIPELINE_VERSION,
 ) -> Dict[str, Any]:
     os.environ["TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD"] = "1"
     audio, sr = _read_wav_mono_float(audio_wav)
     n_frames = max(1, int(round(len(audio) / float(max(1, sr)) * fps)))
-    weights, runs = compute_silence_gate_weights(audio_wav, n_frames=n_frames, fps=fps)
+    weights, runs = compute_silence_gate_weights(
+        audio_wav,
+        n_frames=n_frames,
+        fps=fps,
+        threshold_dbfs=silence_gate_dbfs,
+        min_run_frames=min_silence_frames,
+        edge_enter_weight=edge_enter_weight,
+        edge_exit_weight=edge_exit_weight,
+    )
     return {
-        "pipeline_version": PIPELINE_VERSION,
+        "pipeline_version": pipeline_version,
         "ref_mode": "fixed_closed_ref",
         "zero_liveportrait": True,
         "soft_gate": False,
         "allow_pingpong": False,
-        "silence_gate_dbfs": DEFAULT_SILENCE_GATE_DBFS,
-        "zero_whisper_pad_sec": ZERO_WHISPER_PAD_SEC,
-        "min_silence_run_frames": DEFAULT_MIN_SILENCE_FRAMES,
-        "edge_enter_weight": DEFAULT_EDGE_ENTER_WEIGHT,
-        "edge_exit_weight": DEFAULT_EDGE_EXIT_WEIGHT,
-        "audio_shift_frames": DEFAULT_AUDIO_SHIFT_FRAMES,
+        "silence_gate_dbfs": silence_gate_dbfs,
+        "zero_whisper_pad_sec": zero_whisper_pad_sec,
+        "min_silence_run_frames": min_silence_frames,
+        "edge_enter_weight": edge_enter_weight,
+        "edge_exit_weight": edge_exit_weight,
+        "audio_shift_frames": audio_shift_frames,
         "weights_only": False,
         "audio_sha256": sha256_file(audio_wav),
         "unet_sha256": unet_sha256,
@@ -212,9 +227,27 @@ def main() -> int:
     p.add_argument("--audio", required=True)
     p.add_argument("--meta-out", required=True)
     p.add_argument("--unet-sha256", default="")
-    p.add_argument("--fps", type=float, default=25.0)
+    p.add_argument("--fps", type=float, default=float(os.environ.get("OCS_AVATAR_FPS", "25.0")))
+    p.add_argument("--silence-gate-dbfs", type=float, default=float(os.environ.get("OCS_SILENCE_GATE_DBFS", str(DEFAULT_SILENCE_GATE_DBFS))))
+    p.add_argument("--min-silence-frames", type=int, default=int(os.environ.get("OCS_MIN_SILENCE_FRAMES", str(DEFAULT_MIN_SILENCE_FRAMES))))
+    p.add_argument("--edge-enter-weight", type=float, default=float(os.environ.get("OCS_EDGE_ENTER_WEIGHT", str(DEFAULT_EDGE_ENTER_WEIGHT))))
+    p.add_argument("--edge-exit-weight", type=float, default=float(os.environ.get("OCS_EDGE_EXIT_WEIGHT", str(DEFAULT_EDGE_EXIT_WEIGHT))))
+    p.add_argument("--audio-shift-frames", type=int, default=int(os.environ.get("OCS_AUDIO_SHIFT_FRAMES", str(DEFAULT_AUDIO_SHIFT_FRAMES))))
+    p.add_argument("--zero-whisper-pad-sec", type=float, default=float(os.environ.get("OCS_ZERO_WHISPER_PAD_SEC", str(ZERO_WHISPER_PAD_SEC))))
+    p.add_argument("--pipeline-version", default=os.environ.get("OCS_PIPELINE_VERSION", PIPELINE_VERSION))
     args = p.parse_args()
-    manifest = build_v23_runtime_manifest(Path(args.audio), fps=args.fps, unet_sha256=args.unet_sha256)
+    manifest = build_v23_runtime_manifest(
+        Path(args.audio),
+        fps=args.fps,
+        unet_sha256=args.unet_sha256,
+        silence_gate_dbfs=args.silence_gate_dbfs,
+        min_silence_frames=args.min_silence_frames,
+        edge_enter_weight=args.edge_enter_weight,
+        edge_exit_weight=args.edge_exit_weight,
+        audio_shift_frames=args.audio_shift_frames,
+        zero_whisper_pad_sec=args.zero_whisper_pad_sec,
+        pipeline_version=args.pipeline_version,
+    )
     mp = Path(args.meta_out)
     mp.parent.mkdir(parents=True, exist_ok=True)
     tmp = mp.with_suffix(".json.tmp")

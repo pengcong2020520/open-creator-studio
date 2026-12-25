@@ -11,7 +11,27 @@ from typing import Any, Dict, Optional
 from .validator import REPO_ROOT, validate_profile
 
 COMMUNITY_DIR = REPO_ROOT / "community-profiles"
+PRESETS_DIR = Path(__file__).resolve().parent.parent / "presets"
+AVATAR_PRESETS_PATH = PRESETS_DIR / "avatar_presets.json"
 PRIVATE_SUBDIRS = ("corpus", "voice", "avatar", "analytics")
+
+
+def load_avatar_presets() -> Dict[str, Dict[str, Any]]:
+    if AVATAR_PRESETS_PATH.is_file():
+        return json.loads(AVATAR_PRESETS_PATH.read_text(encoding="utf-8"))
+    return {
+        "none": {
+            "mode": "none",
+            "target_ratio": 0.0,
+            "max_ratio": 0.0,
+            "fullscreen_open_sec": 0.0,
+            "fullscreen_open_max_sec": 0.0,
+            "circle_pip_enabled": False,
+            "circle_diameter_px": 0,
+            "circle_cooldown_sec": 0.0,
+            "silent_listen_enabled": False,
+        }
+    }
 
 
 def ensure_private_skeleton(target_dir: Path) -> Path:
@@ -78,55 +98,23 @@ def init_profile(
         prof["niche"] = niche[:80]
     if tagline:
         prof["tagline"] = tagline[:160]
-    if language in {"zh-CN", "en-US", "bilingual"}:
-        prof["language"] = language
+    if language and str(language).strip():
+        prof["language"] = str(language).strip()
     prof["version"] = "1.0.0"
     prof["updated_at"] = today
     prof["notes"] = f"Initialized from community preset '{preset}'."
     prof_path.write_text(json.dumps(prof, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    # Customize avatar mode if requested
+    # Customize avatar mode if requested (loaded from presets/avatar_presets.json)
     if avatar_mode:
+        avatar_presets = load_avatar_presets()
+        if avatar_mode not in avatar_presets:
+            raise ValueError(
+                f"Unsupported avatar_mode: {avatar_mode}. Available: {sorted(avatar_presets.keys())}"
+            )
         eg_path = public_dir / "edit_grammar.json"
         eg = json.loads(eg_path.read_text(encoding="utf-8"))
-        if avatar_mode == "none":
-            eg["avatar_policy"] = {
-                "mode": "none",
-                "target_ratio": 0.0,
-                "max_ratio": 0.0,
-                "fullscreen_open_sec": 0.0,
-                "fullscreen_open_max_sec": 0.0,
-                "circle_pip_enabled": False,
-                "circle_diameter_px": 0,
-                "circle_cooldown_sec": 0.0,
-                "silent_listen_enabled": False,
-            }
-        elif avatar_mode == "circle_only":
-            eg["avatar_policy"] = {
-                "mode": "circle_only",
-                "target_ratio": 0.08,
-                "max_ratio": 0.15,
-                "fullscreen_open_sec": 0.0,
-                "fullscreen_open_max_sec": 0.0,
-                "circle_pip_enabled": True,
-                "circle_diameter_px": 252,
-                "circle_cooldown_sec": 18.0,
-                "silent_listen_enabled": False,
-            }
-        elif avatar_mode == "hybrid_restrained":
-            eg["avatar_policy"] = {
-                "mode": "hybrid_restrained",
-                "target_ratio": 0.10,
-                "max_ratio": 0.15,
-                "fullscreen_open_sec": 2.5,
-                "fullscreen_open_max_sec": 3.5,
-                "circle_pip_enabled": True,
-                "circle_diameter_px": 252,
-                "circle_cooldown_sec": 18.0,
-                "silent_listen_enabled": False,
-            }
-        else:
-            raise ValueError(f"Unsupported avatar_mode: {avatar_mode}")
+        eg["avatar_policy"] = dict(avatar_presets[avatar_mode])
         eg_path.write_text(json.dumps(eg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     # Customize brand palette colors if requested

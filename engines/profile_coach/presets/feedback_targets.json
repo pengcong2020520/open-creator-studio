@@ -1,0 +1,17 @@
+{
+  "avoid_phrase": ["style_dna.json", "deai_rules.banned_cliches", "append_unique"],
+  "prefer_phrase": ["style_dna.json", "colloquial_markers.catchphrases", "append_unique"],
+  "tone": ["style_dna.json", "tone_keywords", "append_unique"],
+  "narrative": ["style_dna.json", "narrative_logic.hook_style", "set"],
+  "pacing": ["style_dna.json", "pacing.target_chars_per_sec", "set"],
+  "visual_fx": ["edit_grammar.json", "motion_fx_profile.highlight_style", "set"],
+  "avatar": ["edit_grammar.json", "avatar_policy.mode", "set"],
+  "compliance": ["channel_dna.json", "publish_defaults.include_chapters", "set"],
+  "card_surface": ["brand_visual.json", "card_surface_style.design_language", "set"],
+  "layout_grammar": ["edit_grammar.json", "layout_grammar.demo_default_layout", "set"],
+  "cover_policy": ["brand_visual.json", "cover_policy.max_headline_chars", "set"],
+  "title_grammar": ["channel_dna.json", "title_grammar.style", "set"],
+  "vertical_subtitle": ["brand_visual.json", "vertical_subtitle_policy.font_size_px", "set"],
+  "expression_guardrails": ["style_dna.json", "expression_guardrails.banned_patterns", "append_unique"],
+  "qa_policy": ["edit_grammar.json", "qa_and_delivery_policy.require_dual_independent_multimodal_review", "set"]
+}

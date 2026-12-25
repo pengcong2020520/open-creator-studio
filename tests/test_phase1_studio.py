@@ -224,14 +224,14 @@ class TestSchemaAndCommunityProfiles(unittest.TestCase):
             eg = json.loads(eg_fp.read_text(encoding="utf-8"))
             eg["layout_grammar"]["split_left_ratio"] = 0.5
             eg["layout_grammar"]["split_right_ratio"] = 0.7
-            eg["layout_grammar"]["max_zoom_scale"] = 2.4
+            eg["layout_grammar"]["max_zoom_scale"] = 4.5
             eg["layout_grammar"]["slider_full_travel_pct"] = [80, 20]
             eg_fp.write_text(json.dumps(eg, ensure_ascii=False, indent=2), encoding="utf-8")
 
             bv_fp = bad / "public" / "brand_visual.json"
             bv = json.loads(bv_fp.read_text(encoding="utf-8"))
-            bv["vertical_subtitle_policy"]["safe_bottom_min_pct"] = 15.0
-            bv["vertical_subtitle_policy"]["safe_right_max_pct"] = 95.0
+            bv["vertical_subtitle_policy"]["safe_bottom_min_pct"] = 5.0
+            bv["vertical_subtitle_policy"]["safe_right_max_pct"] = 99.0
             bv_fp.write_text(json.dumps(bv, ensure_ascii=False, indent=2), encoding="utf-8")
 
             ch_fp = bad / "public" / "channel_dna.json"
@@ -589,7 +589,8 @@ class TestCloneMentorEngine(unittest.TestCase):
                 '"audio_shift_frames": -1',
                 '"allow_pingpong": False',
                 '"it720_pad_to_frames": 87',
-                'float(stats["mouth_lap_med"]) < 6.4',
+                '"mouth_lap_med_min": 6.4',
+                'float(stats["mouth_lap_med"]) < lap_min',
             ):
                 self.assertIn(required, all_code, f"Missing in notebook: {required}")
 

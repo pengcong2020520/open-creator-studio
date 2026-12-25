@@ -43,12 +43,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_st.add_argument("--out-wav", required=True, help="Output stitched WAV path")
     p_st.add_argument("--out-manifest", default=None, help="Optional output audio_manifest.json path")
     p_st.add_argument("--plan", default=None, help="Optional tts_plan.json to populate display text & default gaps")
-    p_st.add_argument("--xfade-ms", type=float, default=36.0)
-    p_st.add_argument("--floor-dbfs", type=float, default=-48.0)
+    p_st.add_argument("--xfade-ms", type=float, default=None)
+    p_st.add_argument("--floor-dbfs", type=float, default=None)
 
     p_aud = sub.add_parser("audit", help="Pure-stdlib WAV audit (clipping, hot/dead tail, FFT tilt span, pace gates)")
     p_aud.add_argument("--wav", required=True, help="Input WAV path")
     p_aud.add_argument("--pace-plan", default=None, help="Optional pace_plan.json path")
+    p_aud.add_argument("--audit-config", default=None, help="Optional JSON overriding acoustic audit thresholds")
 
     p_rc = sub.add_parser("render-cmd", help="Emit reproducible local Qwen3-TTS render command (L0/L1/L2)")
     p_rc.add_argument("--plan", required=True, help="Input tts_plan.json path")
@@ -101,7 +102,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
 
         if args.command == "audit":
-            res = audit_wav(Path(args.wav), pace_plan_path=Path(args.pace_plan) if args.pace_plan else None)
+            acfg = json.loads(Path(args.audit_config).read_text(encoding="utf-8")) if args.audit_config else None
+            res = audit_wav(Path(args.wav), pace_plan_path=Path(args.pace_plan) if args.pace_plan else None, audit_config=acfg)
             _print_json(res)
             return 0 if res["ok"] else 1
 

@@ -84,7 +84,8 @@
   "$defs": {
     "platform_enum": {
       "type": "string",
-      "enum": ["bilibili", "douyin", "xiaohongshu", "wechat_channels", "youtube"]
+      "pattern": "^[a-z0-9_-]{2,32}$",
+      "description": "任意小写平台 slug（如 bilibili / youtube / tiktok / douyin / xiaohongshu / wechat_channels / linkedin）"
     },
     "platform_record": {
       "type": "object",

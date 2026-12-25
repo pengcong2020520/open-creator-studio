@@ -1,0 +1,54 @@
+{
+  "language": "en-US",
+  "note": "Model backends and numeric values below are reference defaults and can be replaced per creator DNA and hardware.",
+  "tiers": {
+    "L0": {
+      "name": "L0 Zero-Training Starter",
+      "gpu_required": "None (local only)",
+      "estimated_time": "0 min training",
+      "best_for": "Creators validating scripting, recording, editing, and publishing end-to-end before cloning",
+      "pipeline": "Real voice recording or existing TTS + full-frame screen capture / motion visuals",
+      "checklist": [
+        {"category": "Audio Basics", "item": "Keep a single microphone at constant 15–20 cm distance; disable heavy AGC/noise-gating"},
+        {"category": "Video Basics", "item": "Use soft front lighting or daylight window, 1080p CBR >= 6–8 Mbps"},
+        {"category": "Reuse Footage", "item": "Audit existing clean talking-head clips (no BGM, no face occlusion) before re-shooting"}
+      ]
+    },
+    "L1": {
+      "name": "L1 Standard Clone (Reference: 24GB Single GPU)",
+      "gpu_required": "24GB GPU (e.g. L4)",
+      "estimated_time": "15 min capture + 20–40 min cloud fine-tuning",
+      "best_for": "Consistent personal voice clone + restrained PiP avatar (ratio controlled by creator DNA avatar_policy)",
+      "pipeline": "Reference stack: single-session TTS fine-tuning + dual-track PiP avatar fine-tuning",
+      "checklist": [
+        {"category": "One-Take Capture", "item": "Record 12–15 min clean speaking + a separate 2 min relaxed closed-mouth listening file"},
+        {"category": "Audio Spec", "item": "48 kHz 16/24-bit PCM, zero clipping, single mic session (reference tilt_span <= 8 dB)"},
+        {"category": "Lighting & Focus", "item": "Even front lighting, sharp focus (reference face_lap >= 35, mouth_lap >= 6.4)"},
+        {"category": "Encoder Bitrate", "item": "1080p CBR >= 6–8 Mbps (listening clip >= 4 Mbps), av_lag_frames == 0"}
+      ]
+    },
+    "L2": {
+      "name": "L2 Flagship Multimodal (Reference: 80GB GPU)",
+      "gpu_required": "80GB GPU for single-chunk fullscreen opening",
+      "estimated_time": "15 min capture + dual-track training + opening render",
+      "best_for": "Short fullscreen opening + restrained PiP avatar governed by creator DNA avatar_policy",
+      "pipeline": "L1 stack + high-res single-chunk fullscreen opening backend",
+      "checklist": [
+        {"category": "Inherit L1", "item": "Satisfy all L1 audio, lighting, bitrate, and A/V sync requirements"},
+        {"category": "Reference Still", "item": "Capture one clean frontal head-and-shoulders reference frame"},
+        {"category": "Cloud Persistence", "item": "Persist checkpoints to cloud storage with SHA-256 verification and automatic runtime release"}
+      ]
+    }
+  },
+  "existing_video_reuse_guide": [
+    "Filter for >= 1080p, single unobstructed face, zero BGM, and consistent single-mic acoustics.",
+    "12–18 minutes of clean same-mic speech outperforms 50 minutes of mixed recordings.",
+    "Run clone_mentor audit before training to catch bitrate softness or A/V drift early."
+  ],
+  "core_rules": [
+    "Single-mic consistency first (reference tilt_span <= 8 dB).",
+    "Lock 1080p CBR >= 6–8 Mbps (listening >= 4 Mbps).",
+    "Record speaking and closed-mouth listening in separate files with 0-frame A/V lag.",
+    "Run a 15-second pre-check through audit before the full take."
+  ]
+}

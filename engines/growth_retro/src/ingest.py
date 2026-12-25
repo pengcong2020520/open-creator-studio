@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .constants import DELTA_KEYS, METRIC_KEYS, PCT_METRIC_KEYS, PLATFORMS
+from .constants import DEFAULT_THRESHOLDS, DELTA_KEYS, METRIC_KEYS, PCT_METRIC_KEYS, is_valid_platform
 
 
 def _now_iso() -> str:
@@ -83,14 +83,21 @@ def _to_str_list(value: Any) -> list[str]:
     return [str(value).strip()]
 
 
-def infer_format_variant(aspect: str | None, duration_sec: float | int | None) -> str | None:
+def infer_format_variant(
+    aspect: str | None,
+    duration_sec: float | int | None,
+    thresholds: dict[str, float] | None = None,
+) -> str | None:
+    t = thresholds or DEFAULT_THRESHOLDS
+    short_max = float(t.get("short_max_sec", 75.0))
+    mid_max = float(t.get("mid_max_sec", 240.0))
     asp = (aspect or "").strip() or "unknown"
     if duration_sec is None:
         return None if asp == "unknown" else asp
     dur = float(duration_sec)
-    if dur <= 75:
+    if dur <= short_max:
         bucket = f"short_{int(round(dur))}s"
-    elif dur <= 240:
+    elif dur <= mid_max:
         bucket = f"mid_{int(round(dur))}s"
     else:
         bucket = f"full_{int(round(dur))}s"
@@ -108,8 +115,8 @@ def _empty_delta() -> dict[str, Any]:
 def normalize_record(raw: dict[str, Any]) -> tuple[str, str | None, list[str], dict[str, Any]]:
     """Normalize a single flat or nested record into (work_key, canonical_title, topic_tags, record)."""
     platform = str(raw.get("platform") or "").strip().lower()
-    if platform not in PLATFORMS:
-        raise ValueError(f"Invalid platform {platform!r}; expected one of {', '.join(PLATFORMS)}")
+    if not is_valid_platform(platform):
+        raise ValueError(f"Invalid platform slug {platform!r}; expected lowercase ^[a-z0-9_-]{{2,32}}$")
 
     work_key = str(raw.get("work_key") or "").strip()
     if not work_key:
@@ -337,7 +344,14 @@ def _compute_delta(current_rec: dict[str, Any], prev_rec: dict[str, Any] | None)
     return delta
 
 
-def _generate_alerts(works: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _generate_alerts(
+    works: list[dict[str, Any]],
+    thresholds: dict[str, float] | None = None,
+) -> list[dict[str, Any]]:
+    t = thresholds or DEFAULT_THRESHOLDS
+    ctr_min = float(t.get("cover_ctr_min_pct", 4.0))
+    b2_high = float(t.get("bounce_2s_high_pct", 50.0))
+    b3_high = float(t.get("bounce_3s_high_pct", 55.0))
     alerts: list[dict[str, Any]] = []
     for work in works:
         wk = work["work_key"]
@@ -350,7 +364,7 @@ def _generate_alerts(works: list[dict[str, Any]]) -> list[dict[str, Any]]:
             b3 = m.get("bounce_3s_pct")
             promo = rec.get("promotion_audit") or {}
 
-            if ctr is not None and ctr < 4.0:
+            if ctr is not None and ctr < ctr_min:
                 if ctr == 0 and (imp is None or imp == 0):
                     alerts.append(
                         {
@@ -372,7 +386,7 @@ def _generate_alerts(works: list[dict[str, Any]]) -> list[dict[str, Any]]:
                         }
                     )
 
-            if b2 is not None and b2 >= 50.0:
+            if b2 is not None and b2 >= b2_high:
                 alerts.append(
                     {
                         "severity": "high",
@@ -382,7 +396,7 @@ def _generate_alerts(works: list[dict[str, Any]]) -> list[dict[str, Any]]:
                         "message": f"2s 跳出率偏高 ({b2}%)，检查前 2 秒是否慢热或回顾式开场",
                     }
                 )
-            elif b3 is not None and b3 >= 55.0:
+            elif b3 is not None and b3 >= b3_high:
                 alerts.append(
                     {
                         "severity": "high",
@@ -574,8 +588,8 @@ def ingest_metrics(
         platforms_status = json.loads(json.dumps(prev_snapshot.get("platforms_status") or {}))
     incoming_status = payload.get("platforms_status") or {}
     for plat, st in incoming_status.items():
-        if plat in PLATFORMS and isinstance(st, dict):
-            platforms_status[plat] = dict(st)
+        if is_valid_platform(str(plat)) and isinstance(st, dict):
+            platforms_status[str(plat).strip().lower()] = dict(st)
     for w_entry in incoming_works.values():
         for rec in w_entry["records"]:
             plat = rec["platform"]

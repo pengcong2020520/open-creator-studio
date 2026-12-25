@@ -29,15 +29,21 @@
       "properties": {
         "reasoning_pattern": {
           "type": "string",
-          "enum": ["conversational_step_by_step", "contrarian_hook_rapid_proof", "story_arc_reveal", "benchmark_teardown"]
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
         },
         "hook_style": {
           "type": "string",
-          "enum": ["result_first_calm", "provocative_stat_punch", "pain_point_question"]
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
         },
         "density_level": {
           "type": "string",
-          "enum": ["balanced", "ultra_dense", "relaxed"]
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
         }
       }
     },
@@ -47,23 +53,24 @@
       "additionalProperties": false,
       "required": ["target_chars_per_sec", "sweet_spot_beat_chars", "max_beat_chars", "pause_ms"],
       "properties": {
-        "target_chars_per_sec": { "type": "number", "minimum": 2.5, "maximum": 7.5 },
+        "target_chars_per_sec": { "type": "number", "minimum": 1.5, "maximum": 25.0 },
         "sweet_spot_beat_chars": {
           "type": "array",
           "minItems": 2,
           "maxItems": 2,
-          "items": { "type": "integer", "minimum": 15, "maximum": 140 }
+          "items": { "type": "integer", "minimum": 10, "maximum": 400 }
         },
-        "max_beat_chars": { "type": "integer", "minimum": 40, "maximum": 180 },
+        "max_beat_chars": { "type": "integer", "minimum": 20, "maximum": 600 },
         "pause_ms": {
           "type": "object",
           "additionalProperties": false,
           "required": ["continuous", "sentence", "question", "section"],
           "properties": {
-            "continuous": { "type": "integer", "minimum": 80, "maximum": 600 },
-            "sentence": { "type": "integer", "minimum": 100, "maximum": 800 },
-            "question": { "type": "integer", "minimum": 150, "maximum": 1000 },
-            "section": { "type": "integer", "minimum": 200, "maximum": 1400 }
+            "continuous": { "type": "integer", "minimum": 50, "maximum": 800 },
+            "sentence": { "type": "integer", "minimum": 80, "maximum": 1200 },
+            "question": { "type": "integer", "minimum": 100, "maximum": 1500 },
+            "section": { "type": "integer", "minimum": 150, "maximum": 2000 },
+            "ending": { "type": "integer", "minimum": 100, "maximum": 2500 }
           }
         }
       }
@@ -73,9 +80,9 @@
       "additionalProperties": false,
       "required": ["avg_len_chars", "p50_len_chars", "p90_len_chars", "question_ratio", "exclamation_ratio"],
       "properties": {
-        "avg_len_chars": { "type": "number", "minimum": 4, "maximum": 80 },
-        "p50_len_chars": { "type": "number", "minimum": 4, "maximum": 80 },
-        "p90_len_chars": { "type": "number", "minimum": 6, "maximum": 120 },
+        "avg_len_chars": { "type": "number", "minimum": 4, "maximum": 200 },
+        "p50_len_chars": { "type": "number", "minimum": 4, "maximum": 200 },
+        "p90_len_chars": { "type": "number", "minimum": 6, "maximum": 360 },
         "question_ratio": { "type": "number", "minimum": 0.0, "maximum": 0.8 },
         "exclamation_ratio": { "type": "number", "minimum": 0.0, "maximum": 0.8 }
       }
@@ -83,7 +90,7 @@
     "transitions": {
       "type": "array",
       "maxItems": 24,
-      "items": { "type": "string", "minLength": 1, "maxLength": 40 }
+      "items": { "type": "string", "minLength": 1, "maxLength": 48 }
     },
     "colloquial_markers": {
       "type": "object",
@@ -93,12 +100,12 @@
         "catchphrases": {
           "type": "array",
           "maxItems": 24,
-          "items": { "type": "string", "minLength": 1, "maxLength": 32 }
+          "items": { "type": "string", "minLength": 1, "maxLength": 48 }
         },
         "particles": {
           "type": "array",
-          "maxItems": 20,
-          "items": { "type": "string", "minLength": 1, "maxLength": 8 }
+          "maxItems": 24,
+          "items": { "type": "string", "minLength": 1, "maxLength": 16 }
         },
         "min_quirks_per_1k": { "type": "number", "minimum": 0.0, "maximum": 30.0 },
         "min_particles_per_1k": { "type": "number", "minimum": 0.0, "maximum": 40.0 }
@@ -111,13 +118,18 @@
       "properties": {
         "banned_cliches": {
           "type": "array",
-          "maxItems": 40,
-          "items": { "type": "string", "minLength": 1, "maxLength": 40 }
+          "maxItems": 60,
+          "items": { "type": "string", "minLength": 1, "maxLength": 64 }
         },
         "avoid_openings": {
           "type": "array",
-          "maxItems": 20,
-          "items": { "type": "string", "minLength": 1, "maxLength": 60 }
+          "maxItems": 32,
+          "items": { "type": "string", "minLength": 1, "maxLength": 80 }
+        },
+        "banned_patterns": {
+          "type": "array",
+          "maxItems": 32,
+          "items": { "type": "string", "minLength": 1, "maxLength": 120 }
         },
         "max_consecutive_textbook_starts": { "type": "integer", "minimum": 0, "maximum": 5 },
         "prefer_concrete_examples": { "type": "boolean" }
@@ -165,10 +177,22 @@
         "forbid_internal_engineering_jargon_in_speech": { "type": "boolean" },
         "closing_credits_policy": {
           "type": "string",
-          "enum": ["light_acknowledgement_platform_aware", "full_links", "none"]
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
         },
-        "sentence_break_pause_min_ms": { "type": "integer", "minimum": 80, "maximum": 600 },
-        "surgical_beat_reroll_lock_sha256": { "type": "boolean" }
+        "sentence_break_pause_min_ms": { "type": "integer", "minimum": 50, "maximum": 800 },
+        "surgical_beat_reroll_lock_sha256": { "type": "boolean" },
+        "banned_bridges": {
+          "type": "array",
+          "maxItems": 60,
+          "items": { "type": "string", "minLength": 1, "maxLength": 80 }
+        },
+        "jargon_terms": {
+          "type": "array",
+          "maxItems": 60,
+          "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+        }
       }
     }
   }

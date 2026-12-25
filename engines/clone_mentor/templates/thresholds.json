@@ -1,0 +1,44 @@
+{
+  "media_audit": {
+    "tts": {
+      "tilt_span_db_max": 8.0,
+      "tilt_span_db_ideal": 6.0,
+      "bandwidth_hz_min": 9500.0,
+      "bandwidth_hz_floor": 7500.0,
+      "snr_db_min": 25.0,
+      "clipping_samples_max": 0,
+      "speech_rate_ups_min": 3.8,
+      "speech_rate_ups_max": 5.8,
+      "tail_air_ms_min": 80.0,
+      "tail_air_ms_ideal": 120.0
+    },
+    "digital_human": {
+      "bitrate_mbps_min": 6.0,
+      "bitrate_mbps_listen_floor": 4.0,
+      "height_px_min": 1080,
+      "av_lag_frames_abs_max": 0,
+      "face_lap_med_min": 35.0,
+      "mouth_lap_med_min": 6.4,
+      "single_face_rate_min": 0.995,
+      "listen_mar_in_max": 0.080,
+      "purple_glare_max": 0.10,
+      "max_abs_roll_deg": 10.0
+    }
+  },
+  "eval_report": {
+    "tts": {
+      "cer_pct_max": 3.0,
+      "speaker_cosine_min": 0.88,
+      "br_spread_db_max": 2.0,
+      "rate_ratio_max": 1.12,
+      "f0_span_hz_max": 20.0
+    },
+    "digital_human": {
+      "holdout_mouth_psnr_raw_db_min": 22.0,
+      "holdout_mouth_psnr_aligned_db_min": 25.0,
+      "zero_audio_mar_p95_max": 0.12,
+      "av_lag_frames_abs_max": 0,
+      "p0_defects_max": 0
+    }
+  }
+}

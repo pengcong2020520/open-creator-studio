@@ -42,17 +42,19 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_aud.add_argument("--avatar-plan", default=None)
     p_aud.add_argument("--subtitle-qa", default=None)
     p_aud.add_argument("--cover-spec", default=None)
-    p_aud.add_argument("--fx-insert-report", default=None, help="Optional fx_insert_report.json to guard against uninserted FX or safe-zone violations")
+    p_aud.add_argument("--fx-insert-report", default=None, help="Optional fx_insert_report.json")
     p_aud.add_argument("--source-gates-report", default=None, help="Optional Gate 3B/3C source visual audit report JSON")
-    p_aud.add_argument("--vertical-subtitle-spec", default=None, help="Optional vertical 9:16 subtitle spec JSON")
+    p_aud.add_argument("--vertical-subtitle-spec", default=None, help="Optional vertical subtitle spec JSON")
     p_aud.add_argument("--evidence-bundle", default=None, help="Optional 4D source evidence bundle JSON")
-    p_aud.add_argument("--max-fx-drift", type=float, default=0.25)
+    p_aud.add_argument("--max-fx-drift", type=float, default=None, help="Override max FX density drift (defaults to DNA)")
     p_aud.add_argument("--out", default=None, help="Optional output audit report JSON path")
 
-    p_ver = sub.add_parser("verdict", help="Aggregate blind review scores with 3-round circuit breaker")
+    p_ver = sub.add_parser("verdict", help="Aggregate blind review scores with configurable circuit breaker")
     p_ver.add_argument("--scores", required=True, help="Scores JSON path with {'reviews': [...]}")
-    p_ver.add_argument("--round", type=int, default=1, help="Current review round (1..3)")
-    p_ver.add_argument("--min-score", type=float, default=90.0)
+    p_ver.add_argument("--profile", default=None, help="Optional creator profile directory for QA policy thresholds")
+    p_ver.add_argument("--round", type=int, default=1, help="Current review round")
+    p_ver.add_argument("--min-score", type=float, default=None, help="Override minimum passing score (defaults to DNA)")
+    p_ver.add_argument("--max-rounds", type=int, default=None, help="Override max repair rounds (defaults to DNA)")
     p_ver.add_argument("--out", default=None, help="Optional output verdict JSON path")
 
     sub.add_parser("test", help="Run creator-qa-reviewer unit tests")
@@ -92,7 +94,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                 scores,
                 round_num=args.round,
                 min_score=args.min_score,
+                max_rounds=args.max_rounds,
                 out_path=Path(args.out) if args.out else None,
+                profile_dir=Path(args.profile) if args.profile else None,
             )
             _print_json(res)
             return 0 if res["ok"] else 1

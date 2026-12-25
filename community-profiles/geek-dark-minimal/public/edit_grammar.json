@@ -78,7 +78,7 @@
   },
   "qa_and_delivery_policy": {
     "require_4d_source_evidence": false,
-    "require_dual_independent_neon_review": false,
+    "require_dual_independent_multimodal_review": false,
     "incremental_surgical_rerender": true,
     "dual_style_split_playback_enabled": false
   }

@@ -1,0 +1,42 @@
+{
+  "schema_version": "creator-dna/v1",
+  "theme_name": "Blank Neutral",
+  "polarity": "light",
+  "palette": {
+    "bg": "#FFFFFF",
+    "surface": "#F8FAFC",
+    "text_primary": "#0F172A",
+    "text_secondary": "#475569",
+    "accent": "#2563EB",
+    "accent_soft": "#DBEAFE",
+    "border": "#E2E8F0"
+  },
+  "typography": {
+    "display_font_stack": "\"Inter\", system-ui, sans-serif",
+    "body_font_stack": "\"Inter\", system-ui, sans-serif",
+    "mono_font_stack": "\"JetBrains Mono\", ui-monospace, monospace",
+    "headline_weight": 700
+  },
+  "cover_grammar": {
+    "style": "Clean subject with clear headline hierarchy",
+    "max_words": 20,
+    "focal_area_ratio": 0.4,
+    "include_avatar_when_faceless": false,
+    "highlight_model_or_topic_keyword": false
+  },
+  "subtitle_style": {
+    "mode": "verbatim",
+    "single_track_only": true,
+    "max_chars_per_line": 42,
+    "min_chars_per_line": 4,
+    "position": "bottom_safe",
+    "unit": "chars"
+  },
+  "bgm_profile": {
+    "mood_tags": ["neutral-ambient"],
+    "target_lufs_narration": -14.0,
+    "true_peak_dbtp": -1.5,
+    "crossfade_sec": 1.0,
+    "ducking_under_voice_db": -16.0
+  }
+}

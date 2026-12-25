@@ -1,0 +1,39 @@
+{
+  "schema_version": "1.0",
+  "pipeline_version": "v2.3_silence_gated",
+  "fps": 25,
+  "it720_chunk_limit": 81,
+  "it720_pad_frames": 87,
+  "silence_gate_dbfs": -35.0,
+  "min_silence_run_frames": 2,
+  "edge_enter_weight": 0.65,
+  "edge_exit_weight": 0.50,
+  "audio_shift_frames": -1,
+  "drive_root": "/content/drive/MyDrive/open_creator_studio/avatar",
+  "engines": {
+    "full_open": "infinitetalk_14b_720p_single_chunk",
+    "round_corner": "musetalk15_v23_circle_pip",
+    "silent_listen": "closed_mouth_listen_atom"
+  },
+  "overlay_defaults": {
+    "circle_diameter_px": 252,
+    "circle_position_norm": [0.0916667, 0.7111111],
+    "circle_fade_sec": 0.24
+  },
+  "placement_defaults": {
+    "anchors_long": [0.22, 0.56, 0.88],
+    "anchors_medium": [0.35, 0.78],
+    "anchors_short": [0.50],
+    "segment_cap_sec": 12.0,
+    "manual_circle_max_sec": 6.0
+  },
+  "qa_thresholds": {
+    "max_duration_delta_sec": 0.12,
+    "iod_ratio_range": [0.16, 0.21],
+    "max_pause_mar_p95": 0.12,
+    "max_silence_leaks": 0,
+    "max_av_lag_frames": 0,
+    "expected_fps": 25,
+    "min_height_px": 704
+  }
+}

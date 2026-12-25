@@ -1,0 +1,7 @@
+{
+  "locale": "en-US",
+  "continuous_head_prefixes": [
+    "and ", "but ", "so ", "then ", "plus ", "or ", "also ", "yet "
+  ],
+  "numeric_boundary_rules": []
+}

@@ -1,0 +1,78 @@
+{
+  "schema_version": "1.0",
+  "default_weights": {
+    "heat": 0.25,
+    "outlier_ratio": 0.30,
+    "audience_fit": 0.25,
+    "conversion_potential": 0.20
+  },
+  "scoring_params": {
+    "age_decay_days": 45.0,
+    "outlier_scale": 28.0,
+    "angle_bonus": 15.0,
+    "roadmap_bonus": 12.0,
+    "pain_bonus": 20.0,
+    "practical_hit_points": 12.0,
+    "gossip_hit_penalty": 20.0,
+    "saturation_threshold": 0.45,
+    "saturation_penalty_scale": 25.0,
+    "viral_gene_bonus_cap": 15.0,
+    "viral_gene_hit_points": 7.5,
+    "default_title_max_chars": 60
+  },
+  "practical_bonus_terms": [
+    "教程", "实操", "搭建", "工作流", "参数", "模板", "复现", "排错", "避坑", "开源", "自动化", "清单",
+    "tutorial", "workflow", "setup", "benchmark", "open-source", "template", "guide", "walkthrough", "reproducible"
+  ],
+  "gossip_penalty_terms": [
+    "融资", "八卦", "瓜", "震惊", "突发传闻", "rumor", "drama", "gossip"
+  ],
+  "outline_templates": {
+    "zh-CN": {
+      "contrarian_hook_rapid_proof": [
+        "0 秒抛出反差数据与核心结论",
+        "快速交代控制变量与测试基线",
+        "三轮量化对照拆解瓶颈",
+        "按场景与预算给出决策矩阵"
+      ],
+      "default": [
+        "0 秒结果钩子与问题反差",
+        "工具清单与复现预期",
+        "核心实操步骤（3–5 步）",
+        "踩坑对照与检查单收束"
+      ]
+    },
+    "en-US": {
+      "contrarian_hook_rapid_proof": [
+        "0s contrarian metric and core verdict",
+        "Controlled baseline and test setup",
+        "Three quantitative comparisons isolating bottlenecks",
+        "Decision matrix by scenario and budget"
+      ],
+      "default": [
+        "0s result hook and problem contrast",
+        "Tool checklist and expected outcome",
+        "Core walkthrough steps (3-5 beats)",
+        "Pitfalls comparison and concise recap checklist"
+      ]
+    }
+  },
+  "template_copy": {
+    "zh-CN": {
+      "byod_note": "请由创作者或宿主 Agent 自行调研整理候选选题 JSON/CSV/Markdown 后传入 scout.sh score。",
+      "prompt_fmt": "请围绕赛道「{track}」与核心热词 {keywords}，整理 5–8 个有真实痛点、可演示对比或可复现步骤的候选视频选题，输出为 candidates JSON 数组。",
+      "checklist_1_fmt": "亲自实测核心流程并留存录屏证据：{title}",
+      "checklist_2": "记录至少 1 组对比数据或踩坑前后效果",
+      "checklist_3_fmt": "确认观众照做的 3 个关键步骤与适用边界（受众痛点：{pain}）",
+      "report_heading": "选题评分简报"
+    },
+    "en-US": {
+      "byod_note": "Curate candidate topics via your host Agent or CSV/JSON/Markdown and pass them to scout.sh score.",
+      "prompt_fmt": "For niche '{track}' and keywords {keywords}, gather 5-8 reproducible or comparison-driven candidate video topics as a candidates JSON array.",
+      "checklist_1_fmt": "Verify core workflow hands-on and capture screen proof: {title}",
+      "checklist_2": "Record at least 1 before/after metric or pitfall comparison",
+      "checklist_3_fmt": "Confirm 3 actionable steps and scope boundaries (pain point: {pain})",
+      "report_heading": "Topic Scoring Brief"
+    }
+  }
+}

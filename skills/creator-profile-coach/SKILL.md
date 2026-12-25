@@ -27,7 +27,7 @@ description: 引导创作者建立、校验、迭代并分享符合 creator-dna/
 
 ### 1. 初始化档案（`init`）
 
-先向用户确认 4 个关键问题：赛道定位、受众画像、视觉倾向（暖白纸感 / 深炭极客 / 自定义色值）、出镜偏好（`none` / `circle_only` / `hybrid_restrained` 约 10% 克制出镜）。然后运行：
+先向用户确认 4 个关键问题：赛道定位、受众画像、视觉倾向（暖白纸感 / 深炭极客 / 空白中性 / 自定义色值）、出镜偏好（`none` / `circle_only` / `hybrid_restrained` / `talking_head` / `full_host` / `custom`，具体配比与色值以用户确认值为准，下方命令中参数仅为示例）。然后运行：
 
 ```bash
 ./engines/profile_coach/coach.sh init \

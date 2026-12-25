@@ -18,9 +18,12 @@
   ],
   "properties": {
     "schema_version": { "const": "1.0" },
-    "pipeline_version": { "const": "v2.3_silence_gated" },
+    "pipeline_version": { "type": "string", "minLength": 1 },
     "profile_id": { "type": "string", "minLength": 1 },
-    "avatar_mode": { "type": "string", "enum": ["none", "hybrid_restrained", "circle_only"] },
+    "avatar_mode": {
+      "type": "string",
+      "enum": ["none", "hybrid_restrained", "circle_only", "talking_head", "full_host", "custom"]
+    },
     "total_duration_sec": { "type": "number", "minimum": 0 },
     "avatar_duration_sec": { "type": "number", "minimum": 0 },
     "avatar_ratio": { "type": "number", "minimum": 0, "maximum": 1 },

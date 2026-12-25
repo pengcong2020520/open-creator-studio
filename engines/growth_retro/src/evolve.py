@@ -10,6 +10,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from .constants import EVOLVE_POLICY
+
 _HEADING_RE = re.compile(r"^\s*#{1,6}\s+.*$", re.MULTILINE)
 _DIRECTOR_TAG_RE = re.compile(r"【[^】]*】")
 _TIMESTAMP_RE = re.compile(r"\[?\b\d{1,2}:\d{2}(?::\d{2})?(?:\s*[-–~]\s*\d{1,2}:\d{2}(?::\d{2})?)?\b\]?")
@@ -306,14 +308,15 @@ def generate_profile_patch(
             "format_priority.vertical_target_sec",
             "set",
             _get_by_path(channel_dna, "format_priority.vertical_target_sec"),
-            {"min": 120, "max": 240, "avoid_under_sec": 75},
+            dict(EVOLVE_POLICY.get("vertical_target_sec") or {"min": 120, "max": 240, "avoid_under_sec": 75}),
             "high" if len(dur_findings) >= 2 else "medium",
             [f"{f['work_key']}@{f['platform']}: {f['evidence']}" for f in dur_findings[:5]],
-            "竖版/信息流平台优先产出 2-3 分钟强冷开场精华版，减少超短切条或直接搬运横屏长片",
+            "竖版/信息流平台优先产出中短精华版，减少超短切条或直接搬运横屏长片",
         )
 
     # 3. Low CTR / weak cover style -> brand_visual.json
     ctr_findings = (grouped.get("D_LOW_COVER_CTR") or []) + (grouped.get("D_WEAK_THUMBNAIL_STYLE") or [])
+    cover_tight = int(EVOLVE_POLICY.get("cover_max_words_tight", 15))
     if ctr_findings:
         if v1_mode:
             add_change(
@@ -321,10 +324,10 @@ def generate_profile_patch(
                 "cover_grammar.max_words",
                 "set",
                 _get_by_path(brand_visual, "cover_grammar.max_words"),
-                15,
+                cover_tight,
                 "high" if any(f["severity"] == "P0" for f in ctr_findings) else "medium",
                 [f"{f['work_key']}@{f['platform']}: {f['evidence']}" for f in ctr_findings[:5]],
-                "将封面大字上限收紧至 ≤15 字以提升 160px 缩略图辨识度",
+                f"将封面大字上限收紧至 ≤{cover_tight} 字以提升缩略图辨识度",
             )
             add_change(
                 "brand_visual.json",
@@ -346,11 +349,11 @@ def generate_profile_patch(
                     "require_high_contrast_subject": True,
                     "forbid_plain_text_only_card": True,
                     "thumbnail_160px_readability_check": True,
-                    "max_headline_chars": 15,
+                    "max_headline_chars": cover_tight,
                 },
                 "high" if any(f["severity"] == "P0" for f in ctr_findings) else "medium",
                 [f"{f['work_key']}@{f['platform']}: {f['evidence']}" for f in ctr_findings[:5]],
-                "低 CTR 封面须升级为高反差视觉主体并强制通过 160px 缩略图清晰度检查",
+                "低 CTR 封面须升级为高反差视觉主体并强制通过缩略图清晰度检查",
             )
 
     # Detect repeated source_capture_id for full idempotency across re-runs of the same snapshot
@@ -360,10 +363,13 @@ def generate_profile_patch(
 
     # 4. High early bounce / slow hook -> edit_grammar.json + style_dna.json narrative_logic
     hook_findings = (grouped.get("D_HIGH_EARLY_BOUNCE") or []) + (grouped.get("D_SLOW_HOOK_PATTERN") or [])
+    default_title_hold = float(EVOLVE_POLICY.get("default_title_hold_sec", 2.0))
+    max_title_hold_cap = float(EVOLVE_POLICY.get("max_title_hold_cap_sec", 4.0))
+    hook_rotation = list(EVOLVE_POLICY.get("hook_style_rotation") or ["provocative_stat_punch", "pain_point_question"])
     if hook_findings:
         if v1_mode:
             cur_hold = _get_by_path(edit_grammar, "cold_open.title_hold_sec")
-            new_max_hold = max(float(cur_hold) if isinstance(cur_hold, (int, float)) else 1.5, 2.0)
+            new_max_hold = max(float(cur_hold) if isinstance(cur_hold, (int, float)) else 1.5, default_title_hold)
             add_change(
                 "edit_grammar.json",
                 "cold_open.hook_at_zero_sec",
@@ -379,14 +385,14 @@ def generate_profile_patch(
                 "cold_open.max_title_hold_sec",
                 "set",
                 _get_by_path(edit_grammar, "cold_open.max_title_hold_sec"),
-                round(min(4.0, new_max_hold), 2),
+                round(min(max_title_hold_cap, new_max_hold), 2),
                 "high" if any(f["severity"] == "P0" for f in hook_findings) else "medium",
                 [f"{f['work_key']}@{f['platform']}: {f['evidence']}" for f in hook_findings[:5]],
                 "收紧开场标题停留上限，加速进入实质画面",
             )
             cur_nl = dict(style_dna.get("narrative_logic") or {})
             cur_hook_style = cur_nl.get("hook_style")
-            next_hook_style = "provocative_stat_punch" if cur_hook_style != "provocative_stat_punch" else "pain_point_question"
+            next_hook_style = hook_rotation[0] if cur_hook_style != hook_rotation[0] else hook_rotation[-1]
             if isinstance(style_dna.get("narrative_logic"), dict) and not already_applied_capture:
                 add_change(
                     "style_dna.json",
@@ -407,7 +413,7 @@ def generate_profile_patch(
                 {
                     "zero_second_result_hook": True,
                     "forbid_recap_opening": True,
-                    "max_title_hold_sec": 2.0,
+                    "max_title_hold_sec": default_title_hold,
                     "first_3s_visual_change_required": True,
                 },
                 "high" if any(f["severity"] == "P0" for f in hook_findings) else "medium",
@@ -422,11 +428,16 @@ def generate_profile_patch(
         + (grouped.get("D_WEAK_MID_RETENTION") or [])
         + hook_findings
     )
+    fx_step = float(EVOLVE_POLICY.get("fx_density_step", 0.18))
+    fx_cap = float(EVOLVE_POLICY.get("fx_density_cap", 0.92))
+    static_trigger = float(EVOLVE_POLICY.get("static_hold_trigger_sec", 3.5))
+    static_step = float(EVOLVE_POLICY.get("static_hold_step_sec", 1.0))
+    static_floor = float(EVOLVE_POLICY.get("static_hold_floor_sec", 3.0))
     if v1_mode and retention_findings and not already_applied_capture:
         cur_fx = _get_by_path(edit_grammar, "motion_fx_profile")
         if isinstance(cur_fx, dict):
             old_ratio = float(cur_fx.get("fx_density_ratio", 0.4))
-            new_ratio = round(min(0.92, old_ratio + 0.18), 2)
+            new_ratio = round(min(fx_cap, old_ratio + fx_step), 2)
             if new_ratio > old_ratio:
                 add_change(
                     "edit_grammar.json",
@@ -439,13 +450,13 @@ def generate_profile_patch(
                     "提升动效/视觉变化密度以拉升前段与中段留存",
                 )
         old_static = _get_by_path(edit_grammar, "shot_rhythm.max_static_hold_sec")
-        if isinstance(old_static, (int, float)) and old_static > 3.5:
+        if isinstance(old_static, (int, float)) and old_static > static_trigger:
             add_change(
                 "edit_grammar.json",
                 "shot_rhythm.max_static_hold_sec",
                 "set",
                 float(old_static),
-                round(max(3.0, float(old_static) - 1.0), 2),
+                round(max(static_floor, float(old_static) - static_step), 2),
                 "medium",
                 [f"{f['work_key']}@{f['platform']}: {f['evidence']}" for f in retention_findings[:4]],
                 "缩短单镜静图最大停留时长，保持画面推进感",
@@ -508,10 +519,19 @@ def generate_profile_patch(
                 # Expand effective fx range slightly upward when retention/hook fixes fired
                 raw_fx_ratio = _get_by_path(edit_grammar, "motion_fx_profile.fx_density_ratio")
                 cur_fx_ratio = 0.4 if raw_fx_ratio is None else float(raw_fx_ratio)
-                target_fx = min(0.92, cur_fx_ratio + (0.18 if retention_findings else 0.0))
-                fx_range = [round(max(0.05, target_fx - 0.1), 2), round(min(0.95, target_fx + 0.1), 2)]
-                opt_dur = list(existing_vg.get("optimal_duration_sec") or [180, 420])
-                av_range = list(existing_vg.get("effective_avatar_ratio_range") or [0.0, 0.12])
+                fx_band_half = float(EVOLVE_POLICY.get("fx_density_band_half", 0.10))
+                target_fx = min(fx_cap, cur_fx_ratio + (fx_step if retention_findings else 0.0))
+                fx_range = [round(max(0.05, target_fx - fx_band_half), 2), round(min(0.95, target_fx + fx_band_half), 2)]
+                opt_dur = list(existing_vg.get("optimal_duration_sec") or EVOLVE_POLICY.get("default_optimal_duration_sec") or [180, 420])
+                avatar_pol = edit_grammar.get("avatar_policy") if isinstance(edit_grammar.get("avatar_policy"), dict) else {}
+                if existing_vg.get("effective_avatar_ratio_range"):
+                    av_range = list(existing_vg["effective_avatar_ratio_range"])
+                elif avatar_pol.get("mode") == "none":
+                    av_range = [0.0, 0.0]
+                elif avatar_pol.get("max_ratio") is not None:
+                    av_range = [0.0, float(avatar_pol["max_ratio"])]
+                else:
+                    av_range = list(EVOLVE_POLICY.get("default_avatar_ratio_range") or [0.0, 0.12])
 
                 updated_vg = {
                     "generation": next_gen,

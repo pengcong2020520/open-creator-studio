@@ -1,0 +1,68 @@
+{
+  "none": {
+    "mode": "none",
+    "target_ratio": 0.0,
+    "max_ratio": 0.0,
+    "fullscreen_open_sec": 0.0,
+    "fullscreen_open_max_sec": 0.0,
+    "circle_pip_enabled": false,
+    "circle_diameter_px": 0,
+    "circle_cooldown_sec": 0.0,
+    "silent_listen_enabled": false
+  },
+  "circle_only": {
+    "mode": "circle_only",
+    "target_ratio": 0.08,
+    "max_ratio": 0.15,
+    "fullscreen_open_sec": 0.0,
+    "fullscreen_open_max_sec": 0.0,
+    "circle_pip_enabled": true,
+    "circle_diameter_px": 252,
+    "circle_cooldown_sec": 18.0,
+    "silent_listen_enabled": false
+  },
+  "hybrid_restrained": {
+    "mode": "hybrid_restrained",
+    "target_ratio": 0.10,
+    "max_ratio": 0.15,
+    "fullscreen_open_sec": 2.5,
+    "fullscreen_open_max_sec": 3.5,
+    "circle_pip_enabled": true,
+    "circle_diameter_px": 252,
+    "circle_cooldown_sec": 18.0,
+    "silent_listen_enabled": false
+  },
+  "talking_head": {
+    "mode": "talking_head",
+    "target_ratio": 0.60,
+    "max_ratio": 0.85,
+    "fullscreen_open_sec": 8.0,
+    "fullscreen_open_max_sec": 30.0,
+    "circle_pip_enabled": true,
+    "circle_diameter_px": 280,
+    "circle_cooldown_sec": 8.0,
+    "silent_listen_enabled": false
+  },
+  "full_host": {
+    "mode": "full_host",
+    "target_ratio": 0.90,
+    "max_ratio": 1.0,
+    "fullscreen_open_sec": 15.0,
+    "fullscreen_open_max_sec": 120.0,
+    "circle_pip_enabled": false,
+    "circle_diameter_px": 0,
+    "circle_cooldown_sec": 0.0,
+    "silent_listen_enabled": false
+  },
+  "custom": {
+    "mode": "custom",
+    "target_ratio": 0.20,
+    "max_ratio": 0.50,
+    "fullscreen_open_sec": 3.0,
+    "fullscreen_open_max_sec": 10.0,
+    "circle_pip_enabled": true,
+    "circle_diameter_px": 252,
+    "circle_cooldown_sec": 12.0,
+    "silent_listen_enabled": false
+  }
+}

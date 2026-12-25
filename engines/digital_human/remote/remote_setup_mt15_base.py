@@ -2,6 +2,7 @@
 """Standalone Colab environment bootstrap for MuseTalk 1.5 (supports circle_only_l4)."""
 from __future__ import annotations
 
+import argparse
 import importlib
 import json
 import os
@@ -29,6 +30,8 @@ def setup_mt15_base(
     install_packages: bool = True,
     models_dir: Path | None = None,
     download_weights: bool = False,
+    repo_id: str = "TMElyralab/MuseTalk",
+    min_vram_gib: float = MIN_VRAM_GIB,
 ) -> Dict[str, Any]:
     os.environ["TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD"] = "1"
     if install_packages:
@@ -47,7 +50,6 @@ def setup_mt15_base(
             subprocess.run(["apt-get", "-qq", "update"], check=True)
             subprocess.run(["apt-get", "-qq", "install", "-y", "ffmpeg"], check=True)
 
-    # Verify hf_transfer importable BEFORE enabling acceleration env var
     hf_fast = ensure_hf_transfer_flag()
 
     weights_status = "skipped"
@@ -55,7 +57,7 @@ def setup_mt15_base(
         models_dir.mkdir(parents=True, exist_ok=True)
         hf_hub = importlib.import_module("huggingface_hub")
         hf_hub.snapshot_download(
-            repo_id="TMElyralab/MuseTalk",
+            repo_id=repo_id,
             local_dir=str(models_dir / "musetalk_base"),
             ignore_patterns=["*.md", "*.gif"],
         )
@@ -64,20 +66,27 @@ def setup_mt15_base(
     return {
         "pipeline_version": PIPELINE_VERSION,
         "engine": "MuseTalk 1.5",
-        "min_vram_gib": MIN_VRAM_GIB,
+        "repo_id": repo_id,
+        "min_vram_gib": min_vram_gib,
         "hf_transfer_enabled": hf_fast,
         "weights_status": weights_status,
     }
 
 
 def main() -> int:
-    install_flag = "--check-only" not in sys.argv
-    download_flag = "--download-weights" in sys.argv
-    mdir = Path(os.environ.get("OCS_MODELS_DIR", "/content/ocs_work/models"))
+    p = argparse.ArgumentParser(description="Colab environment bootstrap for MuseTalk 1.5")
+    p.add_argument("--check-only", action="store_true")
+    p.add_argument("--download-weights", action="store_true")
+    p.add_argument("--models-dir", default=os.environ.get("OCS_MODELS_DIR", "/content/ocs_work/models"))
+    p.add_argument("--repo-id", default=os.environ.get("OCS_MT15_REPO_ID", "TMElyralab/MuseTalk"))
+    p.add_argument("--min-vram-gib", type=float, default=float(os.environ.get("OCS_MT15_MIN_VRAM_GIB", str(MIN_VRAM_GIB))))
+    args = p.parse_args()
     report = setup_mt15_base(
-        install_packages=install_flag,
-        models_dir=mdir,
-        download_weights=download_flag,
+        install_packages=not args.check_only,
+        models_dir=Path(args.models_dir),
+        download_weights=args.download_weights,
+        repo_id=args.repo_id,
+        min_vram_gib=args.min_vram_gib,
     )
     print(json.dumps(report, ensure_ascii=False))
     return 0

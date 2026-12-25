@@ -35,10 +35,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_lint = sub.add_parser("lint", help="Run deterministic de-AI & compliance linter with repair ticket")
     p_lint.add_argument("--script", required=True, help="Script markdown/text path")
     p_lint.add_argument("--profile", default=None, help="Optional creator profile directory")
-    p_lint.add_argument("--platform", default="bilibili", choices=["bilibili", "xiaohongshu", "douyin", "youtube"])
+    p_lint.add_argument("--platform", default=None, help="Target platform slug (defaults to first platform in channel_dna)")
+    p_lint.add_argument("--ruleset", default=None, help="Optional standalone locale ruleset (e.g. zh-CN, en-US)")
     p_lint.add_argument("--title", default=None, help="Optional candidate title to validate against title_grammar")
     p_lint.add_argument("--round", dest="round_num", type=int, default=1)
-    p_lint.add_argument("--max-rounds", type=int, default=3)
+    p_lint.add_argument("--max-rounds", type=int, default=None)
     p_lint.add_argument("--out-ticket", default=None, help="Optional path to save repair_ticket.json")
 
     p_sc = sub.add_parser("strip-cues", help="Strip 【...】 director cues into director_cues.json (assert 0 residue)")
@@ -46,12 +47,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_sc.add_argument("--out-text", required=True, help="Clean spoken text output path")
     p_sc.add_argument("--out-cues", required=True, help="Structured director_cues.json output path")
 
-    p_rg = sub.add_parser("review-gate", help="Build blind-review rubric or evaluate >=90%% multi-reviewer scores JSON")
-    p_rg.add_argument("--profile", default=None, help="Optional creator profile directory (for rubric)")
+    p_rg = sub.add_parser("review-gate", help="Build blind-review rubric or evaluate multi-reviewer scores JSON")
+    p_rg.add_argument("--profile", default=None, help="Optional creator profile directory (for rubric/policy)")
     p_rg.add_argument("--rubric", action="store_true", help="Output rubric JSON instead of evaluating scores")
     p_rg.add_argument("--scores", default=None, help="Reviewer scores JSON path")
-    p_rg.add_argument("--threshold", type=float, default=90.0)
-    p_rg.add_argument("--max-rounds", type=int, default=3)
+    p_rg.add_argument("--threshold", type=float, default=None)
+    p_rg.add_argument("--max-rounds", type=int, default=None)
 
     sub.add_parser("test", help="Run script_style unit tests")
 
@@ -71,6 +72,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 round_num=args.round_num,
                 max_rounds=args.max_rounds,
                 title=args.title,
+                ruleset=args.ruleset,
             )
             if args.out_ticket:
                 tp = Path(args.out_ticket).resolve()
@@ -85,11 +87,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
 
         if args.command == "review-gate":
+            prof = Path(args.profile) if args.profile else None
             if args.rubric or not args.scores:
-                _print_json(build_review_rubric(Path(args.profile) if args.profile else None, threshold=args.threshold))
+                _print_json(build_review_rubric(prof, threshold=args.threshold))
                 return 0
             payload = json.loads(Path(args.scores).read_text(encoding="utf-8"))
-            res = evaluate_review_gate(payload, threshold=args.threshold, max_rounds=args.max_rounds)
+            res = evaluate_review_gate(payload, threshold=args.threshold, max_rounds=args.max_rounds, profile_dir=prof)
             _print_json(res)
             return 0 if res["ok"] else 1
 

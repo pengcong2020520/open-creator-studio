@@ -36,6 +36,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_sub = sub.add_parser("subtitle-lint", help="Run concise subtitle hard gate & emit clean .srt + subtitle_qa.json")
     p_sub.add_argument("--input", required=True, help="JSON list or {'beats': [...]} object of subtitle entries")
     p_sub.add_argument("--profile", default=None, help="Optional creator profile directory")
+    p_sub.add_argument("--min-chars", type=int, default=None, help="Override minimum chars per line")
+    p_sub.add_argument("--max-chars", type=int, default=None, help="Override maximum chars per line")
+    p_sub.add_argument("--language", default=None, help="Optional locale override (e.g. zh-CN, en-US)")
     p_sub.add_argument("--double-bottom", action="store_true", help="Flag presence of a second bottom subtitle layer")
     p_sub.add_argument("--auto-clean", action="store_true", help="Automatically strip filler words instead of failing")
     p_sub.add_argument("--out-srt", default=None, help="Output .srt path")
@@ -50,6 +53,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_fx.add_argument("--profile", required=True, help="Creator profile directory")
     p_fx.add_argument("--shotlist", required=True, help="Input shotlist.json path")
     p_fx.add_argument("--shotcraft-lib", default=None, help="Optional video-shotcraft gallery/api/library.json path")
+    p_fx.add_argument("--max-ratio-drift", type=float, default=None, help="Override FX density drift threshold")
     p_fx.add_argument("--width", type=int, default=1920)
     p_fx.add_argument("--height", type=int, default=1080)
     p_fx.add_argument("--out", default=None, help="Output fx_plan.json path")
@@ -72,12 +76,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_fxi.add_argument("--out-video", required=True, help="Output composited MP4 path")
     p_fxi.add_argument("--out-report", required=True, help="Output fx_insert_report.json path")
     p_fxi.add_argument("--mix-sfx", action="store_true", help="Mix synthesized SFX WAVs at FX timestamps")
+    p_fxi.add_argument("--sfx-volume", type=float, default=None, help="Override SFX mix volume gain")
     p_fxi.add_argument("--plan-only", action="store_true", help="Validate & emit ffmpeg command without executing")
     p_fxi.add_argument("--profile", default=None, help="Optional creator profile directory")
 
     p_cov = sub.add_parser("cover-audit", help="Validate cover spec against contrast/face/keyword/compliance gates")
     p_cov.add_argument("--spec", required=True, help="Cover spec JSON path")
     p_cov.add_argument("--profile", required=True, help="Creator profile directory")
+    p_cov.add_argument("--platform", default=None, help="Optional target platform slug")
 
     p_sg = sub.add_parser("audit-source-gates", help="Run DNA-driven Gate 3B (left stripe) & Gate 3C (max zoom/contain) on TSX/CSS sources")
     p_sg.add_argument("--source-dir", required=True, help="Source directory to scan")
@@ -89,8 +95,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_mp.add_argument("--base-video", required=True)
     p_mp.add_argument("--voice-wav", required=True)
     p_mp.add_argument("--bgm-wav", default=None)
-    p_mp.add_argument("--platform", default="bilibili", choices=["bilibili", "xiaohongshu", "douyin", "youtube"])
-    p_mp.add_argument("--lufs", type=float, default=-11.0)
+    p_mp.add_argument("--platform", default=None, help="Target platform slug (defaults to first platform in channel_dna)")
+    p_mp.add_argument("--lufs", type=float, default=None, help="Override target LUFS (defaults to DNA)")
+    p_mp.add_argument("--true-peak", type=float, default=None, help="Override true peak dBTP (defaults to DNA)")
     p_mp.add_argument("--out-dir", required=True)
 
     p_del = sub.add_parser("package-delivery", help="Generate delivery_manifest.json and clean publish_copy.md")
@@ -113,6 +120,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                 auto_clean=args.auto_clean,
                 out_srt=Path(args.out_srt) if args.out_srt else None,
                 out_qa=Path(args.out_qa) if args.out_qa else None,
+                min_chars=args.min_chars,
+                max_chars=args.max_chars,
+                language=args.language,
             )
             _print_json(res["qa"])
             return 0 if res["ok"] else 1
@@ -132,6 +142,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 Path(args.profile),
                 sl,
                 out_path=Path(args.out) if args.out else None,
+                max_ratio_drift=args.max_ratio_drift,
                 shotcraft_lib=Path(args.shotcraft_lib) if args.shotcraft_lib else None,
                 canvas_width=args.width,
                 canvas_height=args.height,
@@ -166,13 +177,14 @@ def main(argv: Optional[List[str]] = None) -> int:
                 mix_sfx=args.mix_sfx,
                 plan_only=args.plan_only,
                 profile_dir=Path(args.profile) if args.profile else None,
+                sfx_volume=args.sfx_volume,
             )
             _print_json(res["report"])
             return 0 if res["ok"] else 1
 
         if args.command == "cover-audit":
             spec = json.loads(Path(args.spec).read_text(encoding="utf-8"))
-            res = audit_cover(spec, Path(args.profile))
+            res = audit_cover(spec, Path(args.profile), platform=args.platform)
             _print_json(res)
             return 0 if res["ok"] else 1
 
@@ -194,6 +206,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 Path(args.out_dir),
                 platform=args.platform,
                 target_lufs=args.lufs,
+                true_peak_dbtp=args.true_peak,
             )
             _print_json({"ok": True, "plan_path": res["plan_path"]})
             return 0
@@ -202,7 +215,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             chapters = (
                 json.loads(Path(args.chapters_json).read_text(encoding="utf-8"))
                 if args.chapters_json
-                else [{"time": "00:00", "label": "开场结果与概览"}]
+                else []
             )
             res = package_delivery(
                 Path(args.profile),

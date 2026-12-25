@@ -64,17 +64,38 @@
     "complement_cover_with_capabilities": false
   },
   "platform_compliance_gates": {
-    "xiaohongshu_forbid_external_urls": true,
-    "xiaohongshu_strict_zero_terms": [
-      "github",
-      "关注我",
-      "网盘",
+    "global_banned_terms": [
       "100%",
       "最好",
       "最强",
       "唯一"
     ],
-    "xiaohongshu_require_dedicated_sanitized_assets": false,
-    "douyin_highlight_duration_sec": [120, 180]
+    "per_platform": {
+      "xiaohongshu": {
+        "forbid_external_urls": true,
+        "strict_zero_terms": [
+          "github",
+          "关注我",
+          "网盘",
+          "100%",
+          "最好",
+          "最强",
+          "唯一"
+        ],
+        "require_dedicated_sanitized_assets": false
+      },
+      "douyin": {
+        "forbid_external_urls": true,
+        "strict_zero_terms": [
+          "github",
+          "网盘",
+          "100%",
+          "最好",
+          "最强",
+          "唯一"
+        ],
+        "highlight_duration_sec": [120, 180]
+      }
+    }
   }
 }

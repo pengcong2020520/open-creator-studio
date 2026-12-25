@@ -1,0 +1,95 @@
+{
+  "language": "en-US",
+  "default_creator_label": "Creator Channel",
+  "defaults": {
+    "narration_lufs": -14,
+    "true_peak_dbtp": -1.0,
+    "avatar_pct": 10,
+    "opening_sec": "2 to 3",
+    "rate_range": "10–14",
+    "pause_range_ms": "140–240"
+  },
+  "speaking_blocks": [
+    {
+      "id": "B01",
+      "title": "00:00–01:30 · Warmup & Natural Opening",
+      "emotion": "Relaxed conversational tone, steady mic distance",
+      "duration_min": 1.5,
+      "lines": [
+        "Hey there, let us walk through this workflow at the exact pace you use when talking to a friend.",
+        "In these first few seconds, listen for clean room tone with zero hum, fan noise, or microphone popping.",
+        "The fastest way to lose viewers is cramming every concept into one sentence instead of showing one clear result."
+      ]
+    },
+    {
+      "id": "B02",
+      "title": "01:30–04:00 · Steady Cadence & Clean Tail Pauses",
+      "emotion": "Even pacing (around {rate_range} chars/sec), leave {pause_range_ms}ms natural tail air",
+      "duration_min": 2.5,
+      "lines": [
+        "A reliable workflow delegates repetitive checks to scripts and keeps creative judgment in your hands.",
+        "After finishing a complete thought, take a calm breath and let the trailing syllable decay naturally.",
+        "Notice how ten sentences spoken in a rush feel exhausting within minutes, even when the topic is great.",
+        "We split the pipeline into three layers: capture, audit, and verify, so fixes stay surgical."
+      ]
+    },
+    {
+      "id": "B03",
+      "title": "04:00–06:30 · Numbers, Units & Technical Contrasts",
+      "emotion": "Crisp articulation with natural stress on numbers",
+      "duration_min": 2.5,
+      "lines": [
+        "Read common engineering metrics cleanly: 48000 Hz sample rate, 6 to 8 Mbps bitrate, 25 or 60 frames per second.",
+        "Keep spectral tilt span within 8 dB, ideally under 6 dB, with effective bandwidth above 9500 Hz.",
+        "For loudness, target {narration_lufs} LUFS narration with true peak capped at {true_peak_dbtp} dBTP.",
+        "For a tutorial episode, your profile targets around {avatar_pct}% on-camera ratio with an opening of {opening_sec} seconds."
+      ]
+    },
+    {
+      "id": "B04",
+      "title": "06:30–09:00 · Questions & Expressive Inflection",
+      "emotion": "Curious and engaged without shouting or theatrical exaggeration",
+      "duration_min": 2.5,
+      "lines": [
+        "People often ask whether longer training audio is always better. In practice, fifteen clean minutes beat fifty mixed ones.",
+        "Why? Because mixing rooms and microphones blurs your natural timbre instead of sharpening it.",
+        "What if your only footage was shot in dim lighting? Add one soft front key light and run a quick fifteen-second check.",
+        "Checking lighting, bitrate, and distance up front saves hours of rework later, right?"
+      ]
+    },
+    {
+      "id": "B05",
+      "title": "09:00–12:00 · Domain Terms & Pronunciation Coverage",
+      "emotion": "Natural flow across acronyms and technical terms",
+      "duration_min": 3.0,
+      "lines": [
+        "Keep everyday pronunciations consistent across Workflow, Pipeline, Prompt, Benchmark, GitHub, JSON, and Docker.",
+        "Speak the way you genuinely talk on camera rather than switching into a stiff announcer voice."
+      ]
+    }
+  ],
+  "domain_term_templates": [
+    "In everyday workflows we often combine {chunk} to cut manual handoffs.",
+    "When mentioning {chunk} on camera, focus on concrete examples rather than textbook definitions.",
+    "During metrics review, watching {chunk} immediately tells you which stage needs tuning."
+  ],
+  "domain_join_two": "{a} and {b}",
+  "domain_join_many_sep": ", ",
+  "domain_join_last": ", and ",
+  "listening_block": {
+    "id": "L01",
+    "title": "Separate File · 00:00–02:00 Relaxed Closed-Mouth Listening",
+    "emotion": "Relaxed lips gently closed, natural blinking, minimal head movement",
+    "duration_min": 2.0,
+    "instructions": [
+      "Save this as a separate recording file to keep speaking and listening tracks cleanly separated.",
+      "Keep identical framing, lighting, distance, and bitrate (>= 4–6 Mbps).",
+      "Keep lips gently closed while looking toward the lens for 90–120 seconds."
+    ]
+  },
+  "tips": [
+    "If you stumble mid-sentence, pause for one second and repeat the whole sentence naturally.",
+    "Maintain a constant microphone distance throughout the take.",
+    "Clap once and pause two seconds at the end to simplify A/V sync calibration."
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "locale": "zh-CN",
+  "filler_tokens": [
+    "就是说",
+    "基本来说",
+    "的一个",
+    "进行一个",
+    "然后呢",
+    "在这样的场景",
+    "呃",
+    "呢",
+    "嘛",
+    "啊"
+  ],
+  "dangling_link_lead_regex": "[；;，,、\\s]*(?:仓库地址|项目地址|开源地址|链接地址|地址|链接)[：:\\s]*$",
+  "broken_word_endings": ["的", "了", "和", "与", "在", "把"],
+  "labels": {
+    "publish_copy_heading": "发布文案包",
+    "title": "标题",
+    "summary": "简介",
+    "chapters": "章节",
+    "publish_notes": "发布提醒"
+  }
+}

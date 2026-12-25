@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
+
+TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 
 REQUIRED_TTS_METRICS = ("cer_pct", "speaker_cosine", "br_spread_db", "rate_ratio", "f0_span_hz")
 REQUIRED_DH_METRICS = (
@@ -13,6 +15,22 @@ REQUIRED_DH_METRICS = (
     "av_lag_frames",
     "p0_defects",
 )
+
+
+def load_eval_thresholds(override_path: Optional[Path] = None) -> Dict[str, Dict[str, Any]]:
+    base_file = TEMPLATES_DIR / "thresholds.json"
+    data = json.loads(base_file.read_text(encoding="utf-8")).get("eval_report", {}) if base_file.is_file() else {}
+    merged = {
+        "tts": dict(data.get("tts") or {}),
+        "digital_human": dict(data.get("digital_human") or {}),
+    }
+    if override_path is not None:
+        ovr = json.loads(Path(override_path).read_text(encoding="utf-8"))
+        src = ovr.get("eval_report") if isinstance(ovr.get("eval_report"), dict) else ovr
+        for sec in ("tts", "digital_human"):
+            if isinstance(src.get(sec), dict):
+                merged[sec].update(src[sec])
+    return merged
 
 
 def _num_check(metric: str, value: Any, rule: str, predicate) -> Dict[str, Any]:
@@ -25,7 +43,13 @@ def _num_check(metric: str, value: Any, rule: str, predicate) -> Dict[str, Any]:
     return {"metric": metric, "value": value, "rule": rule, "pass": bool(predicate(num))}
 
 
-def build_eval_report(metrics: Dict[str, Any]) -> Dict[str, Any]:
+def build_eval_report(
+    metrics: Dict[str, Any],
+    thresholds: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    cfg = thresholds or load_eval_thresholds()
+    tts_t = cfg.get("tts") or {}
+    dh_t = cfg.get("digital_human") or {}
     checks: List[Dict[str, Any]] = []
     missing_metrics: List[str] = []
 
@@ -34,32 +58,42 @@ def build_eval_report(metrics: Dict[str, Any]) -> Dict[str, Any]:
         for k in REQUIRED_TTS_METRICS:
             if k not in tts or tts[k] is None:
                 missing_metrics.append(f"tts.{k}")
+        cer_max = float(tts_t.get("cer_pct_max", 3.0))
+        cos_min = float(tts_t.get("speaker_cosine_min", 0.88))
+        br_max = float(tts_t.get("br_spread_db_max", 2.0))
+        rr_max = float(tts_t.get("rate_ratio_max", 1.12))
+        f0_max = float(tts_t.get("f0_span_hz_max", 20.0))
         if "cer_pct" in tts:
-            checks.append(_num_check("tts.cer_pct", tts["cer_pct"], "<= 3.0%", lambda v: v <= 3.0))
+            checks.append(_num_check("tts.cer_pct", tts["cer_pct"], f"<= {cer_max}%", lambda v, lim=cer_max: v <= lim))
         if "speaker_cosine" in tts:
-            checks.append(_num_check("tts.speaker_cosine", tts["speaker_cosine"], ">= 0.88", lambda v: v >= 0.88))
+            checks.append(_num_check("tts.speaker_cosine", tts["speaker_cosine"], f">= {cos_min}", lambda v, lim=cos_min: v >= lim))
         if "br_spread_db" in tts:
-            checks.append(_num_check("tts.br_spread_db", tts["br_spread_db"], "<= 2.0 dB", lambda v: v <= 2.0))
+            checks.append(_num_check("tts.br_spread_db", tts["br_spread_db"], f"<= {br_max} dB", lambda v, lim=br_max: v <= lim))
         if "rate_ratio" in tts:
-            checks.append(_num_check("tts.rate_ratio", tts["rate_ratio"], "<= 1.12x", lambda v: v <= 1.12))
+            checks.append(_num_check("tts.rate_ratio", tts["rate_ratio"], f"<= {rr_max}x", lambda v, lim=rr_max: v <= lim))
         if "f0_span_hz" in tts:
-            checks.append(_num_check("tts.f0_span_hz", tts["f0_span_hz"], "<= 20.0 Hz", lambda v: v <= 20.0))
+            checks.append(_num_check("tts.f0_span_hz", tts["f0_span_hz"], f"<= {f0_max} Hz", lambda v, lim=f0_max: v <= lim))
 
     dh = metrics.get("digital_human")
     if isinstance(dh, dict):
         for k in REQUIRED_DH_METRICS:
             if k not in dh or dh[k] is None:
                 missing_metrics.append(f"digital_human.{k}")
+        raw_min = float(dh_t.get("holdout_mouth_psnr_raw_db_min", 22.0))
+        aln_min = float(dh_t.get("holdout_mouth_psnr_aligned_db_min", 25.0))
+        mar_max = float(dh_t.get("zero_audio_mar_p95_max", 0.12))
+        lag_max = int(dh_t.get("av_lag_frames_abs_max", 0))
+        p0_max = int(dh_t.get("p0_defects_max", 0))
         if "holdout_mouth_psnr_raw_db" in dh:
-            checks.append(_num_check("dh.holdout_mouth_psnr_raw_db", dh["holdout_mouth_psnr_raw_db"], "not None & >= 22.0 dB", lambda v: v >= 22.0))
+            checks.append(_num_check("dh.holdout_mouth_psnr_raw_db", dh["holdout_mouth_psnr_raw_db"], f"not None & >= {raw_min} dB", lambda v, lim=raw_min: v >= lim))
         if "holdout_mouth_psnr_aligned_db" in dh:
-            checks.append(_num_check("dh.holdout_mouth_psnr_aligned_db", dh["holdout_mouth_psnr_aligned_db"], "not None & >= 25.0 dB", lambda v: v >= 25.0))
+            checks.append(_num_check("dh.holdout_mouth_psnr_aligned_db", dh["holdout_mouth_psnr_aligned_db"], f"not None & >= {aln_min} dB", lambda v, lim=aln_min: v >= lim))
         if "zero_audio_mar_p95" in dh:
-            checks.append(_num_check("dh.zero_audio_mar_p95", dh["zero_audio_mar_p95"], "<= 0.12", lambda v: v <= 0.12))
+            checks.append(_num_check("dh.zero_audio_mar_p95", dh["zero_audio_mar_p95"], f"<= {mar_max}", lambda v, lim=mar_max: v <= lim))
         if "av_lag_frames" in dh:
-            checks.append(_num_check("dh.av_lag_frames", dh["av_lag_frames"], "== 0", lambda v: abs(v) == 0))
+            checks.append(_num_check("dh.av_lag_frames", dh["av_lag_frames"], f"<= {lag_max}", lambda v, lim=lag_max: abs(v) <= lim))
         if "p0_defects" in dh:
-            checks.append(_num_check("dh.p0_defects", dh["p0_defects"], "== 0", lambda v: v == 0))
+            checks.append(_num_check("dh.p0_defects", dh["p0_defects"], f"<= {p0_max}", lambda v, lim=p0_max: v <= lim))
 
     if not checks and not missing_metrics:
         raise ValueError("No evaluation metrics found under 'tts' or 'digital_human'.")
@@ -95,6 +129,7 @@ def render_eval_markdown(report: Dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def eval_report_from_file(input_json: Path) -> Dict[str, Any]:
+def eval_report_from_file(input_json: Path, thresholds_json: Optional[Path] = None) -> Dict[str, Any]:
     data = json.loads(input_json.read_text(encoding="utf-8"))
-    return build_eval_report(data)
+    thresholds = load_eval_thresholds(thresholds_json)
+    return build_eval_report(data, thresholds=thresholds)

@@ -37,10 +37,11 @@ def prepare_padded_speech_for_it720(
     out_wav: Path,
     frame_num: int = SINGLE_CHUNK_MAX_FRAMES,
     fps: int = 25,
+    pad_frames: int = TARGET_PAD_FRAMES,
 ) -> Dict[str, Any]:
     """
-    Tail-pad short WAV openings (<= 81f) with digital silence to 87f (> 81f) to satisfy
-    InfiniteTalk wan/multitalk.py:478 while locking frame_num=81 in a single chunk.
+    Tail-pad short WAV openings (<= frame_num) with digital silence to pad_frames
+    to run cleanly in a single chunk.
     """
     with wave.open(str(in_wav), "rb") as w:
         n_ch = w.getnchannels()
@@ -55,7 +56,7 @@ def prepare_padded_speech_for_it720(
     pad_samples = 0
 
     if needs_pad:
-        target_samples = int(math.ceil((TARGET_PAD_FRAMES) * sr / float(fps)))
+        target_samples = int(math.ceil(pad_frames * sr / float(fps)))
         if n_frames < target_samples:
             pad_samples = target_samples - n_frames
 
@@ -110,23 +111,26 @@ def run_it720_single(
     out_mp4: Path,
     meta_json: Path,
     generator_cmd: str = "",
+    fps: int = 25,
+    frame_num: int = SINGLE_CHUNK_MAX_FRAMES,
+    pad_frames: int = TARGET_PAD_FRAMES,
 ) -> Dict[str, Any]:
     os.environ["TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD"] = "1"
     padded_wav = out_mp4.with_suffix(".padded.wav")
-    pad_info = prepare_padded_speech_for_it720(audio_wav, padded_wav)
+    pad_info = prepare_padded_speech_for_it720(audio_wav, padded_wav, frame_num=frame_num, fps=fps, pad_frames=pad_frames)
     raw_mp4 = out_mp4.with_suffix(".raw_padded.mp4")
 
     if not generator_cmd:
         raise RuntimeError(
             "Provide --generator-cmd pointing to your local InfiniteTalk 14B inference script "
-            "(accepts --image, --audio, --output, --frame_num 81)."
+            "(accepts --image, --audio, --output, --frame_num)."
         )
     cmd = generator_cmd.split() + [
         "--image", str(image_path),
         "--audio", str(padded_wav),
         "--output", str(raw_mp4),
-        "--frame_num", str(SINGLE_CHUNK_MAX_FRAMES),
-        "--max_frames_num", str(SINGLE_CHUNK_MAX_FRAMES),
+        "--frame_num", str(frame_num),
+        "--max_frames_num", str(frame_num),
     ]
     subprocess.run(cmd, check=True)
     trim_and_remux_original_audio(raw_mp4, audio_wav, out_mp4, pad_info["orig_duration_sec"])
@@ -150,12 +154,15 @@ def run_it720_single(
 
 
 def main() -> int:
-    p = argparse.ArgumentParser(description="InfiniteTalk 14B 720P single-chunk runner (87f pad + exact trim)")
+    p = argparse.ArgumentParser(description="InfiniteTalk 14B 720P single-chunk runner")
     p.add_argument("--image", required=True)
     p.add_argument("--audio", required=True)
     p.add_argument("--out-mp4", required=True)
     p.add_argument("--meta-json", required=True)
     p.add_argument("--generator-cmd", default="")
+    p.add_argument("--fps", type=int, default=int(os.environ.get("OCS_AVATAR_FPS", "25")))
+    p.add_argument("--frame-num", type=int, default=int(os.environ.get("OCS_IT720_FRAME_NUM", str(SINGLE_CHUNK_MAX_FRAMES))))
+    p.add_argument("--pad-frames", type=int, default=int(os.environ.get("OCS_IT720_PAD_FRAMES", str(TARGET_PAD_FRAMES))))
     args = p.parse_args()
     meta = run_it720_single(
         Path(args.image),
@@ -163,6 +170,9 @@ def main() -> int:
         Path(args.out_mp4),
         Path(args.meta_json),
         generator_cmd=args.generator_cmd,
+        fps=args.fps,
+        frame_num=args.frame_num,
+        pad_frames=args.pad_frames,
     )
     print(json.dumps(meta, ensure_ascii=False))
     return 0

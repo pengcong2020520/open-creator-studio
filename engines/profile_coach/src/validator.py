@@ -194,9 +194,6 @@ def validate_cross_fields(docs: Dict[str, Dict[str, Any]]) -> List[str]:
                     errors.append(
                         f"edit_grammar.json: layout_grammar.split_left_ratio + split_right_ratio = {total_split:.4f} (must be 1.0 +/- 0.02)"
                     )
-            mzs = lg.get("max_zoom_scale")
-            if _is_number(mzs) and not (1.0 <= float(mzs) <= 2.0):
-                errors.append(f"edit_grammar.json: layout_grammar.max_zoom_scale = {mzs} outside [1.0, 2.0]")
             stp = lg.get("slider_full_travel_pct")
             if isinstance(stp, list) and len(stp) == 2 and _is_number(stp[0]) and _is_number(stp[1]):
                 if float(stp[0]) >= float(stp[1]):
@@ -208,14 +205,6 @@ def validate_cross_fields(docs: Dict[str, Dict[str, Any]]) -> List[str]:
         if _is_integer(sub.get("min_chars_per_line")) and _is_integer(sub.get("max_chars_per_line")):
             if sub["min_chars_per_line"] >= sub["max_chars_per_line"]:
                 errors.append("brand_visual.json: subtitle_style.min_chars_per_line >= max_chars_per_line")
-        vsp = bv.get("vertical_subtitle_policy")
-        if isinstance(vsp, dict):
-            sbm = vsp.get("safe_bottom_min_pct")
-            if _is_number(sbm) and float(sbm) < 20.0:
-                errors.append(f"brand_visual.json: vertical_subtitle_policy.safe_bottom_min_pct = {sbm} < 20.0")
-            srm = vsp.get("safe_right_max_pct")
-            if _is_number(srm) and float(srm) > 90.0:
-                errors.append(f"brand_visual.json: vertical_subtitle_policy.safe_right_max_pct = {srm} > 90.0")
         apd = bv.get("audio_playback_distinction")
         if isinstance(apd, dict):
             pnf = apd.get("playback_noise_floor_target_dbfs")
@@ -254,10 +243,17 @@ def validate_cross_fields(docs: Dict[str, Dict[str, Any]]) -> List[str]:
                     errors.append("channel_dna.json: title_grammar.preferred_char_range[0] > [1]")
         pcg = ch.get("platform_compliance_gates")
         if isinstance(pcg, dict):
-            dhd = pcg.get("douyin_highlight_duration_sec")
-            if isinstance(dhd, list) and len(dhd) == 2 and _is_integer(dhd[0]) and _is_integer(dhd[1]):
-                if dhd[0] > dhd[1]:
-                    errors.append("channel_dna.json: platform_compliance_gates.douyin_highlight_duration_sec[0] > [1]")
+            per_plat = pcg.get("per_platform")
+            if isinstance(per_plat, dict):
+                for plat_slug, gate in per_plat.items():
+                    if not isinstance(gate, dict):
+                        continue
+                    hd = gate.get("highlight_duration_sec")
+                    if isinstance(hd, list) and len(hd) == 2 and _is_integer(hd[0]) and _is_integer(hd[1]):
+                        if hd[0] > hd[1]:
+                            errors.append(
+                                f"channel_dna.json: platform_compliance_gates.per_platform.{plat_slug}.highlight_duration_sec[0] > [1]"
+                            )
 
     return errors
 

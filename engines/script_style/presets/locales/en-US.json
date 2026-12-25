@@ -1,0 +1,34 @@
+{
+  "locale": "en-US",
+  "default_cliches": [
+    "in today's digital age",
+    "it goes without saying",
+    "game-changer",
+    "delve into",
+    "unlock the full potential"
+  ],
+  "default_patterns": [],
+  "toc_opening_regex": "(?:today we(?:'ll| will) cover (?:three|four|five|\\d+) things|in this video we will go through \\d+ (?:parts|steps|things))",
+  "not_a_but_b_regex": "\\bit(?:'s| is) not about [^.,;!?\\n]{2,40},? but rather\\b",
+  "marketing_soup_bridges": [
+    "make sure to watch until the very end",
+    "smash that like button",
+    "you won't believe what happens next"
+  ],
+  "title_clickbait_phrases": [
+    "you won't believe",
+    "shocking",
+    "100% guaranteed",
+    "mind blown"
+  ],
+  "extreme_words": [],
+  "default_avoid_openings": [
+    "hey guys welcome back to my channel",
+    "in my previous video"
+  ],
+  "cue_keywords": {
+    "visual_cut": ["cut", "close-up", "closeup", "fullscreen", "circle", "shot", "screen", "b-roll"],
+    "pacing": ["pause", "breath", "beat", "slow"],
+    "audio_cue": ["sfx", "bgm", "music", "sound"]
+  }
+}

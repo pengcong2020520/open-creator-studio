@@ -1,4 +1,4 @@
-"""Zero-crawler, profile-driven topic scoring, title drafting, and brief locking."""
+"""Zero-crawler, DNA-driven topic scoring, title drafting, and brief locking."""
 from __future__ import annotations
 
 import csv
@@ -8,12 +8,19 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-EXTREME_WORDS: Tuple[str, ...] = ("最好", "最强", "第一", "唯一", "100%", "彻底", "零穿帮", "史诗级")
-PRACTICAL_BONUS_TERMS: Tuple[str, ...] = (
-    "教程", "实操", "搭建", "工作流", "参数", "模板", "复现", "排错", "避坑", "开源", "自动化", "清单",
-    "tutorial", "workflow", "setup", "benchmark", "open-source", "template", "guide",
-)
-GOSSIP_PENALTY_TERMS: Tuple[str, ...] = ("融资", "八卦", "瓜", "震惊", "突发传闻", "rumor", "drama")
+ENGINE_ROOT = Path(__file__).resolve().parents[1]
+SCORING_DEFAULTS_PATH = ENGINE_ROOT / "presets" / "scoring_defaults.json"
+
+
+def _load_scoring_defaults() -> Dict[str, Any]:
+    return json.loads(SCORING_DEFAULTS_PATH.read_text(encoding="utf-8"))
+
+
+def _resolve_locale_key(language: str) -> str:
+    low = str(language or "").strip().lower()
+    if low.startswith("zh") or low == "bilingual":
+        return "zh-CN"
+    return "en-US"
 
 
 def _resolve_profile_paths(profile_dir: Path) -> Tuple[Path, Path]:
@@ -36,6 +43,11 @@ def _load_profile_context(profile_dir: Path) -> Dict[str, Any]:
         raise FileNotFoundError(f"Missing public/channel_dna.json under {pub}")
     prof = _load_json(pub / "profile.json")
     sd = _load_json(pub / "style_dna.json")
+    defaults = _load_scoring_defaults()
+    scoring_override = ch.get("scoring_config") if isinstance(ch.get("scoring_config"), dict) else {}
+
+    language = str(prof.get("language") or "en-US")
+    locale_key = _resolve_locale_key(language)
     narrative_logic = dict(sd.get("narrative_logic") or {})
     roadmap_path = pub / "growth_roadmap.md"
     roadmap_text = roadmap_path.read_text(encoding="utf-8") if roadmap_path.exists() else ""
@@ -51,14 +63,14 @@ def _load_profile_context(profile_dir: Path) -> Dict[str, Any]:
             if rt:
                 recent_titles.append(rt)
 
+    def_w = dict(defaults.get("default_weights") or {})
     weights = ch.get("topic_weights") or {}
     viral_genes = dict(ch.get("viral_genes") or {})
-    # Normalize weights cleanly to sum to 1.0
     raw_w = {
-        "heat": float(weights.get("heat", 0.25)),
-        "outlier_ratio": float(weights.get("outlier_ratio", 0.30)),
-        "audience_fit": float(weights.get("audience_fit", 0.25)),
-        "conversion_potential": float(weights.get("conversion_potential", 0.20)),
+        "heat": float(weights.get("heat", def_w.get("heat", 0.25))),
+        "outlier_ratio": float(weights.get("outlier_ratio", def_w.get("outlier_ratio", 0.30))),
+        "audience_fit": float(weights.get("audience_fit", def_w.get("audience_fit", 0.25))),
+        "conversion_potential": float(weights.get("conversion_potential", def_w.get("conversion_potential", 0.20))),
     }
     total_w = sum(raw_w.values()) or 1.0
     norm_w = {k: v / total_w for k, v in raw_w.items()}
@@ -66,67 +78,109 @@ def _load_profile_context(profile_dir: Path) -> Dict[str, Any]:
     keywords: List[str] = [str(k).strip() for k in (ch.get("title_keywords") or []) if str(k).strip()]
     tr = ch.get("title_rules") if isinstance(ch.get("title_rules"), dict) else {}
     must_any = [str(k).strip() for k in (tr.get("must_include_any_keywords") or keywords[:3]) if str(k).strip()]
-    avoid_words = [str(k).strip() for k in (tr.get("avoid_words") or []) if str(k).strip()]
+
+    pcg = ch.get("platform_compliance_gates") if isinstance(ch.get("platform_compliance_gates"), dict) else {}
+    global_banned = [str(k).strip() for k in (pcg.get("global_banned_terms") or []) if str(k).strip()]
+    avoid_words = list(dict.fromkeys([str(k).strip() for k in (tr.get("avoid_words") or []) if str(k).strip()] + global_banned))
+
+    tg = ch.get("title_grammar") if isinstance(ch.get("title_grammar"), dict) else {}
+    platform_max_chars: Dict[str, int] = {}
+    if isinstance(tg.get("platform_max_chars"), dict):
+        for k, v in tg["platform_max_chars"].items():
+            platform_max_chars[str(k).lower()] = int(v)
+    per_plat = pcg.get("per_platform") if isinstance(pcg.get("per_platform"), dict) else {}
+    for k, gate in per_plat.items():
+        if isinstance(gate, dict) and gate.get("max_title_chars") is not None and str(k).lower() not in platform_max_chars:
+            platform_max_chars[str(k).lower()] = int(gate["max_title_chars"])
+
+    platform_templates: Dict[str, str] = {}
+    if isinstance(tg.get("platform_templates"), dict):
+        for k, v in tg["platform_templates"].items():
+            platform_templates[str(k).lower()] = str(v)
 
     platforms = [
         str(p.get("platform")).strip().lower()
         for p in (ch.get("platforms") or [])
         if isinstance(p, dict) and p.get("platform")
-    ] or ["bilibili", "xiaohongshu", "douyin"]
+    ]
+
+    params = dict(defaults.get("scoring_params") or {})
+    if isinstance(scoring_override.get("scoring_params"), dict):
+        params.update(scoring_override["scoring_params"])
+
+    practical_terms = [
+        str(t).lower()
+        for t in (scoring_override.get("practical_bonus_terms") or defaults.get("practical_bonus_terms") or [])
+        if str(t).strip()
+    ]
+    gossip_terms = [
+        str(t).lower()
+        for t in (scoring_override.get("gossip_penalty_terms") or defaults.get("gossip_penalty_terms") or [])
+        if str(t).strip()
+    ]
 
     return {
         "profile_id": prof.get("profile_id", profile_dir.name),
+        "language": language,
+        "locale_key": locale_key,
         "track": ch.get("track", ""),
         "weights": norm_w,
+        "scoring_params": params,
+        "practical_bonus_terms": practical_terms,
+        "gossip_penalty_terms": gossip_terms,
         "title_keywords": keywords,
         "must_include_any_keywords": must_any,
         "avoid_words": avoid_words,
+        "platform_max_chars": platform_max_chars,
+        "platform_templates": platform_templates,
         "platforms": platforms,
         "roadmap_text": roadmap_text,
         "recent_titles": recent_titles,
         "narrative_logic": narrative_logic,
         "viral_genes": viral_genes,
+        "defaults": defaults,
     }
 
 
 def build_template(profile_dir: Path) -> Dict[str, Any]:
     ctx = _load_profile_context(profile_dir)
-    kws = ctx["title_keywords"] or ["AI", "工作流"]
+    loc = ctx["locale_key"]
+    tcopy = (ctx["defaults"].get("template_copy") or {}).get(loc) or (ctx["defaults"].get("template_copy") or {}).get("en-US") or {}
+    kws = ctx["title_keywords"] or [ctx["track"] or "topic"]
     return {
         "schema_version": "1.0",
         "profile_id": ctx["profile_id"],
+        "language": ctx["language"],
         "track": ctx["track"],
-        "byod_note": "请由创作者或宿主 Agent 自行调研整理候选选题 JSON/CSV/Markdown 后传入 scout.sh score。",
-        "host_agent_prompt": (
-            f"请围绕赛道「{ctx['track']}」与核心热词 {', '.join(kws[:6])}，"
-            "整理 5–8 个有真实痛点、可演示对比或可复现步骤的候选视频选题，输出为 candidates JSON 数组，"
-            "每项包含 id / title / summary / pain_point / keywords / heat_score(0-100) / outlier_ratio(>=0.5) / "
-            "age_days / unique_angle / source_notes。"
+        "byod_note": str(tcopy.get("byod_note", "")),
+        "host_agent_prompt": str(tcopy.get("prompt_fmt", "")).format(
+            track=ctx["track"],
+            keywords=", ".join(kws[:6]),
         ),
         "candidates": [
             {
                 "id": "cand_001",
-                "title": f"{kws[0]} 自动化工作流从 0 到 1 实测",
-                "summary": "用可复现步骤解决常见效率瓶颈，给出完整参数与对照结果。",
-                "pain_point": "新手反复试错但找不到清晰步骤与验收指标",
+                "title": f"{kws[0]} workflow hands-on walkthrough",
+                "summary": "Reproducible steps with clear parameters and before/after verification.",
+                "pain_point": "Repeated trial and error without clear steps",
                 "keywords": kws[:3],
                 "heat_score": 78,
                 "outlier_ratio": 2.4,
                 "age_days": 3,
-                "unique_angle": "用真实前后对比与 3 步检查单呈现",
-                "source_notes": ["创作者日常观察"],
+                "unique_angle": "Real side-by-side comparison + checklist",
+                "source_notes": ["creator_observation"],
             },
             {
                 "id": "cand_002",
-                "title": f"{kws[0]} 常见参数踩坑与复盘指南",
-                "summary": "拆解 3 个高频翻车原因与可直接照抄的修复方法。",
-                "pain_point": "按网帖做完效果不稳定，不知道先调哪一项",
+                "title": f"{kws[0]} common pitfalls & troubleshooting guide",
+                "summary": "Break down 3 frequent failure modes with deterministic fixes.",
+                "pain_point": "Unstable results without clear diagnostics",
                 "keywords": kws[:2],
                 "heat_score": 68,
                 "outlier_ratio": 1.8,
                 "age_days": 7,
-                "unique_angle": "量化对照 + 避坑清单",
-                "source_notes": ["观众高频提问"],
+                "unique_angle": "Quantitative benchmark + checklist",
+                "source_notes": ["audience_faq"],
             },
         ],
     }
@@ -188,8 +242,12 @@ def _load_candidates(path: Path) -> List[Dict[str, Any]]:
 
 def _sanitize_title_text(title: str, avoid_words: List[str]) -> str:
     cleaned = title
-    for word in list(EXTREME_WORDS) + list(avoid_words):
-        if word:
+    for word in avoid_words:
+        if not word:
+            continue
+        if word.isascii():
+            cleaned = re.sub(re.escape(word), "", cleaned, flags=re.IGNORECASE)
+        else:
             cleaned = cleaned.replace(word, "")
     cleaned = re.sub(r"https?://\S+", "", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" ，,：:-")
@@ -208,16 +266,16 @@ def _ensure_keyword(title: str, must_any: List[str]) -> str:
 def _build_platform_titles(base_title: str, ctx: Dict[str, Any]) -> Dict[str, str]:
     clean = _sanitize_title_text(base_title, ctx["avoid_words"])
     with_kw = _ensure_keyword(clean, ctx["must_include_any_keywords"])
+    max_map = ctx["platform_max_chars"]
+    tpl_map = ctx["platform_templates"]
+    default_cap = int(ctx["scoring_params"].get("default_title_max_chars", 60))
+
     titles: Dict[str, str] = {}
     for plat in ctx["platforms"]:
-        if plat == "bilibili":
-            titles[plat] = with_kw[:48]
-        elif plat == "xiaohongshu":
-            titles[plat] = f"{with_kw[:22]}｜可复现攻略" if len(with_kw) <= 22 else with_kw[:28]
-        elif plat == "douyin":
-            titles[plat] = f"直接看结果：{with_kw[:26]}" if len(with_kw) <= 26 else with_kw[:32]
-        else:
-            titles[plat] = with_kw[:60]
+        cap = int(max_map.get(plat, default_cap))
+        tpl = tpl_map.get(plat)
+        rendered = tpl.format(title=with_kw) if tpl else with_kw
+        titles[plat] = rendered[:cap]
     return titles
 
 
@@ -243,6 +301,25 @@ def score_candidates(
     kws_lower = [k.lower() for k in ctx["title_keywords"]]
     roadmap_low = ctx["roadmap_text"].lower()
     w = ctx["weights"]
+    sp = ctx["scoring_params"]
+    loc = ctx["locale_key"]
+    tcopy = (ctx["defaults"].get("template_copy") or {}).get(loc) or (ctx["defaults"].get("template_copy") or {}).get("en-US") or {}
+    outlines_loc = (ctx["defaults"].get("outline_templates") or {}).get(loc) or (ctx["defaults"].get("outline_templates") or {}).get("en-US") or {}
+
+    age_decay = float(sp.get("age_decay_days", 45.0))
+    outlier_scale = float(sp.get("outlier_scale", 28.0))
+    angle_bonus = float(sp.get("angle_bonus", 15.0))
+    roadmap_bonus_val = float(sp.get("roadmap_bonus", 12.0))
+    pain_bonus_val = float(sp.get("pain_bonus", 20.0))
+    prac_pts = float(sp.get("practical_hit_points", 12.0))
+    gossip_pen = float(sp.get("gossip_hit_penalty", 20.0))
+    sat_thr = float(sp.get("saturation_threshold", 0.45))
+    sat_scale = float(sp.get("saturation_penalty_scale", 25.0))
+    vg_cap = float(sp.get("viral_gene_bonus_cap", 15.0))
+    vg_pts = float(sp.get("viral_gene_hit_points", 7.5))
+
+    pattern_key = str(ctx["narrative_logic"].get("reasoning_pattern") or "default")
+    suggested_outline = list(outlines_loc.get(pattern_key) or outlines_loc.get("default") or [])
 
     scored: List[Dict[str, Any]] = []
     for idx, c in enumerate(candidates, start=1):
@@ -255,37 +332,31 @@ def score_candidates(
         cand_kws = [str(k).strip() for k in (raw_kws or []) if str(k).strip()]
         blob = " ".join([title, summary, pain, angle, " ".join(cand_kws)]).lower()
 
-        # 1. Heat & timeliness (0-100)
         heat_val = c.get("heat_score") if c.get("heat_score") is not None else c.get("heat", 50.0)
         heat_raw = max(0.0, min(100.0, float(heat_val)))
         age_days = max(0.0, float(c.get("age_days", 7.0)))
-        freshness = max(0.25, 1.0 - (age_days / 45.0))
+        freshness = max(0.25, 1.0 - (age_days / max(1.0, age_decay)))
         heat_score = round(min(100.0, heat_raw * (0.65 + 0.35 * freshness)), 2)
 
-        # 2. Outlier & differentiation (0-100)
         outlier_ratio = max(0.0, float(c.get("outlier_ratio", 1.0)))
-        diff_base = min(85.0, outlier_ratio * 28.0)
+        diff_base = min(85.0, outlier_ratio * outlier_scale)
         if angle:
-            diff_base += 15.0
+            diff_base += angle_bonus
         outlier_score = round(min(100.0, diff_base), 2)
 
-        # 3. Track / audience fit (0-100)
         matched_kws = [kw for kw in ctx["title_keywords"] if kw.lower() in blob]
         kw_ratio = (len(matched_kws) / max(1, min(4, len(kws_lower)))) if kws_lower else 0.5
-        roadmap_bonus = 12.0 if any(kw.lower() in roadmap_low for kw in matched_kws) and roadmap_low else 0.0
+        roadmap_bonus = roadmap_bonus_val if any(kw.lower() in roadmap_low for kw in matched_kws) and roadmap_low else 0.0
         fit_score = round(min(100.0, 35.0 + kw_ratio * 55.0 + roadmap_bonus), 2)
 
-        # 4. Practical / conversion value (0-100)
-        prac_hits = sum(1 for t in PRACTICAL_BONUS_TERMS if t in blob)
-        gossip_hits = sum(1 for t in GOSSIP_PENALTY_TERMS if t in blob)
-        pain_bonus = 20.0 if pain else 0.0
-        conv_score = round(max(0.0, min(100.0, 35.0 + prac_hits * 12.0 + pain_bonus - gossip_hits * 20.0)), 2)
+        prac_hits = sum(1 for t in ctx["practical_bonus_terms"] if t in blob)
+        gossip_hits = sum(1 for t in ctx["gossip_penalty_terms"] if t in blob)
+        pain_bonus = pain_bonus_val if pain else 0.0
+        conv_score = round(max(0.0, min(100.0, 35.0 + prac_hits * prac_pts + pain_bonus - gossip_hits * gossip_pen)), 2)
 
-        # 5. Saturation penalty vs recent covered titles in private/analytics/
         max_sim = max((_bigram_jaccard(title.lower(), rt.lower()) for rt in ctx["recent_titles"]), default=0.0)
-        saturation_penalty = round(max_sim * 25.0, 2) if max_sim >= 0.45 else 0.0
+        saturation_penalty = round(max_sim * sat_scale, 2) if max_sim >= sat_thr else 0.0
 
-        # 6. Viral genes bonus from channel_dna.viral_genes (self-evolving flywheel!)
         vg = ctx.get("viral_genes") or {}
         vg_angles = [str(x).strip() for x in (vg.get("proven_topic_angles") or []) if str(x).strip()]
         vg_formulas = [str(x).strip() for x in (vg.get("winning_title_formulas") or []) if str(x).strip()]
@@ -297,7 +368,7 @@ def score_candidates(
             tokens = [t for t in re.findall(r"[A-Za-z0-9_+-]+|[\u4e00-\u9fff]{2,}", fm.lower()) if len(t) >= 2]
             if any(t in blob for t in tokens):
                 viral_gene_hits.append(f"formula:{fm}")
-        viral_gene_bonus = round(min(15.0, len(viral_gene_hits) * 7.5), 2)
+        viral_gene_bonus = round(min(vg_cap, len(viral_gene_hits) * vg_pts), 2)
 
         weighted_total = (
             heat_score * w["heat"]
@@ -311,9 +382,9 @@ def score_candidates(
 
         title_ideas = _build_platform_titles(title, ctx)
         checklist = [
-            f"亲自实测核心流程并留存录屏证据：{title[:36]}",
-            "记录至少 1 组对比数据或踩坑前后效果",
-            f"确认观众照做的 3 个关键步骤与适用边界（受众痛点：{pain[:30] or '待补充'}）",
+            str(tcopy.get("checklist_1_fmt", "Verify core workflow: {title}")).format(title=title[:36]),
+            str(tcopy.get("checklist_2", "Record before/after metrics")),
+            str(tcopy.get("checklist_3_fmt", "Confirm actionable steps (pain: {pain})")).format(pain=pain[:30] or "TBD"),
         ]
 
         scored.append({
@@ -339,21 +410,7 @@ def score_candidates(
             "next_skill_handoff": {
                 "target": "creator-script-style",
                 "narrative_logic": ctx["narrative_logic"],
-                "suggested_outline": (
-                    [
-                        "0 秒抛出反差数据与核心结论",
-                        "快速交代控制变量与测试基线",
-                        "三轮量化对照拆解瓶颈",
-                        "按场景与预算给出决策矩阵",
-                    ]
-                    if ctx["narrative_logic"].get("reasoning_pattern") == "contrarian_hook_rapid_proof"
-                    else [
-                        "0 秒结果钩子与问题反差",
-                        "工具清单与复现预期",
-                        "核心实操步骤（3–5 步）",
-                        "踩坑对照与检查单收束",
-                    ]
-                ),
+                "suggested_outline": suggested_outline,
             },
         })
 
@@ -372,26 +429,27 @@ def score_candidates(
         "topics": top_items,
     }
 
+    report_heading = str(tcopy.get("report_heading", "Topic Scoring Brief"))
     md_lines = [
-        f"# 选题评分简报 · {ctx['profile_id']}（{today}）",
+        f"# {report_heading} · {ctx['profile_id']} ({today})",
         "",
-        f"- **垂直赛道**：{ctx['track']}",
-        f"- **候选总量**：{len(scored)} 条（展示 Top {len(top_items)}）",
-        f"- **权重口径**：热度 {w['heat']:.2f} / 差异化 {w['outlier_ratio']:.2f} / 契合度 {w['audience_fit']:.2f} / 转化价值 {w['conversion_potential']:.2f}",
+        f"- **Track**: {ctx['track']}",
+        f"- **Candidates**: {len(scored)} (Top {len(top_items)})",
+        f"- **Weights**: heat {w['heat']:.2f} / outlier {w['outlier_ratio']:.2f} / fit {w['audience_fit']:.2f} / conversion {w['conversion_potential']:.2f}",
         "",
     ]
     for rank, item in enumerate(top_items, start=1):
         sb = item["score_breakdown"]
         md_lines.extend([
-            f"## Top {rank} · {item['title']}（`{item['total_score']}` 分）",
+            f"## Top {rank} · {item['title']} (`{item['total_score']}`)",
             "",
-            f"- **Topic ID**：`{item['topic_id']}` ｜ **命中热词**：{', '.join(item['matched_keywords']) or '待补'}",
-            f"- **分项明细**：热度 `{sb['heat_timeliness']}` / 差异 `{sb['differentiation_outlier']}` / 契合 `{sb['track_audience_fit']}` / 实用 `{sb['practical_conversion']}` / 饱和扣分 `-{sb['saturation_penalty']}`",
-            f"- **推荐标题草案**：",
+            f"- **Topic ID**: `{item['topic_id']}` | **Matched Keywords**: {', '.join(item['matched_keywords']) or 'none'}",
+            f"- **Breakdown**: heat `{sb['heat_timeliness']}` / outlier `{sb['differentiation_outlier']}` / fit `{sb['track_audience_fit']}` / conversion `{sb['practical_conversion']}` / saturation `-{sb['saturation_penalty']}`",
+            "- **Platform Title Drafts**:",
         ])
         for plat, tstr in item["title_ideas"].items():
-            md_lines.append(f"  - `{plat}`：{tstr}")
-        md_lines.append("- **实测前 3 条调研点**：")
+            md_lines.append(f"  - `{plat}`: {tstr}")
+        md_lines.append("- **Pre-Recording Checklist**:")
         for ck in item["creator_research_checklist"]:
             md_lines.append(f"  - [ ] {ck}")
         md_lines.append("")

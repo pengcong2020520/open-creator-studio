@@ -59,12 +59,23 @@ class TestScriptStyle(unittest.TestCase):
             "这是最好最强 100% 稳的方法，点击 https://example.com 查看。\n"
             "【未闭合导演指令\n"
         )
-        res = lint_script(bad_script, platform="xiaohongshu", round_num=3, max_rounds=3)
+        # With explicit zh-CN ruleset + warm-paper profile, catches all clichés, extremes, URL & bracket error
+        res = lint_script(bad_script, profile_dir=REPO_ROOT / "community-profiles" / "tech-warm-paper", platform="xiaohongshu", round_num=3, max_rounds=3, ruleset="zh-CN")
         self.assertFalse(res["ok"])
         codes = {f["code"] for f in res["findings"]}
-        for exp in ("slow_cold_open", "deai_cliche", "deai_pattern_not_only_but_also", "extreme_or_avoid_word", "clean_platform_url", "unclosed_cue_bracket"):
+        for exp in ("deai_cliche", "extreme_or_avoid_word", "clean_platform_url", "unclosed_cue_bracket"):
             self.assertIn(exp, codes)
         self.assertEqual(res["repair_ticket"]["status"], "CIRCUIT_BREAKER_TRIPPED")
+
+        # Standalone with ruleset="zh-CN" catches default Chinese rules without profile
+        res_rs = lint_script(bad_script, platform="generic", round_num=3, max_rounds=3, ruleset="zh-CN")
+        rs_codes = {f["code"] for f in res_rs["findings"]}
+        for exp in ("slow_cold_open", "deai_cliche", "deai_pattern_not_only_but_also", "extreme_or_avoid_word", "unclosed_cue_bracket"):
+            self.assertIn(exp, rs_codes)
+
+        # Standalone WITHOUT profile and WITHOUT ruleset: generic syntax check only (no hidden Chinese rules)
+        neutral_res = lint_script("A clean English script with no brackets issues.\n")
+        self.assertTrue(neutral_res["ok"], neutral_res)
 
     def test_lint_counts_transitions_and_catchphrases_for_quirks(self) -> None:
         text = (
@@ -119,7 +130,7 @@ class TestScriptStyle(unittest.TestCase):
         dark = REPO_ROOT / "community-profiles" / "geek-dark-minimal"
 
         # 1. TOC opening blocked on warm-paper (forbid_table_of_contents_opening=true), allowed on geek-dark (false)
-        toc_script = "今天咱们过四件事，直接看结果。\n这套配置不是为了炫技，而是为了提效。\n这样才做得长久，心里就踏实多了。\n"
+        toc_script = "今天咱们过四件事，直接看结果。\n这套配置不是为了炫技，而是为了提效。\n本期内容干货满满，建议收藏转发。\n"
         res_w = lint_script(toc_script, profile_dir=warm, platform="bilibili")
         self.assertFalse(res_w["ok"])
         codes_w = {f["code"] for f in res_w["findings"]}
@@ -140,7 +151,7 @@ class TestScriptStyle(unittest.TestCase):
         t_ok = lint_title("我搭了一套全自动视频工作流！实测", profile_dir=warm, platform="bilibili")
         self.assertTrue(t_ok["ok"], t_ok)
 
-        t_bad = lint_title("免费开源！一条龙：选题·写稿·配音·剪辑去GitHub看", profile_dir=warm, platform="xiaohongshu")
+        t_bad = lint_title("震惊！建议立刻收藏：选题·写稿·配音·剪辑去GitHub看", profile_dir=warm, platform="xiaohongshu")
         self.assertFalse(t_bad["ok"])
         t_codes = {f["code"] for f in t_bad["findings"]}
         for exp in (

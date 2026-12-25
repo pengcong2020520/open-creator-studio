@@ -1,0 +1,27 @@
+{
+  "schema_version": "1.0",
+  "default_threshold": 90.0,
+  "default_max_rounds": 3,
+  "dimensions": [
+    {
+      "key": "voice_fit",
+      "weight_points": 40,
+      "description_template": "Voice fit and creator persona alignment (tone keywords: {tone_keywords})"
+    },
+    {
+      "key": "flow_breath",
+      "weight_points": 25,
+      "description_template": "Spoken cadence, sentence breathability, and natural transitions"
+    },
+    {
+      "key": "deai_sincerity",
+      "weight_points": 20,
+      "description_template": "Authenticity, zero AI clichés, and concrete examples"
+    },
+    {
+      "key": "logic_compliance",
+      "weight_points": 15,
+      "description_template": "Logical clarity and zero platform/opening compliance violations"
+    }
+  ]
+}

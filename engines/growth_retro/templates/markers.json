@@ -1,0 +1,29 @@
+{
+  "weak_cover_markers": [
+    "纯文字",
+    "白底文字",
+    "淡白",
+    "低反差",
+    "ppt",
+    "text_only",
+    "plain_white",
+    "low_contrast"
+  ],
+  "slow_hook_markers": [
+    "回顾",
+    "上期",
+    "之前我",
+    "片名卡",
+    "慢热",
+    "recap",
+    "previous",
+    "intro_card",
+    "title_card"
+  ],
+  "default_vertical_preferred_platforms": [
+    "douyin",
+    "tiktok",
+    "youtube_shorts",
+    "instagram_reels"
+  ]
+}
