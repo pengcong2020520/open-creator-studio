@@ -9,6 +9,8 @@ description: Cross-stage DNA-aligned independent QA reviewer for open-creator-st
 
 > 本 Skill 完全由宿主 Agent 原生驱动，零外部付费 API Key，引擎层采用纯 Python 标准库确定性门禁。
 
+本页的 `./engines/…` 命令从仓库根目录运行。安装后，在创作目录用 `"<技能安装目录>/ocs" qa_reviewer` 替换脚本路径，保留其余参数。先加 `--help` 验证入口。
+
 ## 什么时候调用
 - 在口播稿、音频、分镜/动效规划、数字人圆窗、封面与成片任一关键节点完成后，执行独立视角评审；
 - 更换了新的作者风格包或 `motion_fx_profile` / `narrative_logic` 后，检查下游产物是否真正按新 DNA 生效；

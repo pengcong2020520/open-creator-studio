@@ -197,6 +197,7 @@
     "notes_label": "Director Notes",
     "btn_copy": "Copy Prompt",
     "btn_copied": "Copied",
+    "btn_copy_manually": "Copy the prompt manually",
     "status_pending": "Pending",
     "status_fulfilled": "Fulfilled",
     "empty_state": "No asset gaps recorded in this shotlist.",

@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Run an Open Creator Studio engine while preserving the caller's working directory."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import sys
+
+
+def checkout() -> Path:
+    here = Path(__file__).resolve().parent
+    location = here / ".ocs-source.json"
+    if location.is_symlink():
+        raise ValueError("Linked launcher configuration")
+    if location.is_file():
+        relative = json.loads(location.read_text(encoding="utf-8"))["repository"]
+        root = (here / relative).resolve()
+    elif here.name == "scripts" and (here / "install_skills.py").is_file():
+        root = here.parent
+    else:
+        raise ValueError("Missing launcher configuration")
+    if not (root / "scripts" / "install_skills.sh").is_file():
+        raise ValueError("The source checkout moved or was removed")
+    return root
+
+
+def main() -> int:
+    root = checkout()
+    entries = {}
+    for skill in sorted((root / "skills").glob("creator-*")):
+        engine = skill.name.removeprefix("creator-").replace("-", "_")
+        scripts = list((root / "engines" / engine).glob("*.sh"))
+        if len(scripts) != 1 or not (skill / "SKILL.md").is_file():
+            raise ValueError(f"Invalid engine registration for {skill.name}")
+        entries[engine] = scripts[0]
+    if not entries:
+        raise ValueError("No installed engine entry points found")
+    if len(sys.argv) < 2 or sys.argv[1] in ("--help", "-h", "--list"):
+        print("Usage: ocs <engine> [arguments...]")
+        print("\n".join(entries))
+        return 0
+    engine = sys.argv[1].removeprefix("creator-").replace("-", "_")
+    if engine not in entries:
+        print("Unknown engine. Use ocs --list to see available engines.", file=sys.stderr)
+        return 2
+    script = str(entries[engine])
+    # Avoid importing a project-local src/ or engines/ package ahead of the selected checkout.
+    os.environ["PYTHONSAFEPATH"] = "1"
+    os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+    os.execv(script, [script, *sys.argv[2:]])
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise SystemExit(f"{exc}. Check the source checkout and rerun scripts/install_skills.sh.")

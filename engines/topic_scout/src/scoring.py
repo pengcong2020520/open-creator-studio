@@ -6,7 +6,11 @@ import datetime as dt
 import json
 import re
 from pathlib import Path
+from string import Formatter
 from typing import Any, Dict, List, Optional, Tuple
+
+from engines.platform_policy import URL_RE, platform_policy, sanitize_copy
+from engines.script_style.src.linter import check_title, load_profile_rules
 
 ENGINE_ROOT = Path(__file__).resolve().parents[1]
 SCORING_DEFAULTS_PATH = ENGINE_ROOT / "presets" / "scoring_defaults.json"
@@ -79,20 +83,8 @@ def _load_profile_context(profile_dir: Path) -> Dict[str, Any]:
     tr = ch.get("title_rules") if isinstance(ch.get("title_rules"), dict) else {}
     must_any = [str(k).strip() for k in (tr.get("must_include_any_keywords") or keywords[:3]) if str(k).strip()]
 
-    pcg = ch.get("platform_compliance_gates") if isinstance(ch.get("platform_compliance_gates"), dict) else {}
-    global_banned = [str(k).strip() for k in (pcg.get("global_banned_terms") or []) if str(k).strip()]
-    avoid_words = list(dict.fromkeys([str(k).strip() for k in (tr.get("avoid_words") or []) if str(k).strip()] + global_banned))
-
     tg = ch.get("title_grammar") if isinstance(ch.get("title_grammar"), dict) else {}
-    platform_max_chars: Dict[str, int] = {}
-    if isinstance(tg.get("platform_max_chars"), dict):
-        for k, v in tg["platform_max_chars"].items():
-            platform_max_chars[str(k).lower()] = int(v)
-    per_plat = pcg.get("per_platform") if isinstance(pcg.get("per_platform"), dict) else {}
-    for k, gate in per_plat.items():
-        if isinstance(gate, dict) and gate.get("max_title_chars") is not None and str(k).lower() not in platform_max_chars:
-            platform_max_chars[str(k).lower()] = int(gate["max_title_chars"])
-
+    title_rules = load_profile_rules(profile_dir)
     platform_templates: Dict[str, str] = {}
     if isinstance(tg.get("platform_templates"), dict):
         for k, v in tg["platform_templates"].items():
@@ -130,8 +122,7 @@ def _load_profile_context(profile_dir: Path) -> Dict[str, Any]:
         "gossip_penalty_terms": gossip_terms,
         "title_keywords": keywords,
         "must_include_any_keywords": must_any,
-        "avoid_words": avoid_words,
-        "platform_max_chars": platform_max_chars,
+        "title_rules": title_rules,
         "platform_templates": platform_templates,
         "platforms": platforms,
         "roadmap_text": roadmap_text,
@@ -240,20 +231,6 @@ def _load_candidates(path: Path) -> List[Dict[str, Any]]:
     raise ValueError(f"Unrecognized candidates format: {path}")
 
 
-def _sanitize_title_text(title: str, avoid_words: List[str]) -> str:
-    cleaned = title
-    for word in avoid_words:
-        if not word:
-            continue
-        if word.isascii():
-            cleaned = re.sub(re.escape(word), "", cleaned, flags=re.IGNORECASE)
-        else:
-            cleaned = cleaned.replace(word, "")
-    cleaned = re.sub(r"https?://\S+", "", cleaned)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip(" ，,：:-")
-    return cleaned or title.strip()
-
-
 def _ensure_keyword(title: str, must_any: List[str]) -> str:
     if not must_any:
         return title
@@ -263,20 +240,55 @@ def _ensure_keyword(title: str, must_any: List[str]) -> str:
     return f"{must_any[0]} · {title}"
 
 
-def _build_platform_titles(base_title: str, ctx: Dict[str, Any]) -> Dict[str, str]:
-    clean = _sanitize_title_text(base_title, ctx["avoid_words"])
-    with_kw = _ensure_keyword(clean, ctx["must_include_any_keywords"])
-    max_map = ctx["platform_max_chars"]
-    tpl_map = ctx["platform_templates"]
-    default_cap = int(ctx["scoring_params"].get("default_title_max_chars", 60))
+def _render_title(template: str, title: str) -> str:
+    """Only the title placeholder is part of the platform template contract."""
+    parts = []
+    inserted = False
+    for literal, field, spec, conversion in Formatter().parse(template):
+        parts.append(literal)
+        if field is not None:
+            if field != "title" or spec or conversion:
+                raise ValueError("Unsupported title placeholder")
+            parts.append(title)
+            inserted = True
+    if not inserted:
+        raise ValueError("Missing title placeholder")
+    return "".join(parts)
 
-    titles: Dict[str, str] = {}
+
+def _build_platform_titles(base_title: str, ctx: Dict[str, Any]) -> tuple[dict, dict]:
+    rules = ctx["title_rules"]
+    default_cap = int(ctx["scoring_params"].get("default_title_max_chars", 60))
+    titles, reviews = {}, {}
     for plat in ctx["platforms"]:
-        cap = int(max_map.get(plat, default_cap))
-        tpl = tpl_map.get(plat)
-        rendered = tpl.format(title=with_kw) if tpl else with_kw
-        titles[plat] = rendered[:cap]
-    return titles
+        gate = platform_policy(rules["channel_dna"], plat)
+        cap = gate["max_title_chars"] or default_cap
+        clean = sanitize_copy(URL_RE.sub("", base_title), gate)[0].strip(" ，,：:-")
+        if not any(ch.isalnum() for ch in clean):
+            reviews[plat] = {"status": "needs_rewrite", "codes": ["empty_after_sanitizing"]}
+            continue
+        # Only add whole, permitted keywords. A forbidden keyword must not reappear via the template.
+        keywords = [k for k in ctx["must_include_any_keywords"]
+                    if sanitize_copy(k, gate)[0] == k and len(k) + 3 < cap]
+        with_kw = _ensure_keyword(clean, keywords)
+        template = ctx["platform_templates"].get(plat, "{title}")
+        try:
+            rendered = _render_title(template, with_kw)
+        except ValueError:
+            reviews[plat] = {"status": "needs_rewrite", "codes": ["invalid_title_template"]}
+            continue
+        rendered = sanitize_copy(rendered, gate)[0].strip(" ，,：:-")[:cap].strip()
+        check = check_title(rendered, rules, plat)
+        findings = check["findings"]
+        if not check["ok"]:
+            review = {"status": "needs_rewrite", "codes": [f["code"] for f in findings]}
+            if all(f["severity"] != "P0" for f in findings):
+                review["draft"] = rendered
+            reviews[plat] = review
+            continue
+        titles[plat] = rendered
+        reviews[plat] = {"status": "ready", "codes": []}
+    return titles, reviews
 
 
 def _bigram_jaccard(a: str, b: str) -> float:
@@ -380,7 +392,7 @@ def score_candidates(
         )
         total_score = round(max(0.0, min(100.0, weighted_total)), 2)
 
-        title_ideas = _build_platform_titles(title, ctx)
+        title_ideas, title_review = _build_platform_titles(title, ctx)
         checklist = [
             str(tcopy.get("checklist_1_fmt", "Verify core workflow: {title}")).format(title=title[:36]),
             str(tcopy.get("checklist_2", "Record before/after metrics")),
@@ -405,6 +417,7 @@ def score_candidates(
             "viral_gene_hits": viral_gene_hits,
             "matched_keywords": matched_kws,
             "title_ideas": title_ideas,
+            "title_review": title_review,
             "creator_research_checklist": checklist,
             "source_notes": c.get("source_notes") or [],
             "next_skill_handoff": {
@@ -449,6 +462,9 @@ def score_candidates(
         ])
         for plat, tstr in item["title_ideas"].items():
             md_lines.append(f"  - `{plat}`: {tstr}")
+        for plat, review in item["title_review"].items():
+            if review["status"] != "ready":
+                md_lines.append(f"  - `{plat}` needs revision ({', '.join(review['codes'])})")
         md_lines.append("- **Pre-Recording Checklist**:")
         for ck in item["creator_research_checklist"]:
             md_lines.append(f"  - [ ] {ck}")
@@ -464,7 +480,9 @@ def score_candidates(
     return {"ok": True, "pool": pool, "markdown": md_text, "out_dir": str(out_dir) if out_dir else None}
 
 
-def lock_topic_brief(pool_path: Path, topic_id: str, out_path: Path) -> Dict[str, Any]:
+def lock_topic_brief(
+    pool_path: Path, topic_id: str, out_path: Path, profile_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
     pool = json.loads(pool_path.read_text(encoding="utf-8"))
     topics = pool.get("topics") or []
     selected = next((t for t in topics if t.get("topic_id") == topic_id), None)
@@ -472,6 +490,16 @@ def lock_topic_brief(pool_path: Path, topic_id: str, out_path: Path) -> Dict[str
         available = [t.get("topic_id") for t in topics]
         raise ValueError(f"Topic ID '{topic_id}' not found in {pool_path}. Available: {available}")
 
+    if profile_dir is not None:
+        ctx = _load_profile_context(profile_dir)
+        if pool.get("profile_id") != ctx["profile_id"]:
+            raise ValueError("Topic pool belongs to a different profile")
+        ideas, reviews = _build_platform_titles(selected["title"], ctx)
+        if ideas != selected.get("title_ideas") or reviews != selected.get("title_review"):
+            raise ValueError("Changed title drafts or profile. Score candidates again.")
+    reviews = selected.get("title_review") or {}
+    if reviews and not selected.get("title_ideas") and not any(r.get("draft") for r in reviews.values()):
+        raise ValueError("No usable title remains. Rewrite the candidate and score again.")
     brief = {
         "schema_version": "1.0",
         "locked_at": dt.date.today().isoformat(),

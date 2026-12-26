@@ -15,7 +15,7 @@ from .constants import (
     SLOW_HOOK_MARKERS,
     WEAK_COVER_MARKERS,
 )
-from .ingest import load_snapshot
+from .ingest import has_ctr_sample, load_snapshot, observed_metrics, promotion_rejected
 
 
 def classify_duration_bucket(duration_sec: float | int | None, thresholds: dict[str, float]) -> str:
@@ -35,16 +35,16 @@ def _safe_rate_pct(numerator: float | int | None, denominator: float | int | Non
     return round((float(numerator) / float(denominator)) * 100.0, 2)
 
 
+_ENGAGEMENT_WEIGHTS = {"likes": 1, "favorites": 1.5, "comments": 2, "shares": 2, "coins": 1}
+
+
 def _weighted_engagement_pct(metrics: dict[str, Any]) -> float | None:
     views = metrics.get("views")
     if views is None or views <= 0:
         return None
-    likes = float(metrics.get("likes") or 0)
-    favs = float(metrics.get("favorites") or 0)
-    comments = float(metrics.get("comments") or 0)
-    shares = float(metrics.get("shares") or 0)
-    coins = float(metrics.get("coins") or 0)
-    weighted = likes + coins + favs * 1.5 + comments * 2.0 + shares * 2.0
+    if any(metrics.get(key) is None for key in _ENGAGEMENT_WEIGHTS):
+        return None
+    weighted = sum(float(metrics[k]) * w for k, w in _ENGAGEMENT_WEIGHTS.items())
     return round((weighted / float(views)) * 100.0, 2)
 
 
@@ -101,14 +101,13 @@ def _compute_platform_medians(works: list[dict[str, Any]], thresholds: dict[str,
     for work in works:
         for rec in work.get("records", []):
             plat = rec["platform"]
-            m = rec.get("metrics") or {}
+            m = observed_metrics(rec)
             p_map = buckets.setdefault(plat, {"ctr": [], "views": [], "bounce_2s": [], "bounce_3s": []})
             views = m.get("views")
             if views is not None and views > 0:
                 p_map["views"].append(float(views))
             ctr = m.get("cover_ctr_pct")
-            imp = m.get("impressions")
-            if ctr is not None and ctr > 0 and (imp is None or imp >= thresholds["cover_ctr_min_impressions"]):
+            if has_ctr_sample(m, thresholds):
                 p_map["ctr"].append(float(ctr))
             if m.get("bounce_2s_pct") is not None:
                 p_map["bounce_2s"].append(float(m["bounce_2s_pct"]))
@@ -156,7 +155,7 @@ def diagnose_snapshot(
         for r in w.get("records", []):
             plat = r["platform"]
             bucket = classify_duration_bucket(r.get("duration_sec"), thresholds)
-            m = r.get("metrics") or {}
+            m = observed_metrics(r)
             plat_duration_stats.setdefault(plat, {}).setdefault(bucket, []).append(
                 {
                     "work_key": w["work_key"],
@@ -200,7 +199,7 @@ def diagnose_snapshot(
 
         for rec in work.get("records", []):
             plat = rec["platform"]
-            m = rec.get("metrics") or {}
+            m = observed_metrics(rec)
             promo = rec.get("promotion_audit") or {}
             title = rec.get("title") or title_canonical
             dur = rec.get("duration_sec")
@@ -252,27 +251,11 @@ def diagnose_snapshot(
 
             # Stage 2: Cover & CTR
             if ctr is not None:
-                if ctr == 0 and (imp is None or imp == 0):
+                if not has_ctr_sample(m, thresholds):
                     add_finding(
-                        "D_CTR_SAMPLE_MISSING",
-                        "P2",
-                        "cover_ctr",
-                        wk,
-                        plat,
-                        f"cover_ctr_pct=0, impressions={imp}, views={views}",
-                        "先补齐后台曝光分母，不把缺分母的 0% 点击率直接判定为封面问题",
-                        {"cover_ctr_pct": ctr, "impressions": imp},
-                    )
-                    rec_codes.append("D_CTR_SAMPLE_MISSING")
-                elif imp is not None and imp < thresholds["cover_ctr_min_impressions"]:
-                    add_finding(
-                        "D_CTR_SAMPLE_MISSING",
-                        "P2",
-                        "cover_ctr",
-                        wk,
-                        plat,
-                        f"cover_ctr_pct={ctr}%, impressions={imp} (<{int(thresholds['cover_ctr_min_impressions'])})",
-                        "当前曝光样本不足，待曝光累积后复测封面点击率",
+                        "D_CTR_SAMPLE_MISSING", "P2", "cover_ctr", wk, plat,
+                        f"cover_ctr_pct={ctr}%, impressions={imp}",
+                        "曝光分母缺失或样本不足，补录后再判断封面表现",
                         {"cover_ctr_pct": ctr, "impressions": imp},
                     )
                     rec_codes.append("D_CTR_SAMPLE_MISSING")
@@ -315,7 +298,7 @@ def diagnose_snapshot(
                                 {"cover_style": rec.get("cover_style"), "marker": weak_marker},
                             )
                             rec_codes.append("D_WEAK_THUMBNAIL_STYLE")
-                    elif ctr >= thresholds["winning_ctr_pct"] and (imp is None or imp >= thresholds["winning_ctr_min_impressions"]):
+                    elif ctr >= thresholds["winning_ctr_pct"] and has_ctr_sample(m, thresholds, winning=True):
                         winning_genes.append(
                             {
                                 "gene_type": "HIGH_CTR_COVER",
@@ -462,6 +445,16 @@ def diagnose_snapshot(
                 rec_codes.append("D_DURATION_VARIANT_MISMATCH")
 
             # Stage 5: Engagement & Promotion Compliance
+            missing_engagement = [key for key in _ENGAGEMENT_WEIGHTS if m.get(key) is None]
+            denominator_missing = (views is None or views <= 0) and len(missing_engagement) < len(_ENGAGEMENT_WEIGHTS)
+            if denominator_missing or ((views or 0) >= thresholds["winning_min_views"] and missing_engagement):
+                add_finding(
+                    "D_ENGAGEMENT_SAMPLE_MISSING", "P2", "engagement_compliance", wk, plat,
+                    f"views={views}, missing engagement counters: {', '.join(missing_engagement)}",
+                    "请补录本轮可用的互动计数。部分观测只计算有完整分子和分母的单项比率。",
+                    {"missing_fields": missing_engagement},
+                )
+                rec_codes.append("D_ENGAGEMENT_SAMPLE_MISSING")
             if eng_rate is not None and (views or 0) >= thresholds["winning_min_views"]:
                 if eng_rate < thresholds["engagement_weighted_min_pct"]:
                     add_finding(
@@ -489,7 +482,7 @@ def diagnose_snapshot(
                         }
                     )
 
-            if promo.get("eligible") is False or promo.get("reject_reason"):
+            if promotion_rejected(promo):
                 reason = promo.get("reject_reason") or "平台标注不可投放"
                 add_finding(
                     "D_PROMOTION_REJECTED",
@@ -504,7 +497,9 @@ def diagnose_snapshot(
                 rec_codes.append("D_PROMOTION_REJECTED")
 
             # Primary bottleneck summary for cross-platform matrix
-            if "D_PROMOTION_REJECTED" in rec_codes:
+            if rec.get("observed_in_capture") is False:
+                primary = "本轮未重采"
+            elif "D_PROMOTION_REJECTED" in rec_codes:
                 primary = "推广合规受限"
             elif "D_HIGH_EARLY_BOUNCE" in rec_codes:
                 primary = "前2-3s钩子偏弱"
@@ -516,7 +511,7 @@ def diagnose_snapshot(
                 primary = "冷启动/热词不足"
             elif "D_LOW_COMPLETION" in rec_codes:
                 primary = "中段留存/完播偏低"
-            elif "D_CTR_SAMPLE_MISSING" in rec_codes:
+            elif "D_CTR_SAMPLE_MISSING" in rec_codes or "D_ENGAGEMENT_SAMPLE_MISSING" in rec_codes:
                 primary = "样本/分母不足"
             elif "D_LOW_ENGAGEMENT" in rec_codes:
                 primary = "互动转化偏弱"
@@ -539,6 +534,7 @@ def diagnose_snapshot(
                     "like_rate_pct": like_rate,
                     "comment_rate_pct": comment_rate,
                     "weighted_engagement_pct": eng_rate,
+                    "missing_engagement_fields": missing_engagement,
                     "primary_bottleneck": primary,
                     "codes": rec_codes,
                 }

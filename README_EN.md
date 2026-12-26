@@ -14,78 +14,36 @@ An open-source, **creator-first Skill suite for self-evolving video workflows**â
 
 ![Architecture Overview](docs/assets/architecture_en.svg)
 
+## Start with a neutral profile
+
+With Python 3.11+ on macOS or Linux, run these commands from the checkout root. Use a new target directory to inspect the defaults before enabling optional style rules.
+
+```bash
+./scripts/ocs profile_coach init --target ./my-profile --preset blank-neutral
+./scripts/ocs profile_coach validate --profile ./my-profile
+./scripts/ocs video_editing theme-tokens --profile ./my-profile
+```
+
+Validation should return `ok: true` and `errors: []`. You can also start with `tech-warm-paper` or `geek-dark-minimal`. After installation, use the host's `ocs` launcher from any project. See [installation, verification and switching styles](./docs/usage.md).
+
 ## 10-Skill Directory
 
 | Module | Group | What It Does |
 | --- | --- | --- |
 | [Profile Coach](./skills/creator-profile-coach/SKILL.md) | Setup | Builds your style profile, extracts writing habits, packs shareable themes, and saves recurring chat edits with easy rollback. |
-| [Clone Mentor](./skills/creator-clone-mentor/SKILL.md) | Setup | Provides recording checklists and domain cue cards, checks audio health automatically, and prepares ready-to-run cloud training packs. |
+| [Clone Mentor](./skills/creator-clone-mentor/SKILL.md) | Setup | Provides recording checklists and domain cue cards, checks audio health automatically, and generates notebooks for compatible cloud training adapters. |
 | [Growth Retro](./skills/creator-growth-retro/SKILL.md) | Retro | Reads performance stats or screenshot notes you supply, pinpoints five-step funnel bottlenecks, and updates public style insights safely. |
 | [Topic Scout](./skills/creator-topic-scout/SKILL.md) | Production | Scores timely topic ideas against your channel history, penalizes repetition, and delivers clean title drafts with a clear brief. |
 | [Script Style](./skills/creator-script-style/SKILL.md) | Production | Recalls how you naturally phrase ideas, trims stiff phrasing and stage cues, and checks every draft before handing it off. |
 | [Voice Synthesis](./skills/creator-voice-tts/SKILL.md) | Production | Checks specialized names and pacing, repairs natural breath tails, and blends clips smoothly so narration sounds steady and human. |
 | [Video Director](./skills/creator-video-director/SKILL.md) | Production | Turns your script into a styled treatment and shot plan, validates five core rules, and exports an offline storyboard for review. |
-| [Digital Avatar](./skills/creator-digital-human/SKILL.md) | Production | Plans subtle, restrained avatar appearances, packages single-chunk renders, checks lip-sync quality, and prepares clean overlays. |
-| [Video Editing](./skills/creator-video-editing/SKILL.md) | Production | Coordinates motion graphics, concise captions, and thumbnail clarity, delivering matching scored and voice-only final masters. |
+| [Digital Avatar](./skills/creator-digital-human/SKILL.md) | Production | Plans subtle, restrained avatar appearances, packages segment inputs, verifies render and lip-sync evidence, and prepares overlays. |
+| [Video Editing](./skills/creator-video-editing/SKILL.md) | Production | Coordinates motion graphics, concise captions, and thumbnail clarity, with an optional second master without background music. |
 | [QA Reviewer](./skills/creator-qa-reviewer/SKILL.md) | QA | Generates an author-specific rubric, flags style drift and audio-visual defects across every stage, and caps automatic repair rounds. |
 
-<details>
-<summary>Developer reference: Skill IDs &amp; CLI entrypoints</summary>
+## Tests and release checks
 
-| Module | Skill ID | CLI Entrypoint |
-| --- | --- | --- |
-| Profile Coach | `creator-profile-coach` | `./engines/profile_coach/coach.sh` |
-| Clone Mentor | `creator-clone-mentor` | `./engines/clone_mentor/mentor.sh` |
-| Growth Retro | `creator-growth-retro` | `./engines/growth_retro/retro.sh` |
-| Topic Scout | `creator-topic-scout` | `./engines/topic_scout/scout.sh` |
-| Script Style | `creator-script-style` | `./engines/script_style/script.sh` |
-| Voice Synthesis | `creator-voice-tts` | `./engines/voice_tts/voice.sh` |
-| Video Director | `creator-video-director` | `./engines/video_director/director.sh` |
-| Digital Avatar | `creator-digital-human` | `./engines/digital_human/avatar.sh` |
-| Video Editing | `creator-video-editing` | `./engines/video_editing/edit.sh` |
-| QA Reviewer | `creator-qa-reviewer` | `./engines/qa_reviewer/review.sh` |
-
-</details>
-
-## Switch Community Style Packs in One Command
-
-Two anonymized public packs are included out of the box: `tech-warm-paper` (warm paper + warm orange + restrained avatar) and `geek-dark-minimal` (dark charcoal + tech blue + no avatar). Importing a public pack updates visual and editing preferences while keeping your local `private/` folder untouched:
-
-```bash
-# Initialize your creator profile
-./engines/profile_coach/coach.sh init --target ./my-profile --preset tech-warm-paper
-
-# Export and switch to geek-dark-minimal while preserving ./my-profile/private/
-./engines/profile_coach/coach.sh export-pack --profile community-profiles/geek-dark-minimal --out /tmp/geek-dark.zip
-./engines/profile_coach/coach.sh import-pack --pack /tmp/geek-dark.zip --target ./my-profile
-
-# Inspect the updated theme tokens and avatar policy
-./engines/video_editing/edit.sh theme-tokens --profile ./my-profile
-```
-
-## Quick Install into Host Agents
-
-```bash
-# List all 10 bundled skills
-./scripts/install_skills.sh --list
-
-# Symlink into your host Agent (claude | codex | antigravity | agents)
-./scripts/install_skills.sh --agent claude
-
-# Or preview installation to a custom directory
-./scripts/install_skills.sh --target /path/to/skills --dry-run
-```
-
-## Run Full Tests & Release Gate
-
-```bash
-./scripts/run_all_tests.sh
-```
-
-This runs:
-1. Privacy & zero-crawler gate: `python3 scripts/privacy_release_gate.py --root . --strict --json`
-2. All root unit and 10-Skill end-to-end integration tests
-3. All 10 individual engine test suites plus security checks (13 stages total)
+The [contributor guide](./CONTRIBUTING.md) covers the 15 stages in `./scripts/run_all_tests.sh`, including privacy and hardcoding checks, all 10 engines, end-to-end workflows, and validation and pack round trips for every community preset.
 
 ## Acknowledgments & References
 

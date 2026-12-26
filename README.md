@@ -14,78 +14,36 @@
 
 ![全链路架构全景图](docs/assets/architecture.svg)
 
+## 从一份中性档案开始
+
+在 macOS 或 Linux 上安装 Python 3.11+，从仓库根目录运行以下命令。使用新的目标目录，先查看未启用个性化策略时的默认效果。
+
+```bash
+./scripts/ocs profile_coach init --target ./my-profile --preset blank-neutral
+./scripts/ocs profile_coach validate --profile ./my-profile
+./scripts/ocs video_editing theme-tokens --profile ./my-profile
+```
+
+校验应返回 `ok: true` 和 `errors: []`。也可以从 `tech-warm-paper` 或 `geek-dark-minimal` 起步。安装到宿主后，使用安装目录下的 `ocs` 在创作项目里调用引擎。详见[安装、跨目录验证与风格切换](./docs/usage.md)。
+
 ## 10-Skill 速查表
 
 | 模块 | 分组 | 它能帮你做什么 |
 | --- | --- | --- |
 | [风&#8288;格&#8288;建&#8288;档](./skills/creator-profile-coach/SKILL.md) | 冷&#8288;启&#8288;动 | 帮你建立专属风格档案、提炼表达习惯并打包一键换肤；日常聊天的改稿偏好也会沉淀下来，支持随时回滚。 |
-| [克&#8288;隆&#8288;指&#8288;导](./skills/creator-clone-mentor/SKILL.md) | 冷&#8288;启&#8288;动 | 给出开拍检查单与行业专词提词卡，自动给录音做质量体检，并打包好可直接放到云端运行的训练文件。 |
+| [克&#8288;隆&#8288;指&#8288;导](./skills/creator-clone-mentor/SKILL.md) | 冷&#8288;启&#8288;动 | 给出开拍检查单与行业专词提词卡，自动给录音做质量体检，按配方生成需要训练适配器的云端 Notebook。 |
 | [数&#8288;据&#8288;复&#8288;盘](./skills/creator-growth-retro/SKILL.md) | 进&#8288;化&#8288;复&#8288;盘 | 直接读取你提供的后台数据或截图数值，分析五步漏斗瓶颈、提炼爆款规律，并安全回写更新公开风格配置。 |
 | [热&#8288;点&#8288;选&#8288;题](./skills/creator-topic-scout/SKILL.md) | 日&#8288;常&#8288;生&#8288;产 | 结合账号定位与历史表现给选题打分，自动避开重复题材，产出一眼看懂的标题草案与选题简报。 |
 | [风&#8288;格&#8288;写&#8288;稿](./skills/creator-script-style/SKILL.md) | 日&#8288;常&#8288;生&#8288;产 | 参考你过往的真实表达习惯起草口播稿，去掉生硬套话并清理拍摄提示，经过多轮审核达标后再交稿。 |
 | [声&#8288;音&#8288;合&#8288;成](./skills/creator-voice-tts/SKILL.md) | 日&#8288;常&#8288;生&#8288;产 | 提前校准专有词汇与语速节奏，修补句尾自然气口并平滑拼接音频，让配音听起来自然连贯、不生硬。 |
 | [分&#8288;镜&#8288;导&#8288;演](./skills/creator-video-director/SKILL.md) | 日&#8288;常&#8288;生&#8288;产 | 按你的视觉偏好生成整集策划案与逐镜编排，自动校验五项基本规范，并输出离线就能打开审看的分镜板。 |
-| [数&#8288;字&#8288;人&#8288;出&#8288;镜](./skills/creator-digital-human/SKILL.md) | 日&#8288;常&#8288;生&#8288;产 | 按克制比例规划出镜位置与时长，备好单段渲染打包文件，自动检查口型与画质细节并生成干净的叠加方案。 |
-| [自&#8288;动&#8288;剪&#8288;辑&#8288;动&#8288;效](./skills/creator-video-editing/SKILL.md) | 日&#8288;常&#8288;生&#8288;产 | 根据风格编排画面动效与包装，把控精简字幕和封面辨识度，最终同时输出带配乐与无配乐两版成片。 |
+| [数&#8288;字&#8288;人&#8288;出&#8288;镜](./skills/creator-digital-human/SKILL.md) | 日&#8288;常&#8288;生&#8288;产 | 按克制比例规划出镜位置与时长，按段打包素材，核验回传视频与口型测量，生成圆窗叠加方案。 |
+| [自&#8288;动&#8288;剪&#8288;辑&#8288;动&#8288;效](./skills/creator-video-editing/SKILL.md) | 日&#8288;常&#8288;生&#8288;产 | 根据风格编排画面动效与包装，把控精简字幕和封面辨识度，按档案选择是否同时交付无配乐版。 |
 | [独&#8288;立&#8288;质&#8288;检](./skills/creator-qa-reviewer/SKILL.md) | 全&#8288;程&#8288;质&#8288;检 | 按你的个人风格动态生成审核标尺，贯穿每个环节排查跑偏与音画问题，不达标时自动打回并控制返修次数。 |
 
-<details>
-<summary>展开查看：开发者目录与命令行入口速查</summary>
+## 测试与发布检查
 
-| 模块 | Skill 目录名 | CLI 入口 |
-| --- | --- | --- |
-| 风格建档 | `creator-profile-coach` | `./engines/profile_coach/coach.sh` |
-| 克隆指导 | `creator-clone-mentor` | `./engines/clone_mentor/mentor.sh` |
-| 数据复盘 | `creator-growth-retro` | `./engines/growth_retro/retro.sh` |
-| 热点选题 | `creator-topic-scout` | `./engines/topic_scout/scout.sh` |
-| 风格写稿 | `creator-script-style` | `./engines/script_style/script.sh` |
-| 声音合成 | `creator-voice-tts` | `./engines/voice_tts/voice.sh` |
-| 分镜导演 | `creator-video-director` | `./engines/video_director/director.sh` |
-| 数字人出镜 | `creator-digital-human` | `./engines/digital_human/avatar.sh` |
-| 自动剪辑动效 | `creator-video-editing` | `./engines/video_editing/edit.sh` |
-| 独立质检 | `creator-qa-reviewer` | `./engines/qa_reviewer/review.sh` |
-
-</details>
-
-## 1 条命令切换风格包
-
-仓库内置两套完全脱敏的社区公开风格包：`tech-warm-paper`（暖白纸感 + 暖橙 + 克制出镜）与 `geek-dark-minimal`（极客深炭 + 科技蓝 + 零出镜）。导入公开包即可一键切换视觉与剪辑偏好，同时完整保留本机 `private/` 原素材不覆盖：
-
-```bash
-# 初始化个人档案
-./engines/profile_coach/coach.sh init --target ./my-profile --preset tech-warm-paper
-
-# 导出极客深炭公开包并导入切换（保留 ./my-profile/private/ 不覆盖）
-./engines/profile_coach/coach.sh export-pack --profile community-profiles/geek-dark-minimal --out /tmp/geek-dark.zip
-./engines/profile_coach/coach.sh import-pack --pack /tmp/geek-dark.zip --target ./my-profile
-
-# 查看新风格生效后的设计 Token 与出镜策略
-./engines/video_editing/edit.sh theme-tokens --profile ./my-profile
-```
-
-## 快速安装到宿主 Agent
-
-```bash
-# 查看仓库内全部 10 个 Skill
-./scripts/install_skills.sh --list
-
-# 软链安装到指定宿主 Agent（支持 claude | codex | antigravity | agents）
-./scripts/install_skills.sh --agent claude
-
-# 或自定义目标目录并先做 dry-run 预览
-./scripts/install_skills.sh --target /path/to/skills --dry-run
-```
-
-## 一键运行测试与隐私门禁
-
-```bash
-./scripts/run_all_tests.sh
-```
-
-脚本会依次执行：
-1. 隐私与零爬虫门禁：`python3 scripts/privacy_release_gate.py --root . --strict --json`
-2. 根目录全量单元与 10-Skill 端到端闭环测试
-3. 全部 10 套引擎各自测试与安全检查（共 13 个阶段）
+[贡献指南](./CONTRIBUTING.md)说明了 `./scripts/run_all_tests.sh` 的 15 个阶段，涵盖隐私、反硬编码、10 套引擎、跨引擎流程，以及所有社区预设的校验和导出导入测试。
 
 ## 致谢与参考出处
 

@@ -18,8 +18,13 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Set up Node.js for offline copyboard behavior tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
       - name: Install ffmpeg for end-to-end FX pipeline tests
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
 
-      - name: Run strict privacy gate, all 9 engine test suites, and E2E pipeline
+      - name: Run 15 stages including all 10 engines and every community profile
         run: ./scripts/run_all_tests.sh

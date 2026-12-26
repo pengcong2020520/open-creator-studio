@@ -212,6 +212,7 @@
     "notes_label": "导演补充说明",
     "btn_copy": "一键复制",
     "btn_copied": "已复制",
+    "btn_copy_manually": "请手动复制提示词",
     "status_pending": "待采集",
     "status_fulfilled": "已到位",
     "empty_state": "当前分镜清单暂无待采集素材缺口。",

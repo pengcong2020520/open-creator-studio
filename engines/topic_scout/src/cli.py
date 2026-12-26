@@ -35,6 +35,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_sc.add_argument("--out-dir", default=None, help="Directory to write topic_pool.json and markdown report")
 
     p_br = sub.add_parser("brief", help="Lock selected topic_id into downstream topic_brief.json")
+    p_br.add_argument("--profile", help="Recheck title drafts against the current profile before locking")
     p_br.add_argument("--pool", required=True, help="Path to topic_pool.json")
     p_br.add_argument("--topic-id", required=True, help="Selected topic_id")
     p_br.add_argument("--out", required=True, help="Output topic_brief.json path")
@@ -70,7 +71,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
 
         if args.command == "brief":
-            res = lock_topic_brief(Path(args.pool), args.topic_id, Path(args.out))
+            res = lock_topic_brief(Path(args.pool), args.topic_id, Path(args.out),
+                                   profile_dir=Path(args.profile) if args.profile else None)
             _print_json({"ok": True, "brief_path": res["brief_path"], "topic_id": res["topic_id"]})
             return 0
 

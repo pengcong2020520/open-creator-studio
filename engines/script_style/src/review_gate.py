@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from engines.review_scores import parse_reviews
+
 ENGINE_ROOT = Path(__file__).resolve().parents[1]
 RUBRIC_PRESET_PATH = ENGINE_ROOT / "presets" / "review_rubric.json"
 
@@ -89,10 +91,6 @@ def evaluate_review_gate(
     max_rounds: Optional[int] = None,
     profile_dir: Optional[Path] = None,
 ) -> Dict[str, Any]:
-    reviews = scores_payload.get("reviews")
-    if not isinstance(reviews, list) or not reviews:
-        raise ValueError("scores JSON must contain a non-empty 'reviews' list.")
-
     preset = _load_rubric_preset()
     qa_pol = _load_qa_policy(profile_dir)
     eff_threshold = float(
@@ -106,23 +104,12 @@ def evaluate_review_gate(
         else qa_pol.get("review_max_rounds", preset.get("default_max_rounds", 3))
     )
 
-    round_num = int(scores_payload.get("round_num", 1))
-    totals: List[float] = []
-    total_p0 = 0
-    low_reviewers: List[Dict[str, Any]] = []
-    action_items: List[str] = []
-
-    for idx, rev in enumerate(reviews, start=1):
-        reviewer_id = str(rev.get("reviewer") or f"reviewer_{idx}")
-        score = float(rev.get("total_score", 0.0))
-        p0 = int(rev.get("p0_count", 0))
-        totals.append(score)
-        total_p0 += p0
-        if score < eff_threshold or p0 > 0:
-            low_reviewers.append({"reviewer": reviewer_id, "score": score, "p0_count": p0})
-            for issue in (rev.get("issues") or []):
-                action_items.append(f"[{reviewer_id}] {issue}")
-
+    parsed = parse_reviews(scores_payload, eff_threshold)
+    round_num = scores_payload.get("round_num", 1)
+    if type(round_num) is not int or round_num < 1 or eff_max_rounds < 1:
+        raise ValueError("Expected positive review round numbers")
+    totals, total_p0 = parsed.totals, parsed.total_p0
+    low_reviewers, action_items = parsed.low_reviewers, parsed.actions
     avg_score = round(sum(totals) / len(totals), 2)
     passed = (avg_score >= eff_threshold) and (all(s >= eff_threshold for s in totals)) and (total_p0 == 0)
     circuit_breaker = (not passed) and (round_num >= eff_max_rounds)
@@ -149,6 +136,6 @@ def evaluate_review_gate(
         "threshold": eff_threshold,
         "max_rounds": eff_max_rounds,
         "total_p0": total_p0,
-        "reviewer_count": len(reviews),
+        "reviewer_count": len(totals),
         "repair_ticket": ticket,
     }

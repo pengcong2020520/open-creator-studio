@@ -15,6 +15,7 @@ from engines.path_checks import protect_inputs
 from engines.profile_coach.src.transactions import locked_profile, profile_base
 
 from .constants import EVOLVE_POLICY
+from .receipts import read_receipts, receipt_key
 
 _HEADING_RE = re.compile(r"^\s*#{1,6}\s+.*$", re.MULTILINE)
 _DIRECTOR_TAG_RE = re.compile(r"【[^】]*】")
@@ -239,6 +240,11 @@ def generate_profile_patch(
     style_dna = _read_profile_json(profile_dir, "style_dna.json")
     compliance = _read_profile_json(profile_dir, "compliance_rules.json")
 
+    cap_id_str = str(diag.get("source_capture_id") or "").strip()
+    if not cap_id_str:
+        source = {k: diag.get(k) for k in ("findings", "winning_genes", "summary")}
+        cap_id_str = hashlib.sha256(json.dumps(source, sort_keys=True, allow_nan=False).encode()).hexdigest()
+    applied = read_receipts(profile_dir)
     changes: list[dict[str, Any]] = []
     seq = 1
 
@@ -254,20 +260,13 @@ def generate_profile_patch(
         risk_note: str | None = None,
     ) -> None:
         nonlocal seq
-        changes.append(
-            {
-                "id": f"C{seq:02d}",
-                "target_file": target_file,
-                "json_path": json_path,
-                "op": op,
-                "before": before,
-                "after": after,
-                "confidence": confidence,
-                "evidence": evidence,
-                "rationale": rationale,
-                "risk_note": risk_note,
-            }
-        )
+        candidate = {
+            "id": f"C{seq:02d}", "target_file": target_file, "json_path": json_path, "op": op,
+            "before": before, "after": after, "confidence": confidence, "evidence": evidence,
+            "rationale": rationale, "risk_note": risk_note,
+        }
+        if receipt_key(cap_id_str, candidate) not in applied:
+            changes.append(candidate)
         seq += 1
 
     # 1. Missing hot keywords -> channel_dna.json
@@ -364,11 +363,16 @@ def generate_profile_patch(
                 "低 CTR 封面须升级为高反差视觉主体并强制通过缩略图清晰度检查",
             )
 
-    # Detect repeated source_capture_id for full idempotency across re-runs of the same snapshot
-    cap_id_str = str(diag.get("source_capture_id") or "").strip()
+    # Preserve the legacy positive-capture guard until a per-rule receipt exists.
     existing_vg_top = dict(channel_dna.get("viral_genes") or {})
-    capture_ref = hashlib.sha256(cap_id_str.encode("utf-8")).hexdigest() if cap_id_str else "unknown"
-    already_applied_capture = bool(cap_id_str and existing_vg_top.get("last_capture_id") in (cap_id_str, capture_ref))
+    capture_ref = hashlib.sha256(cap_id_str.encode("utf-8")).hexdigest()
+
+    def applied_setting(target, field):
+        change = {"target_file": target, "json_path": field, "op": "set"}
+        return receipt_key(cap_id_str, change) in applied
+
+    legacy_applied = (existing_vg_top.get("last_capture_id") in (cap_id_str, capture_ref)
+                      and not applied_setting("channel_dna.json", "viral_genes"))
 
     # 4. High early bounce / slow hook -> edit_grammar.json + style_dna.json narrative_logic
     hook_findings = (grouped.get("D_HIGH_EARLY_BOUNCE") or []) + (grouped.get("D_SLOW_HOOK_PATTERN") or [])
@@ -402,7 +406,7 @@ def generate_profile_patch(
             cur_nl = dict(style_dna.get("narrative_logic") or {})
             cur_hook_style = cur_nl.get("hook_style")
             next_hook_style = hook_rotation[0] if cur_hook_style != hook_rotation[0] else hook_rotation[-1]
-            if isinstance(style_dna.get("narrative_logic"), dict) and not already_applied_capture:
+            if isinstance(style_dna.get("narrative_logic"), dict) and not legacy_applied:
                 add_change(
                     "style_dna.json",
                     "narrative_logic.hook_style",
@@ -442,7 +446,7 @@ def generate_profile_patch(
     static_trigger = float(EVOLVE_POLICY.get("static_hold_trigger_sec", 3.5))
     static_step = float(EVOLVE_POLICY.get("static_hold_step_sec", 1.0))
     static_floor = float(EVOLVE_POLICY.get("static_hold_floor_sec", 3.0))
-    if v1_mode and retention_findings and not already_applied_capture:
+    if v1_mode and retention_findings and not legacy_applied:
         cur_fx = _get_by_path(edit_grammar, "motion_fx_profile")
         if isinstance(cur_fx, dict):
             old_ratio = float(cur_fx.get("fx_density_ratio", 0.4))
@@ -490,7 +494,7 @@ def generate_profile_patch(
     if genes:
         if v1_mode:
             existing_vg = dict(channel_dna.get("viral_genes") or {})
-            if not already_applied_capture:
+            if not legacy_applied:
                 prev_gen = int(existing_vg.get("generation", 0))
                 next_gen = prev_gen + 1
 
@@ -508,7 +512,8 @@ def generate_profile_patch(
                 raw_fx_ratio = _get_by_path(edit_grammar, "motion_fx_profile.fx_density_ratio")
                 cur_fx_ratio = 0.4 if raw_fx_ratio is None else float(raw_fx_ratio)
                 fx_band_half = float(EVOLVE_POLICY.get("fx_density_band_half", 0.10))
-                target_fx = min(fx_cap, cur_fx_ratio + (fx_step if retention_findings else 0.0))
+                increase = retention_findings and not applied_setting("edit_grammar.json", "motion_fx_profile.fx_density_ratio")
+                target_fx = min(fx_cap, cur_fx_ratio + (fx_step if increase else 0.0))
                 fx_range = [round(max(0.05, target_fx - fx_band_half), 2), round(min(0.95, target_fx + fx_band_half), 2)]
                 opt_dur = list(existing_vg.get("optimal_duration_sec") or EVOLVE_POLICY.get("default_optimal_duration_sec") or [180, 420])
                 avatar_pol = edit_grammar.get("avatar_policy") if isinstance(edit_grammar.get("avatar_policy"), dict) else {}
@@ -673,7 +678,7 @@ def generate_profile_patch(
            if v1_mode else {}),
         "patch_id": patch_id,
         "generated_at": ts_iso,
-        "source_capture_id": diag.get("source_capture_id"),
+        "source_capture_id": cap_id_str,
         "requires_user_approval": True,
         "summary": summary_text,
         "changes": changes,

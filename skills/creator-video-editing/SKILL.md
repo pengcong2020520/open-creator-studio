@@ -7,6 +7,8 @@ description: profile 驱动的自动化视频剪辑总装规划 Skill：DNA 驱�
 
 本 Skill 读取 `creator-dna/v1` 中的 `public/brand_visual.json`、`public/edit_grammar.json` 与 `public/channel_dna.json`，通过 `engines/video_editing/edit.sh` 提供全套确定性剪辑前检、总装指令与交付清单生成能力（纯 Python 标准库，0 外部付费 API）。
 
+本页的 `./engines/…` 命令从仓库根目录运行。安装后，在创作目录用 `"<技能安装目录>/ocs" video_editing` 替换脚本路径，保留其余参数。先加 `--help` 验证入口。
+
 ## 可用子命令速查
 
 | 子命令 | 核心作用 |
