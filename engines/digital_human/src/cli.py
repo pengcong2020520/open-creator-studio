@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from typing import List, Optional
 
+from engines.path_checks import protect_inputs
 from .digital_human import (
     build_compose_overlay_command,
     pack_avatar_bundle,
@@ -61,6 +62,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_pk.add_argument("--master-nb-frames", type=int, default=None, help="Optional reference master frame count")
 
     p_ver = sub.add_parser("verify", help="Run 6 executable QA gates and emit repair_feedback.json")
+    p_ver.add_argument("--plan", required=True, help="Avatar plan for this segment")
+    p_ver.add_argument("--audio", required=True, help="Original segment WAV")
+    p_ver.add_argument("--video", required=True, help="Rendered segment video")
     p_ver.add_argument("--metrics", required=True, help="Input QA metrics JSON")
     p_ver.add_argument("--profile", default=None, help="Optional creator profile directory")
     p_ver.add_argument("--thresholds-json", default=None, help="Optional JSON file overriding QA thresholds")
@@ -82,7 +86,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_ov.add_argument("--profile", default=None, help="Optional creator profile directory")
     p_ov.add_argument("--src-w", type=int, default=None, help="Source avatar clip width for 1:1 square crop")
     p_ov.add_argument("--src-h", type=int, default=None, help="Source avatar clip height for 1:1 square crop")
-    p_ov.add_argument("--start-sec", type=float, default=0.0, help="Timeline start offset in seconds")
+    p_ov.add_argument("--start-sec", type=float, default=None, help="Timeline start offset in seconds")
     p_ov.add_argument("--dry-run", action="store_true", help="Emit command & filter graph without checking disk files")
 
     sub.add_parser("test", help="Run digital_human unit tests")
@@ -139,9 +143,12 @@ def main(argv: Optional[List[str]] = None) -> int:
                 max_rounds=args.max_rounds,
                 profile_dir=Path(args.profile) if args.profile else None,
                 thresholds=thr,
+                plan_path=Path(args.plan), audio_path=Path(args.audio), video_path=Path(args.video),
             )
             if args.out_feedback:
-                fp = Path(args.out_feedback).resolve()
+                fp = Path(args.out_feedback)
+                protect_inputs([fp], [Path(p) for p in (args.plan, args.audio, args.video, args.metrics, args.thresholds_json) if p],
+                               readonly_dirs=[Path(args.profile)] if args.profile else [])
                 fp.parent.mkdir(parents=True, exist_ok=True)
                 fp.write_text(json.dumps(res["repair_feedback"], ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             _print_json(res)

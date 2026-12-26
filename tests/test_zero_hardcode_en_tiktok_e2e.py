@@ -9,7 +9,7 @@ Verifies:
    sentence_break_pause_min_ms) report enforced=False, skipped=True instead of forcing defaults.
 4. SSOT priority: omitting CLI overrides (--lufs, --diameter-px, --max-ratio-drift) reads
    exact DNA values without silent fallback overwrites; pack_avatar_bundle preserves OUT_DRIVE
-   across Cells 1, 3, and 4.
+   through setup, rendering and verification.
 5. Permanent scripts/check_no_hardcoding.py passes with 0 violations on the repository and
    catches injected violations in temporary files.
 """
@@ -373,7 +373,7 @@ class TestZeroHardcodeEnTiktokE2E(unittest.TestCase):
             self.assertIn("fade=t=out", ov["filter_complex"])
             self.assertIn("d=0.4", ov["filter_complex"])
 
-            # pack_avatar_bundle must NOT overwrite OUT_DRIVE in Cell 3!
+            # The protected runner must preserve the configured Drive subdirectory.
             av_plan = plan_avatar(custom_prof, total_duration_sec=120.0, out_path=td / "av_plan.json")
             self.assertEqual(av_plan["avatar_mode"], "circle_only")
             self.assertGreaterEqual(len(av_plan["segments"]), 1)
@@ -386,8 +386,8 @@ class TestZeroHardcodeEnTiktokE2E(unittest.TestCase):
             nb = json.loads(Path(packed["notebook_path"]).read_text(encoding="utf-8"))
             code_cells = ["".join(c["source"]) for c in nb["cells"] if c["cell_type"] == "code"]
             self.assertIn("my_custom_drive_folder", code_cells[0])
-            self.assertNotIn('OUT_DRIVE = Path("/content/drive/MyDrive/ocs_dh_out")', code_cells[2])
-            self.assertIn("OUT_DRIVE", code_cells[2])
+            self.assertNotIn('OUT_DRIVE = Path("/content/drive/MyDrive/ocs_dh_out")', code_cells[0])
+            self.assertIn("OUT_DRIVE", code_cells[0])
 
     def test_ci_anti_hardcoding_gate_passes_repo_and_blocks_regression(self) -> None:
         rep = scan_repository(REPO_ROOT)

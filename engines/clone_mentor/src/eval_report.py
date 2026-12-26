@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -34,24 +35,47 @@ def load_eval_thresholds(override_path: Optional[Path] = None) -> Dict[str, Dict
 
 
 def _num_check(metric: str, value: Any, rule: str, predicate) -> Dict[str, Any]:
-    if value is None or isinstance(value, bool):
-        return {"metric": metric, "value": value, "rule": rule, "pass": False}
-    try:
-        num = float(value)
-    except (TypeError, ValueError):
-        return {"metric": metric, "value": value, "rule": rule, "pass": False}
-    return {"metric": metric, "value": value, "rule": rule, "pass": bool(predicate(num))}
+    valid = type(value) in (float, int) and math.isfinite(value)
+    if valid:
+        if metric == "tts.speaker_cosine":
+            valid = -1 <= value <= 1
+        elif metric == "tts.rate_ratio":
+            valid = value >= 1
+        elif metric == "dh.av_lag_frames":
+            valid = type(value) is int
+        elif metric == "dh.p0_defects":
+            valid = type(value) is int and value >= 0
+        else:
+            valid = value >= 0
+    return {"metric": metric, "value": value if valid else None, "rule": rule,
+            "pass": valid and bool(predicate(value)), "valid_measurement": valid}
 
 
 def build_eval_report(
     metrics: Dict[str, Any],
     thresholds: Optional[Dict[str, Dict[str, Any]]] = None,
+    mode: Optional[str] = None,
 ) -> Dict[str, Any]:
     cfg = thresholds or load_eval_thresholds()
     tts_t = cfg.get("tts") or {}
     dh_t = cfg.get("digital_human") or {}
     checks: List[Dict[str, Any]] = []
     missing_metrics: List[str] = []
+
+    if not isinstance(metrics, dict):
+        raise ValueError("Expected grouped evaluation measurements")
+    required = {"tts": ("tts",), "tts_qwen3": ("tts",), "avatar": ("digital_human",),
+                "dh_musetalk15": ("digital_human",), "digital_human": ("digital_human",),
+                "both": ("tts", "digital_human")}
+    requested = set()
+    for selected in (mode, metrics.get("mode")):
+        if selected is not None:
+            if not isinstance(selected, str) or selected not in required:
+                raise ValueError(f"Unsupported evaluation mode: {selected}")
+            requested.update(required[selected])
+    for name in ("tts", "digital_human"):
+        if (name in metrics or name in requested) and not isinstance(metrics.get(name), dict):
+            missing_metrics.append(name + " (expected metrics object)")
 
     tts = metrics.get("tts")
     if isinstance(tts, dict):
@@ -129,7 +153,7 @@ def render_eval_markdown(report: Dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def eval_report_from_file(input_json: Path, thresholds_json: Optional[Path] = None) -> Dict[str, Any]:
+def eval_report_from_file(input_json: Path, thresholds_json: Optional[Path] = None, mode: Optional[str] = None) -> Dict[str, Any]:
     data = json.loads(input_json.read_text(encoding="utf-8"))
     thresholds = load_eval_thresholds(thresholds_json)
-    return build_eval_report(data, thresholds=thresholds)
+    return build_eval_report(data, thresholds=thresholds, mode=mode)

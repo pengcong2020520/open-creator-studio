@@ -561,7 +561,7 @@ class TestCloneMentorEngine(unittest.TestCase):
             )
             self.assertTrue(meta["ok"])
             self.assertEqual(meta["nbformat"], "4.5")
-            self.assertEqual(meta["code_cells_ast_verified"], 5)
+            self.assertEqual(meta["code_cells_ast_verified"], 1)
 
             nb = json.loads(nb_path.read_text(encoding="utf-8"))
             all_code = ""
@@ -594,7 +594,7 @@ class TestCloneMentorEngine(unittest.TestCase):
                 '"allow_pingpong": False',
                 '"it720_pad_to_frames": 87',
                 '"mouth_lap_med_min": 6.4',
-                'float(stats["mouth_lap_med"]) < lap_min',
+                'measure(stats, "mouth_lap_med") < lap_min',
             ):
                 self.assertIn(required, all_code, f"Missing in notebook: {required}")
 

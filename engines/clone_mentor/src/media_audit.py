@@ -257,7 +257,9 @@ def _audit_tts_metrics(m: Dict[str, Any], thresholds: Optional[Dict[str, Any]] =
 def _audit_dh_metrics(m: Dict[str, Any], thresholds: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
     t = (thresholds or THRESHOLDS)["digital_human"]
     checks: List[Dict[str, Any]] = []
-    is_listen = bool(m.get("is_listening_clip", False))
+    is_listen = m.get("is_listening_clip", False)
+    if type(is_listen) is not bool:
+        raise ValueError("is_listening_clip must be boolean")
 
     if "bitrate_mbps" in m:
         v = float(m["bitrate_mbps"])
@@ -312,7 +314,9 @@ def _audit_dh_metrics(m: Dict[str, Any], thresholds: Optional[Dict[str, Any]] = 
         checks.append(_check_item("dh.single_face_rate", round(v, 4), f">= {req:.3f}", st, msg))
 
     if is_listen and "listen_mar_in_max" in m:
-        v = float(m["listen_mar_in_max"])
+        v = m["listen_mar_in_max"]
+        if type(v) not in (int, float) or not math.isfinite(v) or v < 0:
+            raise ValueError("listen_mar_in_max must be a finite, nonnegative measurement")
         st = "PASS" if v <= t["listen_mar_in_max"] else "FAIL"
         msg = f"静听片最大张口度 MAR {v:.3f} > 0.080：存在微张嘴或嘟嘴帧，请剔除张口区间或单独重录放松闭口静听画面。" if st == "FAIL" else None
         checks.append(_check_item("dh.listen_mar_in_max", round(v, 4), "<= 0.080", st, msg))
@@ -467,7 +471,9 @@ def audit_metrics(
     if isinstance(payload.get("digital_human"), dict):
         checks.extend(_audit_dh_metrics(payload["digital_human"], active_thresholds))
 
-    if not checks:
+    dh = payload.get("digital_human")
+    missing_listening = isinstance(dh, dict) and dh.get("is_listening_clip") and "listen_mar_in_max" not in dh
+    if not checks and not missing_listening:
         raise ValueError("No auditable metrics found. Expected 'tts' and/or 'digital_human' section.")
 
     fail_count = sum(1 for c in checks if c["status"] == "FAIL")
@@ -475,7 +481,7 @@ def audit_metrics(
     overall = "FAIL" if fail_count > 0 else ("WARN" if warn_count > 0 else "PASS")
     rework_actions = [c["rework_cn"] for c in checks if c.get("rework_cn")]
 
-    return {
+    result = {
         "ok": fail_count == 0,
         "verdict": overall,
         "summary": {
@@ -487,6 +493,12 @@ def audit_metrics(
         "checks": checks,
         "rework_actions_cn": rework_actions,
     }
+    if missing_listening:
+        result["unmeasured_checks"] = ["dh.listen_mar_in_max"]
+        result["rework_actions_cn"].append("静听素材缺少闭口测量值，请补测最大张口度。")
+        if result["ok"]:
+            result["verdict"] = "PARTIAL_LISTENING_AUDIT"
+    return result
 
 
 def audit_file(
@@ -503,6 +515,13 @@ def audit_file(
 
     if suf == ".json":
         payload = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError("Expected an object with grouped metrics")
+        dh = payload.get("digital_human")
+        if is_listening_clip:
+            if not isinstance(dh, dict):
+                raise ValueError("--listening requires digital_human metrics")
+            dh["is_listening_clip"] = True
         return audit_metrics(payload, thresholds=active_thresholds)
 
     if suf == ".wav" or mode == "wav":

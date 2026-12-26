@@ -26,6 +26,8 @@ from engines.digital_human.src.digital_human import (
     verify_avatar_outputs,
 )
 
+from tests.avatar_fixtures import make_inputs, measured_segment
+
 SCHEMA_PATH = REPO_ROOT / "engines" / "digital_human" / "schema" / "avatar_plan.schema.json"
 AVATAR_SH = REPO_ROOT / "engines" / "digital_human" / "avatar.sh"
 
@@ -136,8 +138,8 @@ class TestDigitalHuman(unittest.TestCase):
             res = pack_avatar_bundle(pf, td / "bundle_l4")
             nb = json.loads(Path(res["notebook_path"]).read_text(encoding="utf-8"))
             all_code = "\n".join("".join(c["source"]) for c in nb["cells"])
-            self.assertIn("NEED_IT720 = false", all_code)
-            self.assertIn("NEED_MT15 = true", all_code)
+            self.assertIn("'need_it720': False", all_code)
+            self.assertIn("'need_mt15': True", all_code)
 
     def test_pack_with_inputs_tar_drive_candidates_and_weight_rejection(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -146,6 +148,7 @@ class TestDigitalHuman(unittest.TestCase):
             plan_avatar(REPO_ROOT / "community-profiles" / "tech-warm-paper", 340.0, open_mode="circle_only", out_path=pf)
             in_dir = td / "inputs"
             in_dir.mkdir()
+            make_inputs(pf, in_dir)
             (in_dir / "note.txt").write_text("synthetic input", encoding="utf-8")
 
             res = pack_avatar_bundle(
@@ -208,7 +211,8 @@ class TestDigitalHuman(unittest.TestCase):
             }), encoding="utf-8")
             in_dir = td / "in_ok"
             in_dir.mkdir()
-            _write_test_wav(in_dir / "AV_01.wav", [(0.4, 0.35), (0.25, 0.002), (0.4, 0.35)], sr=16000)
+            make_inputs(ok_plan, in_dir)
+            _write_test_wav(in_dir / "audio" / "AV_01.wav", [(4.0, 0.35), (1, 0.002), (4.0, 0.35)], sr=16000)
             res = pack_avatar_bundle(ok_plan, td / "out_ok", inputs_dir=in_dir, master_nb_frames=250)
             self.assertTrue(res["ok"])
             self.assertGreater(res["audio_silence_gate_preflight"][0]["gated_frames"], 0)
@@ -217,7 +221,8 @@ class TestDigitalHuman(unittest.TestCase):
             # Loud room-tone WAV (> -35 dBFS) reports gated_frames == 0 with warning
             in_loud = td / "in_loud"
             in_loud.mkdir()
-            _write_test_wav(in_loud / "AV_01.wav", [(0.4, 0.35), (0.25, 0.08), (0.4, 0.35)], sr=16000)
+            make_inputs(ok_plan, in_loud)
+            _write_test_wav(in_loud / "audio" / "AV_01.wav", [(4.0, 0.35), (1, 0.08), (4.0, 0.35)], sr=16000)
             res_loud = pack_avatar_bundle(ok_plan, td / "out_loud", inputs_dir=in_loud, master_nb_frames=250)
             self.assertEqual(res_loud["audio_silence_gate_preflight"][0]["gated_frames"], 0)
             self.assertIsNotNone(res_loud["audio_silence_gate_preflight"][0]["warning"])
@@ -276,7 +281,7 @@ class TestDigitalHuman(unittest.TestCase):
             res = pack_avatar_bundle(plan_fp, td / "bundle")
             self.assertTrue(res["ok"])
             self.assertEqual(len(res["remote_scripts"]), 4)
-            self.assertEqual(res["code_cells_ast_verified"], 4)
+            self.assertEqual(res["code_cells_ast_verified"], 1)
             nb = json.loads(Path(res["notebook_path"]).read_text(encoding="utf-8"))
             all_code = ""
             for c in nb["cells"]:
@@ -294,17 +299,13 @@ class TestDigitalHuman(unittest.TestCase):
             self.assertIn("artifacts_sha256.json", all_code)
 
     def test_verify_six_gates_and_circuit_breaker(self) -> None:
-        good = verify_avatar_outputs({
-            "audio_sha256": "abc123",
-            "duration_delta_sec": 0.02,
-            "iod_ratio": 0.18,
-            "pause_mar_p95": 0.07,
-            "silence_leaks": 0,
-            "av_lag_frames": 0,
-            "fps": 25,
-            "height_px": 704,
-        })
-        self.assertTrue(good["ok"])
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            plan = folder / "plan.json"
+            plan_avatar(REPO_ROOT / "community-profiles" / "tech-warm-paper", 60, out_path=plan)
+            audio, video, metrics = measured_segment(plan, folder)
+            good = verify_avatar_outputs(metrics, plan_path=plan, audio_path=audio, video_path=video)
+            self.assertTrue(good["ok"], good)
 
         bad = verify_avatar_outputs({
             "audio_sha256": "",

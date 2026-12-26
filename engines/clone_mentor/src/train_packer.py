@@ -2,9 +2,14 @@
 from __future__ import annotations
 
 import ast
+import inspect
 import json
+import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+from engines.colab import protected_run
+from .training_contract import run_training_stage
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 
@@ -113,7 +118,41 @@ def build_training_notebook(
     work_dir = str(recipes_cfg.get("work_dir") or "/content/ocs_work")
 
     gp = gpu_profiles[gpu_profile]
+    for name in (drive_subdir, archive_name, tts_recipe.get("output_subdir", "tts_out"),
+                 av_recipe.get("output_subdir", "avatar_out")):
+        if not name or Path(name).is_absolute() or ".." in Path(name).parts:
+            raise ValueError("Use relative dataset and run subdirectories")
+    if norm_mode in {"tts", "both"}:
+        required = ("min_bandwidth_hz", "valley_silence_min_ms", "lr_talker", "lr_speaker_embedding",
+                    "epochs", "stop_epoch", "freeze_text_embedding", "freeze_text_projection", "tokenizer",
+                    "base_model", "tilt_span_db_max", "total_speech_sec_min")
+        missing = [k for k in required if k not in tts_recipe]
+        if missing:
+            raise ValueError(f"Missing TTS recipe fields: {missing}")
+        if (any(type(tts_recipe[k]) is not bool for k in ("freeze_text_embedding", "freeze_text_projection"))
+                or any(type(tts_recipe[k]) is not int for k in ("epochs", "stop_epoch"))
+                or not 1 <= tts_recipe["stop_epoch"] <= tts_recipe["epochs"]):
+            raise ValueError("Invalid TTS epoch or freeze settings")
 
+        for key in ("min_bandwidth_hz", "valley_silence_min_ms", "lr_talker", "lr_speaker_embedding",
+                    "tilt_span_db_max", "total_speech_sec_min"):
+            value = tts_recipe[key]
+            if type(value) not in (int, float) or not math.isfinite(value) or value < 0 or (key.startswith("lr_") and not value):
+                raise ValueError(f"Invalid TTS recipe setting: {key}")
+    if norm_mode in {"avatar", "both"}:
+        for key in ("polish_lr", "mouth_edge_grad_p2", "checkpoint_sync_every_steps", "engine"):
+            if key not in av_recipe:
+                raise ValueError(f"Missing avatar recipe field: {key}")
+        if type(av_recipe["checkpoint_sync_every_steps"]) is not int or av_recipe["checkpoint_sync_every_steps"] <= 0:
+            raise ValueError("Invalid checkpoint interval")
+        for key in ("phase1_lr", "polish_lr", "mouth_lap_med_min", "mouth_edge_grad_p2", "phase1_mouth_edge_grad"):
+            value = av_recipe.get(key, 1)
+            if type(value) not in (int, float) or not math.isfinite(value) or value < 0 or (key.endswith("_lr") and not value):
+                raise ValueError(f"Invalid avatar recipe setting: {key}")
+    if any(type(gp[k]) is not int or gp[k] <= 0 for k in ("micro_bs", "grad_accum", "eff_bs")) or (
+            gp["eff_bs"] != gp["micro_bs"] * gp["grad_accum"]):
+        raise ValueError("Invalid effective batch size for GPU profile")
+    json.dumps(recipe_obj, allow_nan=False)
     cells: List[Dict[str, Any]] = []
     cells.append(_md_cell(
         f"# Open Creator Studio · Drive 持久化训练 Notebook\n\n"
@@ -122,7 +161,7 @@ def build_training_notebook(
         f"`grad_accum={gp['grad_accum']}`, `chunked_vae={gp['chunked_vae']}`, "
         f"`allow_infinitetalk_720p={gp['allow_infinitetalk_720p']}`）\n"
         f"- **持久化原则**：所有中间权重与最终评估报告先写 `.tmp` 再 `os.replace` 原子落盘至 Google Drive，"
-        f"并在 `finally` 中核验 SHA-256、执行 `os.sync()` / `drive.flush_and_unmount()` / 自动释放 GPU。"
+        f"写后核验 SHA-256。无论成功或失败，均在 `finally` 中执行 `os.sync()` / `drive.flush_and_unmount()` / 按设置释放 GPU。"
     ))
 
     # Cell 1: Drive mount + safe tar extraction + PyTorch 2.6+ compat + real VRAM probe
@@ -132,7 +171,8 @@ import json
 import os
 import shutil
 import tarfile
-import time
+import math
+import uuid
 from pathlib import Path, PurePosixPath
 from google.colab import drive
 
@@ -158,17 +198,26 @@ CHUNKED_VAE = {_py_lit(gp['chunked_vae'])}
 USE_GRAD_CKPT = {_py_lit(gp['use_grad_ckpt'])}
 ALLOW_INFINITETALK_720P = {_py_lit(gp['allow_infinitetalk_720p'])}
 SILENT_RATIO = {_py_lit(silent_ratio)}
-AUTO_UNASSIGN_AFTER_DONE = {_py_lit(bool(auto_unassign_after_done))}
-
 drive.mount("/content/drive")
 
-DRIVE_RUN_DIR = Path({_py_lit(mount_root)}) / {_py_lit(drive_subdir)}
-DRIVE_RUN_DIR.mkdir(parents=True, exist_ok=True)
-ARCHIVE_PATH = DRIVE_RUN_DIR / {_py_lit(archive_name)}
+INPUT_ROOT = Path({_py_lit(mount_root)}) / {_py_lit(drive_subdir)}
+ARCHIVE_PATH = INPUT_ROOT / {_py_lit(archive_name)}
 EXPECTED_SHA256 = {_py_lit(expected_sha256)}
-WORK_DIR = Path({_py_lit(work_dir)})
+RUN_ID = uuid.uuid4().hex
+DRIVE_RUN_DIR = INPUT_ROOT / "runs" / RUN_ID
+WORK_DIR = Path({_py_lit(work_dir)}) / RUN_ID
 DATASET_DIR = WORK_DIR / "dataset"
 REGISTRY_PATH = DRIVE_RUN_DIR / "artifacts_sha256.json"
+DRIVE_RUN_DIR.mkdir(parents=True, exist_ok=False)
+WORK_DIR.mkdir(parents=True, exist_ok=False)
+
+{inspect.getsource(run_training_stage)}
+
+def measure(stats, key, minimum=0):
+    v = stats.get(key)
+    if type(v) not in (int, float) or not math.isfinite(v) or v < minimum:
+        raise ValueError(f"Invalid training measurement: {{key}}")
+    return v
 
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
@@ -184,12 +233,17 @@ def atomic_write_json(target: Path, payload: dict) -> str:
     os.replace(tmp, target)
     return sha256_file(target)
 
-def atomic_copy_to_drive(src: Path, dst: Path) -> str:
+def atomic_copy_to_drive(src: Path, dst: Path, receipt: dict) -> str:
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_suffix(dst.suffix + ".tmp")
     shutil.copy2(src, tmp)
+    expected = receipt["checkpoint_sha256"]
+    if sha256_file(tmp) != expected:
+        raise RuntimeError("Drive copy differs from the training receipt")
     os.replace(tmp, dst)
-    return sha256_file(dst)
+    if sha256_file(dst) != expected:
+        raise RuntimeError("Published checkpoint differs from the training receipt")
+    return expected
 
 def register_artifact(name: str, path: Path) -> None:
     registry = {{}}
@@ -203,9 +257,7 @@ def register_artifact(name: str, path: Path) -> None:
     atomic_write_json(REGISTRY_PATH, registry)
 
 def safe_extract_tar(archive: Path, dest: Path) -> int:
-    if dest.exists():
-        shutil.rmtree(dest)
-    dest.mkdir(parents=True, exist_ok=True)
+    dest.mkdir(parents=True, exist_ok=False)
     dest_resolved = dest.resolve()
     extracted = 0
     with tarfile.open(archive, "r:*") as tf:
@@ -213,14 +265,19 @@ def safe_extract_tar(archive: Path, dest: Path) -> int:
             mp = PurePosixPath(member.name)
             if mp.is_absolute() or ".." in mp.parts:
                 raise ValueError(f"Unsafe tar member path blocked: {{member.name}}")
-            if member.issym() or member.islnk():
+            if not member.isfile() and not member.isdir():
                 raise ValueError(f"Symlink/hardlink tar member blocked: {{member.name}}")
             out_path = (dest_resolved / member.name).resolve()
             if out_path != dest_resolved and dest_resolved not in out_path.parents:
                 raise ValueError(f"Tar path escape blocked: {{member.name}}")
         for member in tf.getmembers():
-            tf.extract(member, path=dest_resolved)
-            if member.isfile():
+            target = dest_resolved / member.name
+            if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with tf.extractfile(member) as src, target.open("xb") as dst:
+                    shutil.copyfileobj(src, dst)
                 extracted += 1
     return extracted
 
@@ -324,11 +381,15 @@ print(json.dumps({{
 TTS_CONFIG = {_py_lit(tts_cfg_payload)}
 
 def assert_tts_gate(stats: dict) -> None:
-    if float(stats["tilt_span_db"]) > TTS_CONFIG["tilt_span_db_max"]:
+    if measure(stats, "tilt_span_db") > TTS_CONFIG["tilt_span_db_max"]:
         raise ValueError(f"TTS gate blocked: tilt_span_db={{stats['tilt_span_db']}} > {{TTS_CONFIG['tilt_span_db_max']}}")
-    if float(stats["total_speech_sec"]) < TTS_CONFIG["total_speech_sec_min"]:
+    if measure(stats, "total_speech_sec") < TTS_CONFIG["total_speech_sec_min"]:
         raise ValueError(f"TTS gate blocked: total_speech_sec={{stats['total_speech_sec']}} < {{TTS_CONFIG['total_speech_sec_min']}}")
-    if not bool(stats.get("single_mic_session", False)):
+    if measure(stats, "bandwidth_hz") < TTS_CONFIG["min_bandwidth_hz"]:
+        raise ValueError("TTS gate blocked: bandwidth_hz below recipe minimum")
+    if measure(stats, "valley_silence_ms") < TTS_CONFIG["valley_silence_min_ms"]:
+        raise ValueError("TTS gate blocked: valley_silence_ms below recipe minimum")
+    if stats.get("single_mic_session") is not True:
         raise ValueError("TTS gate blocked: single_mic_session must be True")
 
 TTS_WORK_OUT = WORK_DIR / "tts_out"
@@ -336,11 +397,7 @@ TTS_DRIVE_OUT = DRIVE_RUN_DIR / str(TTS_CONFIG.get("output_subdir") or "tts_out"
 TTS_WORK_OUT.mkdir(parents=True, exist_ok=True)
 TTS_DRIVE_OUT.mkdir(parents=True, exist_ok=True)
 
-tts_stats_candidates = [DATASET_DIR / "tts_manifest_stats.json", DRIVE_RUN_DIR / "tts_manifest_stats.json"]
-tts_stats_path = next((p for p in tts_stats_candidates if p.exists()), None)
-if tts_stats_path is None:
-    raise FileNotFoundError("Missing tts_manifest_stats.json in dataset archive or Drive run dir.")
-
+tts_stats_path = DATASET_DIR / "tts_manifest_stats.json"
 tts_stats = json.loads(tts_stats_path.read_text(encoding="utf-8"))
 assert_tts_gate(tts_stats)
 
@@ -363,21 +420,24 @@ tts_cmd = [
     "--grad_accum", str(GRAD_ACCUM),
     "--lr", str(TTS_CONFIG["lr_talker"]),
     "--num_epochs", str(TTS_CONFIG["epochs"]),
+    "--tokenizer", str(TTS_CONFIG["tokenizer"]),
+    "--lr_speaker_embedding", str(TTS_CONFIG["lr_speaker_embedding"]),
+    "--stop_epoch", str(TTS_CONFIG["stop_epoch"]),
+    "--freeze_text_embedding", str(int(TTS_CONFIG["freeze_text_embedding"])),
+    "--freeze_text_projection", str(int(TTS_CONFIG["freeze_text_projection"])),
+    "--use_grad_ckpt", str(int(USE_GRAD_CKPT)),
 ]
-subprocess.run(tts_cmd, check=True)
-
-tts_ckpt_candidates = sorted(TTS_WORK_OUT.glob("*.safetensors")) + sorted(TTS_WORK_OUT.glob("*.pth"))
-if not tts_ckpt_candidates:
-    raise FileNotFoundError(f"No TTS checkpoint emitted in {{TTS_WORK_OUT}}")
-
-tts_ckpt_drive = TTS_DRIVE_OUT / tts_ckpt_candidates[-1].name
-atomic_copy_to_drive(tts_ckpt_candidates[-1], tts_ckpt_drive)
+tts_ckpt, tts_receipt = run_training_stage(tts_cmd, "tts", TTS_WORK_OUT, RUN_ID, ACTUAL_SHA, TTS_CONFIG)
+tts_ckpt_drive = TTS_DRIVE_OUT / tts_ckpt.name
+atomic_copy_to_drive(tts_ckpt, tts_ckpt_drive, tts_receipt)
 register_artifact("tts_checkpoint", tts_ckpt_drive)
 
 tts_eval_summary = {{
     "status": "completed",
     "base_model": TTS_CONFIG["base_model"],
     "manifest_stats": tts_stats,
+    "receipt": tts_receipt,
+    "effective_recipe": TTS_CONFIG,
     "checkpoint_file": tts_ckpt_drive.name,
     "checkpoint_sha256": sha256_file(tts_ckpt_drive),
     "micro_bs": MICRO_BS,
@@ -406,14 +466,14 @@ def allocate_silent_quotas(eff_bs: int, micro_bs: int, ratio: float):
     return [base + (1 if i < rem else 0) for i in range(steps)]
 
 def assert_avatar_gate(stats: dict) -> None:
-    if float(stats["silent_closed_ratio"]) < DH_CONFIG["silent_ratio"]:
+    if not DH_CONFIG["silent_ratio"] <= measure(stats, "silent_closed_ratio") <= 1:
         raise ValueError(
             f"Avatar gate blocked: silent_closed_ratio={{stats['silent_closed_ratio']}} < {{DH_CONFIG['silent_ratio']}}"
         )
-    if abs(int(stats["av_lag_frames"])) > 1:
+    if type(stats.get("av_lag_frames")) is not int or abs(stats["av_lag_frames"]) > 1:
         raise ValueError(f"Avatar gate blocked: av_lag_frames={{stats['av_lag_frames']}} (must be <= 1, target 0)")
     lap_min = float(DH_CONFIG.get("mouth_lap_med_min", 6.4))
-    if float(stats["mouth_lap_med"]) < lap_min:
+    if measure(stats, "mouth_lap_med") < lap_min:
         raise ValueError(f"Avatar gate blocked: mouth_lap_med={{stats['mouth_lap_med']}} < {{lap_min}}")
 
 DH_WORK_OUT = WORK_DIR / "avatar_out"
@@ -421,11 +481,7 @@ DH_DRIVE_OUT = DRIVE_RUN_DIR / str(DH_CONFIG.get("output_subdir") or "avatar_out
 DH_WORK_OUT.mkdir(parents=True, exist_ok=True)
 DH_DRIVE_OUT.mkdir(parents=True, exist_ok=True)
 
-av_stats_candidates = [DATASET_DIR / "avatar_manifest_stats.json", DRIVE_RUN_DIR / "avatar_manifest_stats.json"]
-av_stats_path = next((p for p in av_stats_candidates if p.exists()), None)
-if av_stats_path is None:
-    raise FileNotFoundError("Missing avatar_manifest_stats.json in dataset archive or Drive run dir.")
-
+av_stats_path = DATASET_DIR / "avatar_manifest_stats.json"
 av_stats = json.loads(av_stats_path.read_text(encoding="utf-8"))
 assert_avatar_gate(av_stats)
 
@@ -436,7 +492,8 @@ train_script = DATASET_DIR / str(DH_CONFIG.get("train_script") or "scripts/train
 if not train_script.exists():
     raise FileNotFoundError(f"Missing avatar training script inside dataset archive: {{train_script}}")
 
-def run_avatar_phase(phase_name: str, lr: float, mouth_edge_grad: float) -> Path:
+stage_receipts = []
+def run_avatar_phase(phase_name: str, lr: float, mouth_edge_grad: float, initial=None) -> Path:
     phase_out = DH_WORK_OUT / phase_name
     phase_out.mkdir(parents=True, exist_ok=True)
     cmd = [
@@ -448,15 +505,14 @@ def run_avatar_phase(phase_name: str, lr: float, mouth_edge_grad: float) -> Path
         "--micro_bs", str(MICRO_BS),
         "--grad_accum", str(GRAD_ACCUM),
         "--chunked_vae", str(int(CHUNKED_VAE)),
+        "--use_grad_ckpt", str(int(USE_GRAD_CKPT)),
         "--silent_quotas", json.dumps(silent_quotas),
         "--lr", str(lr),
         "--mouth_edge_grad", str(mouth_edge_grad),
         "--sync_every_steps", str(DH_CONFIG["checkpoint_sync_every_steps"]),
     ]
-    subprocess.run(cmd, check=True)
-    ckpt = phase_out / "unet_avatar_fp16.pth"
-    if not ckpt.exists():
-        raise FileNotFoundError(f"Expected checkpoint missing after {{phase_name}}: {{ckpt}}")
+    ckpt, receipt = run_training_stage(cmd, phase_name, phase_out, RUN_ID, ACTUAL_SHA, DH_CONFIG, initial)
+    stage_receipts.append(receipt)
     return ckpt
 
 p1_ckpt = run_avatar_phase(
@@ -464,15 +520,18 @@ p1_ckpt = run_avatar_phase(
     lr=float(DH_CONFIG.get("phase1_lr", 2e-5)),
     mouth_edge_grad=float(DH_CONFIG.get("phase1_mouth_edge_grad", 0.5)),
 )
-atomic_copy_to_drive(p1_ckpt, DH_DRIVE_OUT / "unet_avatar_phase1_fp16.pth")
+p1_drive = DH_DRIVE_OUT / "unet_avatar_phase1_fp16.pth"
+atomic_copy_to_drive(p1_ckpt, p1_drive, stage_receipts[0])
+register_artifact("avatar_phase1", p1_drive)
 
 p2_ckpt = run_avatar_phase(
     "phase2_polish",
     lr=float(DH_CONFIG["polish_lr"]),
     mouth_edge_grad=float(DH_CONFIG["mouth_edge_grad_p2"]),
+    initial=p1_ckpt,
 )
 final_ckpt_drive = DH_DRIVE_OUT / "unet_avatar_fp16.pth"
-atomic_copy_to_drive(p2_ckpt, final_ckpt_drive)
+atomic_copy_to_drive(p2_ckpt, final_ckpt_drive, stage_receipts[1])
 register_artifact("avatar_unet_fp16", final_ckpt_drive)
 
 eval_script = DATASET_DIR / str(DH_CONFIG.get("eval_script") or "scripts/eval_musetalk15_holdout.py")
@@ -487,6 +546,11 @@ if eval_script.exists():
         "--silence_gate_dbfs", str(DH_CONFIG["whisper_silence_gate_dbfs"]),
         "--audio_shift_frames", str(DH_CONFIG["audio_shift_frames"]),
         "--allow_pingpong", str(int(bool(DH_CONFIG.get("allow_pingpong", False)))),
+        "--min_silence_run_frames", str(DH_CONFIG["min_silence_run_frames"]),
+        "--edge_enter_weight", str(DH_CONFIG["edge_enter_weight"]),
+        "--edge_exit_weight", str(DH_CONFIG["edge_exit_weight"]),
+        "--circle_diameter_px", str(DH_CONFIG["golden_circle_diameter_px"]),
+        "--iod_ratio_range", json.dumps(DH_CONFIG["golden_iod_ratio_range"]),
         "--out_json", str(eval_out),
     ], check=True)
     holdout_metrics = json.loads(eval_out.read_text(encoding="utf-8"))
@@ -500,6 +564,7 @@ if ALLOW_INFINITETALK_720P:
             sys.executable, str(it_script),
             "--dataset_dir", str(DATASET_DIR),
             "--pad_to_frames", str(DH_CONFIG["it720_pad_to_frames"]),
+            "--chunk_threshold_frames", str(DH_CONFIG["it720_chunk_threshold_frames"]),
             "--max_sec", str(DH_CONFIG["it720_opening_max_sec"]),
             "--out_json", str(it_out),
         ], check=True)
@@ -511,6 +576,8 @@ avatar_eval_report = {{
     "status": "completed",
     "engine": DH_CONFIG["engine"],
     "manifest_stats": av_stats,
+    "stage_receipts": stage_receipts,
+    "effective_recipe": DH_CONFIG,
     "silent_quotas": silent_quotas,
     "inference_contract": {{
         "ref_strategy": DH_CONFIG["inference_ref_strategy"],
@@ -529,42 +596,28 @@ register_artifact("avatar_eval_report", avatar_eval_path)
 print(json.dumps(avatar_eval_report, ensure_ascii=False))
 """))
 
-    # Cell 5: try...finally artifact integrity verification, sync, unmount, and auto-release
-    cells.append(_code_cell("""
-# Final Cell: Verify all Drive artifacts & SHA-256, then flush, unmount, and auto-unassign.
-import json
-import os
-import time
-
-try:
-    if REGISTRY_PATH.exists():
-        reg = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
-        verified = {}
-        for name, meta in reg.items():
-            p = Path(meta["path"])
-            if not p.exists():
-                raise FileNotFoundError(f"Registered artifact missing on Drive: {name} -> {p}")
-            sz = p.stat().st_size
-            if sz <= 0 or sz != int(meta["bytes"]):
-                raise ValueError(f"Artifact size mismatch for {name}: got {sz}, expected {meta['bytes']}")
-            digest = sha256_file(p)
-            if digest != meta["sha256"]:
-                raise ValueError(f"Artifact SHA-256 mismatch for {name}: got {digest}, expected {meta['sha256']}")
-            verified[name] = {"bytes": sz, "sha256": digest, "verified": True}
-        print(json.dumps({"status": "artifacts_verified", "artifacts": verified}, ensure_ascii=False))
-    else:
-        print(json.dumps({"status": "no_artifacts_registered"}, ensure_ascii=False))
-finally:
-    os.sync()
-    time.sleep(15)
-    drive.flush_and_unmount()
-    if AUTO_UNASSIGN_AFTER_DONE:
-        try:
-            from google.colab import runtime
-            runtime.unassign()
-        except Exception as exc:
-            print(f"Manual runtime disconnect needed: {exc}")
-"""))
+    # Use one invocation. A failure in any stage still reaches independent cleanup handlers.
+    verify = """
+registry = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
+required = set()
+if MODE in ("tts", "both"):
+    required.update(("tts_checkpoint", "tts_eval_summary"))
+if MODE in ("avatar", "both"):
+    required.update(("avatar_phase1", "avatar_unet_fp16", "avatar_eval_report"))
+if not required.issubset(registry):
+    raise RuntimeError("Missing artifacts in this run")
+for name, item in registry.items():
+    path = Path(item["path"])
+    if (not path.resolve().is_relative_to(DRIVE_RUN_DIR.resolve()) or path.is_symlink() or not path.is_file()
+            or item["bytes"] <= 0 or item["bytes"] != path.stat().st_size or sha256_file(path) != item["sha256"]):
+        raise RuntimeError(f"Unverified Drive artifact: {name}")
+print(json.dumps({"status": "artifacts_verified", "run_id": RUN_ID, "registry": str(REGISTRY_PATH)}))
+"""
+    stages = ["".join(cell["source"]) for cell in cells if cell["cell_type"] == "code"]
+    runner = protected_run([*stages, verify], auto_unassign=bool(auto_unassign_after_done))
+    cells = [cells[0], _code_cell(runner)]
+    cells[0]["id"] = "training-guide"
+    cells[1]["id"] = "run-training"
 
     nb = {
         "nbformat": 4,
