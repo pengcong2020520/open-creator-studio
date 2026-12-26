@@ -34,6 +34,9 @@ description: Cross-stage DNA-aligned independent QA reviewer for open-creator-st
 ./engines/qa_reviewer/review.sh audit-dna \
   --profile /path/to/creator-profile \
   --shotlist work/shotlist.json \
+  --asset-manifest work/assets.json \
+  --delivery-manifest work/delivery_manifest.json \
+  --evidence-bundle work/evidence.json \
   --fx-plan work/fx_plan.json \
   --avatar-plan work/avatar_plan.json \
   --subtitle-qa work/subtitle_qa.json \
@@ -67,7 +70,8 @@ description: Cross-stage DNA-aligned independent QA reviewer for open-creator-st
 ```
 （`--min-score` 与 `--max-rounds` 省略时自动读取创作者 DNA `qa_and_delivery_policy`，参考示例值 `90.0` / `3` 仅作缺省参考。）
 - 只要存在任何 `P0` 项（含评审 `p0_count > 0`、`p0_issues` 或 `--dna-audit` 产出的 `P0` 阻断项），无论评分多高均强制输出 `REJECT`（`p0_veto: true`）；
-- `total_p0 == 0` 且均分与单评委均 `>= min_score` → `PASS`；
+- 只有无 P0、均分和每位评审达标、已提交审核通过且满足档案要求，才会返回 `PASS`。双评要求两个不同的 `reviewer`，四维实证要求完整的 `code_diff`、`gates_report`、`skill_tests` 和 `invocation_trace`。
+- 结构化 `invocation_trace` 核查 `required_stages`、`bypassed` 和 `profile_dna_loaded`。顶层或轨迹中的 `script_audit.cross_family_verified: false` 给出非 P0 警告。旧版非空文本轨迹继续可用。禁用双版后，额外的无配乐交付会产生 `E_UNWANTED_NOMUSIC_EXPORT`。详见[素材与评审契约](../../spec/creator-dna-v1/SPEC.md#素材与评审契约)。
 - `total_p0 == 0` 且未达标且 `round < max_rounds` → 生成结构化 `repair_ticket` 定点返修单（`REPAIR_REQUIRED`）；
 - `total_p0 == 0` 且 `round >= max_rounds` 仍未通过 → 自动熔断并输出 `ESCALATE_TO_OWNER`，交创作者拍板。
 

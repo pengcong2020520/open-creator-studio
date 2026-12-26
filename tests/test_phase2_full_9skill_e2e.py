@@ -5,6 +5,8 @@ import json
 import subprocess
 import tempfile
 import unittest
+
+from tests.media_fixtures import attach_media
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -94,7 +96,7 @@ class TestPhase2Full9SkillE2E(unittest.TestCase):
                 out_wav = td / "main.wav"
                 out_mf = td / "audio_manifest.json"
                 self._run([str(VOICE_SH), "stitch", "--wavs", *beat_wavs, "--plan", str(plan_fp), "--out-wav", str(out_wav), "--out-manifest", str(out_mf)])
-                self._run([str(VOICE_SH), "audit", "--wav", str(out_wav), "--pace-plan", str(pace_fp)])
+                self._run([str(VOICE_SH), "audit", "--wav", str(out_wav), "--pace-plan", str(pace_fp), "--manifest", str(out_mf)])
                 mf_data = json.loads(out_mf.read_text(encoding="utf-8"))
                 self.assertTrue(all(b.get("text") for b in mf_data["beats"]), "stitch --plan must populate beat text")
 
@@ -110,6 +112,8 @@ class TestPhase2Full9SkillE2E(unittest.TestCase):
                     "--out-dir", str(dir_out),
                 ])
                 shotlist_fp = dir_out / "shotlist.json"
+                collected = attach_media(json.loads(shotlist_fp.read_text(encoding="utf-8")), td / "collected")
+                shotlist_fp.write_text(json.dumps(collected, ensure_ascii=False), encoding="utf-8")
                 self._run([str(DIRECTOR_SH), "validate", "--shotlist", str(shotlist_fp), "--profile", str(prof)])
                 sl_data = json.loads(shotlist_fp.read_text(encoding="utf-8"))
                 self.assertEqual(sl_data["shots"][0]["phase"], "hook")
@@ -166,7 +170,7 @@ class TestPhase2Full9SkillE2E(unittest.TestCase):
                     {"start_s": 2.0, "end_s": 4.0, "text": "用 Qwen3 TTS 合成"},
                 ], ensure_ascii=False), encoding="utf-8")
                 self._run([str(EDIT_SH), "subtitle-lint", "--input", str(concise_fp), "--profile", str(prof), "--out-srt", str(sub_srt)])
-                self._run([str(EDIT_SH), "master-plan", "--profile", str(prof), "--base-video", str(td / "base.mp4"), "--voice-wav", str(out_wav), "--platform", "xiaohongshu", "--out-dir", str(td / "master")])
+                self._run([str(EDIT_SH), "master-plan", "--shotlist", str(shotlist_fp), "--profile", str(prof), "--base-video", str(td / "base.mp4"), "--voice-wav", str(out_wav), "--platform", "xiaohongshu", "--out-dir", str(td / "master")])
                 self._run([str(EDIT_SH), "package-delivery", "--profile", str(prof), "--title", "AI 工作流实测", "--summary", "三步复现完整工作流", "--out-dir", str(td / "delivery")])
 
 

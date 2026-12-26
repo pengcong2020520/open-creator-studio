@@ -7,13 +7,15 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from engines.video_director.src.director import compute_shotlist_media_metrics
+from engines.video_director.src.director import evaluate_media_gate
 
+from .master_checks import contact_pages, media_duration, verify_master
 from .fx_engine import (
     compute_safe_zone,
     load_shotcraft_library,
     match_shotcraft_card,
     select_local_recipe,
+    render_budget,
     validate_canvas_spec,
 )
 
@@ -142,7 +144,8 @@ def subtitle_lint_and_emit(
     language: Optional[str] = None,
 ) -> Dict[str, Any]:
     if isinstance(manifest_or_lines, dict):
-        entries = list(manifest_or_lines.get("beats") or [])
+        rows = manifest_or_lines.get("beats")
+        entries = rows if isinstance(rows, list) else []
     elif isinstance(manifest_or_lines, list):
         entries = list(manifest_or_lines)
     else:
@@ -177,14 +180,25 @@ def subtitle_lint_and_emit(
 
     srt_blocks: List[str] = []
     cleaned_entries: List[Dict[str, Any]] = []
+    previous_end = 0.0
     for idx, entry in enumerate(entries, start=1):
-        raw_text = str(entry.get("text") or entry.get("display_text") or "").strip()
-        start_s = float(entry.get("start_s", (idx - 1) * 2.5))
-        end_s = float(entry.get("end_s", start_s + 2.5))
+        if not isinstance(entry, dict):
+            issues.append({"index": idx, "code": "E_SUBTITLE_ENTRY", "detail": "Expected a timed text entry"})
+            continue
+        value = entry.get("text") or entry.get("display_text")
+        raw_text = value.strip() if isinstance(value, str) else ""
+        start_s = entry.get("start_s", entry.get("start_sec"))
+        end_s = entry.get("end_s", entry.get("end_sec"))
+        if (not all(type(t) in (int, float) and math.isfinite(t) for t in (start_s, end_s))
+                or start_s < previous_end or round(end_s * 1000) <= round(start_s * 1000)):
+            issues.append({"index": idx, "code": "E_SUBTITLE_TIME", "detail": "Invalid or overlapping subtitle interval"})
+            continue
+        previous_end = end_s
         is_exempt_short = bool(
             entry.get("exempt_short") or entry.get("is_heading") or entry.get("is_title") or raw_text.endswith(("!", "！"))
         )
         if not raw_text:
+            issues.append({"index": idx, "code": "E_EMPTY_SUBTITLE", "detail": "Missing subtitle text"})
             continue
 
         matched_fillers = [f for f in filler_tokens if f in raw_text]
@@ -198,6 +212,9 @@ def subtitle_lint_and_emit(
         metric_line = _strip_fillers(raw_text, filler_tokens) if auto_clean else _normalize_spacing_keep_latin(re.sub(r"[，,。！？!?；;、]+", "", re.sub(r"【[^】]*】", "", raw_text)))
         clean_len = _display_char_len(metric_line, unit=unit)
 
+        if not final_line or not metric_line:
+            issues.append({"index": idx, "code": "E_EMPTY_SUBTITLE", "detail": "Empty subtitle after cleaning"})
+            continue
         if clean_len <= 1:
             issues.append({"index": idx, "code": "E_SINGLE_CHAR_ORPHAN", "detail": f"Single-char orphan line: {raw_text!r}"})
         elif eff_min is not None and clean_len < eff_min and not is_exempt_short:
@@ -210,6 +227,8 @@ def subtitle_lint_and_emit(
         srt_blocks.append(f"{idx}\n{_fmt_srt_time(start_s)} --> {_fmt_srt_time(end_s)}\n{final_line}\n")
         cleaned_entries.append({"index": idx, "start_s": start_s, "end_s": end_s, "text": final_line, "char_count": clean_len})
 
+    if not cleaned_entries:
+        issues.append({"index": 0, "code": "E_NO_SUBTITLES", "detail": "At least one timed subtitle is required"})
     hard_errors = [x for x in issues if x["code"].startswith("E_")]
     qa = {
         "ok": len(hard_errors) == 0,
@@ -224,7 +243,7 @@ def subtitle_lint_and_emit(
         "issues": issues,
     }
 
-    if out_srt is not None:
+    if out_srt is not None and qa["ok"]:
         out_srt = out_srt.resolve()
         out_srt.parent.mkdir(parents=True, exist_ok=True)
         out_srt.write_text("\n".join(srt_blocks), encoding="utf-8")
@@ -275,23 +294,15 @@ def _enforce_unfulfilled_p0_gap_block(
     shotlist: Optional[Dict[str, Any]],
     asset_manifest: Optional[Dict[str, Any]] = None,
 ) -> None:
-    if shotlist is None:
+    policy = eg.get("visual_authenticity_policy") or {}
+    if not shotlist and not policy.get("block_render_on_unfulfilled_p0_gaps"):
         return
-    vis_auth = eg.get("visual_authenticity_policy") if isinstance(eg.get("visual_authenticity_policy"), dict) else {}
-    if not bool(vis_auth.get("block_render_on_unfulfilled_p0_gaps", False)):
-        return
-    metrics = compute_shotlist_media_metrics(shotlist, asset_manifest=asset_manifest)
-    unfulfilled = metrics["unfulfilled_p0_asset_gaps"]
-    if unfulfilled:
-        gap_ids = [
-            str(g.get("gap_id") or g.get("shot_id") or "P0_GAP")
-            for g in unfulfilled
-            if isinstance(g, dict)
-        ]
-        raise ValueError(
-            f"[E_UNFULFILLED_P0_ASSET_GAP] Render blocked by DNA visual_authenticity_policy."
-            f"block_render_on_unfulfilled_p0_gaps: unfulfilled P0 asset gaps {gap_ids}"
-        )
+    if not shotlist or not shotlist.get("shots"):
+        raise ValueError("[E_MISSING_SHOTLIST] Rendering requires a shotlist under this profile")
+    gate = audit_real_media_and_variety_gate(shotlist, dna=eg, asset_manifest=asset_manifest)
+    if not gate["ok"]:
+        codes = ", ".join(v["code"] for v in gate["violations"])
+        raise ValueError(f"Render blocked by media gate: {codes}")
 
 
 def audit_real_media_and_variety_gate(
@@ -303,136 +314,10 @@ def audit_real_media_and_variety_gate(
 ) -> Dict[str, Any]:
     """Opt-In real-media authenticity, medium variety, bespoke brief, and P0 gap render-block gate."""
     vis_auth, bespoke = _extract_media_policies(dna=dna, profile_dir=profile_dir, shotlist=shotlist)
-    metrics = compute_shotlist_media_metrics(shotlist, asset_manifest=asset_manifest)
-    enforced = bool(vis_auth or bespoke)
-
-    if not enforced:
-        return {
-            "ok": True,
-            "enforced": False,
-            "skipped": True,
-            "code": "SKIPPED_NOT_IN_DNA",
-            "verdict": "PASS",
-            "p0_count": 0,
-            "render_blocked": False,
-            **metrics,
-            "violations": [],
-        }
-
-    violations: List[Dict[str, Any]] = []
-
-    def add_p0(code: str, field: str, expected: Any, actual: Any, detail: str) -> None:
-        violations.append({
-            "code": code,
-            "severity": "P0",
-            "field": field,
-            "expected": expected,
-            "actual": actual,
-            "detail": detail,
-        })
-
-    block_p0_gaps = bool(vis_auth.get("block_render_on_unfulfilled_p0_gaps", False))
-    render_blocked = False
-
-    if vis_auth:
-        req_real = bool(vis_auth.get("require_real_media_for_visual_topics", True))
-        if req_real and "min_real_media_duration_ratio" in vis_auth:
-            min_real = float(vis_auth["min_real_media_duration_ratio"])
-            if metrics["real_media_ratio"] < min_real - 1e-9:
-                add_p0(
-                    "E_MISSING_REQUIRED_REAL_MEDIA",
-                    "visual_authenticity_policy.min_real_media_duration_ratio",
-                    f">={min_real}",
-                    metrics["real_media_ratio"],
-                    f"real_media_ratio={metrics['real_media_ratio']:.3f} < DNA min {min_real:.3f}",
-                )
-        if bool(vis_auth.get("forbid_mock_ui_as_real_demo", False)) and metrics["mock_ui_demo_shots"]:
-            add_p0(
-                "E_MOCK_UI_AS_REAL_DEMO",
-                "visual_authenticity_policy.forbid_mock_ui_as_real_demo",
-                0,
-                metrics["mock_ui_demo_shots"],
-                f"mock UI demo forbidden by DNA on shots {metrics['mock_ui_demo_shots']}",
-            )
-        if block_p0_gaps and metrics["unfulfilled_p0_asset_gaps"]:
-            render_blocked = True
-            gap_ids = [
-                str(g.get("gap_id") or g.get("shot_id") or "P0_GAP")
-                for g in metrics["unfulfilled_p0_asset_gaps"]
-                if isinstance(g, dict)
-            ]
-            add_p0(
-                "E_UNFULFILLED_P0_ASSET_GAP",
-                "visual_authenticity_policy.block_render_on_unfulfilled_p0_gaps",
-                [],
-                gap_ids,
-                f"unfulfilled P0 asset gaps block render: {gap_ids}",
-            )
-
-    shot_count = int(metrics["shot_count"])
-    if bespoke:
-        if "max_saas_text_card_ratio" in bespoke:
-            max_saas = float(bespoke["max_saas_text_card_ratio"])
-            if metrics["saas_text_card_ratio"] > max_saas + 1e-9:
-                add_p0(
-                    "E_SINGLE_TEMPLATE_MONOTONY",
-                    "bespoke_motion_policy.max_saas_text_card_ratio",
-                    f"<={max_saas}",
-                    metrics["saas_text_card_ratio"],
-                    f"saas_text_card_ratio={metrics['saas_text_card_ratio']:.3f} > DNA max {max_saas:.3f}",
-                )
-        if "max_single_visual_medium_ratio" in bespoke and shot_count >= 3:
-            max_single = float(bespoke["max_single_visual_medium_ratio"])
-            if metrics["max_single_visual_medium_ratio"] > max_single + 1e-9:
-                add_p0(
-                    "E_SINGLE_TEMPLATE_MONOTONY",
-                    "bespoke_motion_policy.max_single_visual_medium_ratio",
-                    f"<={max_single}",
-                    metrics["max_single_visual_medium_ratio"],
-                    f"max_single_visual_medium_ratio={metrics['max_single_visual_medium_ratio']:.3f} "
-                    f"({metrics['dominant_visual_medium']}) > DNA max {max_single:.3f}",
-                )
-        if "min_distinct_visual_media" in bespoke and shot_count >= 2:
-            eff_min = min(int(bespoke["min_distinct_visual_media"]), shot_count)
-            if metrics["distinct_visual_media_count"] < eff_min:
-                add_p0(
-                    "E_SINGLE_TEMPLATE_MONOTONY",
-                    "bespoke_motion_policy.min_distinct_visual_media",
-                    f">={eff_min}",
-                    metrics["distinct_visual_media_count"],
-                    f"distinct_visual_media_count={metrics['distinct_visual_media_count']} < required {eff_min}",
-                )
-        if "max_consecutive_same_medium" in bespoke:
-            max_consec = int(bespoke["max_consecutive_same_medium"])
-            if metrics["max_consecutive_same_medium"] > max_consec:
-                add_p0(
-                    "E_CONSECUTIVE_SAME_MEDIUM",
-                    "bespoke_motion_policy.max_consecutive_same_medium",
-                    f"<={max_consec}",
-                    metrics["max_consecutive_same_medium"],
-                    f"max_consecutive_same_medium={metrics['max_consecutive_same_medium']} > DNA max {max_consec}",
-                )
-        if bool(bespoke.get("require_line_driven_visual_brief", False)) and metrics["missing_bespoke_brief_shots"]:
-            add_p0(
-                "E_MISSING_BESPOKE_MOTION_BRIEF",
-                "bespoke_motion_policy.require_line_driven_visual_brief",
-                "non-empty bespoke_motion_brief on every shot",
-                metrics["missing_bespoke_brief_shots"],
-                f"missing or placeholder bespoke_motion_brief on shots {metrics['missing_bespoke_brief_shots']}",
-            )
-
-    p0_count = len(violations)
-    return {
-        "ok": p0_count == 0,
-        "enforced": True,
-        "skipped": False,
-        "code": "PASS" if p0_count == 0 else violations[0]["code"],
-        "verdict": "REJECT" if p0_count > 0 else "PASS",
-        "p0_count": p0_count,
-        "render_blocked": render_blocked,
-        **metrics,
-        "violations": violations,
-    }
+    policy_source = (_load_profile(profile_dir)["edit_grammar"] if profile_dir is not None
+                     else ((dna or {}).get("edit_grammar", dna) if dna is not None else shotlist))
+    present = isinstance(policy_source.get("bespoke_motion_policy"), dict)
+    return evaluate_media_gate(shotlist, vis_auth, bespoke, asset_manifest, bespoke_enabled=present)
 
 
 def audit_source_visual_gates(
@@ -707,6 +592,7 @@ def build_fx_plan(
     canvas_width: int = 1920,
     canvas_height: int = 1080,
     asset_manifest: Optional[Dict[str, Any]] = None,
+    fps: int = 25,
 ) -> Dict[str, Any]:
     """Generate DNA-driven per-shot motion/FX recipes, Shotcraft matches, safe zones & density check."""
     canvas_width, canvas_height = validate_canvas_spec(canvas_width, canvas_height)
@@ -836,6 +722,7 @@ def build_fx_plan(
         "warnings": warnings,
         "shot_count": len(items),
         "fx_enabled_count": fx_on_count,
+        "render_budget": render_budget(items, canvas_width, canvas_height, fps),
         "shots": items,
     }
     if out_path is not None:
@@ -963,31 +850,40 @@ def build_master_plan(
     with_bgm_mp4 = out_dir / f"master_{plat}_with_bgm.mp4"
     no_bgm_mp4 = out_dir / f"master_{plat}_no_bgm.mp4"
 
-    cmd_no_bgm = [
-        "ffmpeg", "-y", "-i", str(base_video), "-i", str(voice_wav),
-        "-map", "0:v:0", "-map", "1:a:0", "-shortest",
-        "-c:v", "copy", "-af", f"loudnorm=I={eff_lufs}:TP={eff_tp}:LRA=11",
-        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(no_bgm_mp4),
-    ]
+    dual = ch.get("publish_defaults", {}).get("dual_bgm_export") is not False
+    duration = media_duration(base_video, "v:0") if base_video.is_file() else None
+    audio_duration = media_duration(voice_wav, "a:0") if voice_wav.is_file() else None
+    if duration and audio_duration and abs(audio_duration - duration) > 0.08:
+        raise ValueError("E_MASTER_DURATION: align video with the entire narration before mastering")
+    if not (-70 <= eff_lufs <= -5 and -9 <= eff_tp <= 0 and math.isfinite(ducking_db)):
+        raise ValueError("Invalid loudness, peak or ducking target")
+    # Leave headroom for the AAC encoder. Both variants start with the original voice.
+    norm = f"loudnorm=I={eff_lufs}:TP={eff_tp - 1.5}:LRA=11,aresample=48000"
+    if audio_duration:
+        norm += f",apad,atrim=duration={audio_duration:.9f}"
+    source = ["ffmpeg", "-y", "-i", str(base_video.resolve()), "-i", str(voice_wav.resolve())]
+    encode = ["-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]
+    cmd_no_bgm = [*source, "-map", "0:v:0", "-map", "1:a:0", "-af", norm, *encode, str(no_bgm_mp4)]
     requires_bgm_wav = bgm_wav is None
     cmd_with_bgm: Optional[List[str]] = None
     if bgm_wav is not None:
         cmd_with_bgm = [
-            "ffmpeg", "-y", "-i", str(no_bgm_mp4), "-i", str(bgm_wav),
-            "-filter_complex", f"[1:a]volume={ducking_db:.1f}dB[b];[0:a][b]amix=inputs=2:duration=first:normalize=0[aout]",
-            "-map", "0:v:0", "-map", "[aout]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-            "-movflags", "+faststart", str(with_bgm_mp4),
+            *source, "-i", str(bgm_wav.resolve()), "-filter_complex",
+            f"[2:a]volume={ducking_db:.1f}dB[b];[1:a][b]amix=inputs=2:duration=first:normalize=0,{norm}[aout]",
+            "-map", "0:v:0", "-map", "[aout]", *encode, str(with_bgm_mp4),
         ]
 
     qa_fps = float(qa_pol.get("qa_contact_sheet_fps", 0.5))
     qa_tile = str(qa_pol.get("qa_contact_sheet_tile", "4x3"))
     qa_max_kb = int(qa_pol.get("qa_max_single_jpg_kb", 300))
-    qa_source_mp4 = with_bgm_mp4 if bgm_wav is not None else no_bgm_mp4
+    qa_source_mp4 = with_bgm_mp4 if bgm_wav is not None else no_bgm_mp4 if dual else None
+    template = str(out_dir / "review_contact_sheet_%03d.jpg")
+    pages = contact_pages(template, duration or 0, qa_fps, qa_tile)
     qa_contact_sheet_cmd = [
         "ffmpeg", "-y", "-i", str(qa_source_mp4),
-        "-vf", f"fps={qa_fps},scale=320:-1,tile={qa_tile}",
-        "-q:v", "5", str(out_dir / "review_contact_sheet.jpg"),
-    ]
+        "-vf", f"fps={qa_fps}:round=up,scale=320:-1,tile={qa_tile}",
+        "-fps_mode", "passthrough", "-q:v", "5", template,
+    ] if qa_source_mp4 else None
 
     vertical_9x16_recipe: Optional[Dict[str, Any]] = None
     if gate["preferred_aspect"] == "9:16" and vertical_sub is not None:
@@ -1012,6 +908,7 @@ def build_master_plan(
         "preferred_aspect": gate["preferred_aspect"] or None,
         "clean_no_external_links": is_clean,
         "requires_bgm_wav": requires_bgm_wav,
+        "sources": {"base_video": str(base_video.resolve()), "voice_wav": str(voice_wav.resolve())},
         "loudness_target": {"lufs": eff_lufs, "true_peak_dbtp": eff_tp, "bgm_ducking_db": ducking_db},
         "audio_playback_distinction": audio_dist,
         "vertical_9x16_recipe": vertical_9x16_recipe,
@@ -1022,17 +919,18 @@ def build_master_plan(
         },
         "dual_version_outputs": {
             "with_bgm": str(with_bgm_mp4) if bgm_wav is not None else None,
-            "no_bgm": str(no_bgm_mp4),
+            **({"no_bgm": str(no_bgm_mp4)} if dual else {}),
             "same_video_stream_copy": True,
         },
         "qa_pack_24mb_guard": {
-            "contact_sheet": str(out_dir / "review_contact_sheet.jpg"),
+            "contact_sheet": template,
+            "pages": pages,
             "fps": qa_fps,
             "tile": qa_tile,
             "max_single_jpg_kb": qa_max_kb,
         },
         "commands": {
-            "no_bgm": cmd_no_bgm,
+            **({"no_bgm": cmd_no_bgm} if dual else {}),
             "with_bgm": cmd_with_bgm,
             "qa_contact_sheet": qa_contact_sheet_cmd,
         },
@@ -1078,6 +976,8 @@ def package_delivery(
     summary: str,
     out_dir: Path,
     artifacts: Optional[List[str]] = None,
+    master_plan: Optional[Dict[str, Any]] = None,
+    dedicated_assets: Optional[Dict[str, List[str]]] = None,
 ) -> Dict[str, Any]:
     ctx = _load_profile(profile_dir)
     ch_dna = ctx["channel_dna"]
@@ -1092,45 +992,65 @@ def package_delivery(
 
     platforms = [p["platform"] for p in ch_dna["platforms"]]
     all_warnings: List[str] = []
-    global_terms = _platform_gate(ch_dna, platforms[0] if platforms else "")["global_banned_terms"]
-    safe_default_title, w_def_t = _sanitize_copy(title, strip_urls=False, banned_terms=global_terms, dangling_lead_re=dangling_re)
-    all_warnings.extend(w_def_t)
-    safe_default_summary, w_def_s = _sanitize_copy(summary, strip_urls=False, banned_terms=global_terms, dangling_lead_re=dangling_re)
-    all_warnings.extend(w_def_s)
+    measured = verify_master(master_plan) if master_plan is not None else None
+    if measured:
+        if measured["profile_id"] != ctx["profile"]["profile_id"] or not measured["ok"]:
+            raise ValueError(f"Master verification failed: {measured['errors']}")
+        artifacts = list(artifacts or []) + [v["path"] for v in measured["masters"].values()]
+    elif any(Path(a).suffix.lower() == ".mp4" for a in artifacts or []):
+        raise ValueError("Encoded masters require a verified master plan")
 
+    def clean(value: str, gate: dict, field: str) -> str:
+        # Deleting a term can join its neighbors into another forbidden expression.
+        text = " ".join(value.split())
+        while True:
+            result, warnings = _sanitize_copy(text, gate["forbid_external_urls"], gate["banned_terms"], dangling_re)
+            all_warnings.extend(f"{gate['platform']}:{field}:{x}" for x in warnings)
+            if not warnings:
+                return result
+            if result == text:
+                raise ValueError(f"Unable to sanitize {field} for {gate['platform']}")
+            text = result
+
+    def prepare(gate: dict) -> dict:
+        items = []
+        for index, chapter in enumerate(chapters):
+            stamp = chapter["time"]
+            if not re.fullmatch(r"(?:\d+:)?\d+:[0-5]\d", stamp):
+                raise ValueError(f"Invalid chapter time at index {index}")
+            label = clean(chapter["label"], gate, f"chapters[{index}]")
+            if label:
+                items.append({"time": stamp, "label": label})
+        return {"title": clean(title, gate, "title"), "summary": clean(summary, gate, "summary"), "chapters": items}
+
+    gates = [_platform_gate(ch_dna, plat) for plat in platforms]
+    common = prepare({"platform": "shared", "forbid_external_urls": any(g["forbid_external_urls"] for g in gates),
+                      "banned_terms": list(dict.fromkeys(word for g in gates for word in g["banned_terms"]))})
     h_pack = labels.get("publish_copy_heading", "Publish Copy Pack")
     h_title = labels.get("title", "Title")
     h_summary = labels.get("summary", "Summary")
     h_chapters = labels.get("chapters", "Chapters")
-    h_notes = labels.get("publish_notes", "Publish Notes")
 
-    copy_lines = [f"# {h_pack} · {safe_default_title}", ""]
-    for plat in platforms:
-        gate = _platform_gate(ch_dna, plat)
-        plat_title, wt = _sanitize_copy(
-            title,
-            strip_urls=gate["forbid_external_urls"],
-            banned_terms=gate["banned_terms"],
-            dangling_lead_re=dangling_re,
-        )
-        plat_summary, ws = _sanitize_copy(
-            summary,
-            strip_urls=gate["forbid_external_urls"],
-            banned_terms=gate["banned_terms"],
-            dangling_lead_re=dangling_re,
-        )
-        all_warnings.extend(f"{plat}:title:{x}" for x in wt)
-        all_warnings.extend(f"{plat}:summary:{x}" for x in ws)
+    copy_lines = [f"# {h_pack} · {common['title']}", ""]
+    platform_copies, asset_status, notes = {}, {}, {}
+    for plat, gate in zip(platforms, gates):
+        prepared = prepare(gate)
+        platform_copies[plat] = prepared
+        notes[plat] = gate["publish_notes"]
+        if gate["require_dedicated_sanitized_assets"]:
+            files = (dedicated_assets or {}).get(plat, [])
+            if not isinstance(files, list):
+                raise ValueError(f"Expected an asset list for {plat}")
+            present = files and all(Path(p).is_file() and Path(p).stat().st_size for p in files)
+            asset_status[plat] = {"status": "provided" if present else "pending", "paths": files}
         copy_lines.extend([
             f"## {plat}",
-            f"- **{h_title}**：{plat_title}",
-            f"- **{h_summary}**：{plat_summary}",
+            f"- **{h_title}**：{prepared['title']}",
+            f"- **{h_summary}**：{prepared['summary']}",
             f"- **{h_chapters}**：",
         ])
-        for ch_item in chapters:
+        for ch_item in prepared["chapters"]:
             copy_lines.append(f"  - `{ch_item['time']}` {ch_item['label']}")
-        if gate["publish_notes"]:
-            copy_lines.append(f"- **{h_notes}**：{gate['publish_notes']}")
         copy_lines.append("")
 
     copy_fp = out_dir / "publish_copy.md"
@@ -1139,9 +1059,14 @@ def package_delivery(
     manifest = {
         "schema_version": "1.2",
         "profile_id": ctx["profile"]["profile_id"],
-        "title": safe_default_title,
+        "title": common["title"],
         "platforms": platforms,
-        "chapters": chapters,
+        "chapters": common["chapters"],
+        "platform_copies": platform_copies,
+        "dedicated_assets": asset_status,
+        "publish_notes": notes,
+        "master_verification": measured,
+        "ready_for_delivery": bool(measured) and all(v["status"] == "provided" for v in asset_status.values()),
         "motion_fx_summary": {
             "fx_family": motion_fx.get("fx_family"),
             "fx_density_ratio": motion_fx.get("fx_density_ratio"),

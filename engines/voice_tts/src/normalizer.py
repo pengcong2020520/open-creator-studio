@@ -6,6 +6,8 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from .pace import _resolve_sentence_pause_min_ms
+
 ENGINE_ROOT = Path(__file__).resolve().parents[1]
 LOCALES_DIR = ENGINE_ROOT / "presets" / "locales"
 VOICE_DEFAULTS_PATH = ENGINE_ROOT / "presets" / "voice_defaults.json"
@@ -14,7 +16,7 @@ _HAN_RE = re.compile(r"[\u4e00-\u9fff]")
 _EN_WORD_RE = re.compile(r"[A-Za-z]+")
 _DIGIT_RE = re.compile(r"\d+")
 _VOWEL_GROUP_RE = re.compile(r"[aeiouy]+", re.IGNORECASE)
-_CLAUSE_SPLIT_RE = re.compile(r"(?<=[。！？!?；;])")
+_CLAUSE_SPLIT_RE = re.compile(r"(?<=[。！？!?；;])|(?<=\.)(?=\s)")
 
 
 def _load_locale_rules(language: Optional[str]) -> Dict[str, Any]:
@@ -185,35 +187,35 @@ def _split_into_beats(
     max_units: int,
 ) -> List[Dict[str, Any]]:
     paragraphs = [p.strip() for p in clean_text.splitlines() if p.strip() and not p.strip().startswith("#")]
-    beats: List[Dict[str, Any]] = []
+    beats = []
     for p_idx, para in enumerate(paragraphs):
-        sentences = [s.strip() for s in _CLAUSE_SPLIT_RE.split(para) if s.strip()]
-        buf: List[str] = []
-        buf_units = 0
-        for sent in sentences:
-            su = spoken_unit_len(sent)
-            if buf and (buf_units + su > max_units or (buf_units >= sweet_min and buf_units + su > sweet_max)):
-                joined = "".join(buf)
-                beats.append({
-                    "text": joined,
-                    "is_para_end": False,
-                    "is_question": joined.endswith(("？", "?")),
-                    "para_index": p_idx,
-                })
-                buf = [sent]
-                buf_units = su
+        buf = ""
+        for sent in _CLAUSE_SPLIT_RE.split(para):
+            combined = buf + sent
+            units = spoken_unit_len(combined)
+            if buf.strip() and (units > max_units or (spoken_unit_len(buf) >= sweet_min and units > sweet_max)):
+                beats.append({"text": buf.strip(), "is_para_end": False, "para_index": p_idx})
+                buf = sent
             else:
-                buf.append(sent)
-                buf_units += su
-        if buf:
-            joined = "".join(buf)
-            beats.append({
-                "text": joined,
-                "is_para_end": True,
-                "is_question": joined.endswith(("？", "?")),
-                "para_index": p_idx,
-            })
+                buf = combined
+        if buf.strip():
+            beats.append({"text": buf.strip(), "is_para_end": True, "para_index": p_idx})
     return beats
+
+
+def _bounded_parts(text: str, cfg: dict, limit: int) -> List[str]:
+    """Bound both displayed and expanded speech. Prefer a natural midpoint."""
+    spoken, _, _ = apply_lexicon_with_boundaries(text, cfg)
+    if max(spoken_unit_len(text), spoken_unit_len(spoken)) <= limit:
+        return [text]
+    if len(text) <= 1:
+        raise ValueError("A single lexicon entry exceeds the beat limit")
+    mid = len(text) // 2
+    points = [m.end() for m in re.finditer(r"[\s,，、:：]", text)
+              if 0 < m.end() < len(text) and len(text) / 4 <= m.end() <= len(text) * 3 / 4]
+    pos = min(points, key=lambda p: abs(p - mid)) if points else mid
+    return (_bounded_parts(text[:pos].rstrip(), cfg, limit)
+            + _bounded_parts(text[pos:].lstrip(), cfg, limit))
 
 
 def normalize_script_to_plan(
@@ -235,6 +237,13 @@ def normalize_script_to_plan(
     cont_prefixes = tuple(str(p) for p in (cfg.get("continuous_head_prefixes") or []) if str(p))
 
     raw_beats = _split_into_beats(raw_text, sweet_min=sweet_min, sweet_max=sweet_max, max_units=max_units)
+    bounded = []
+    for beat in raw_beats:
+        parts = _bounded_parts(beat["text"], cfg, max_units)
+        for i, part in enumerate(parts):
+            bounded.append({**beat, "text": part, "is_question": part.endswith(("？", "?")),
+                            "is_para_end": beat["is_para_end"] and i == len(parts) - 1})
+    raw_beats = bounded
     if not raw_beats:
         raise ValueError("Input text produced zero speakable beats.")
 
@@ -262,6 +271,10 @@ def normalize_script_to_plan(
 
         plan_beats.append({
             "id": f"B{idx + 1:02d}",
+            "source_line": b["para_index"] + 1,
+            "sentence_break_after": idx + 1 < len(raw_beats) and (
+                b["is_para_end"] or disp.endswith(("。", "！", "？", ".", "!", "?", "；", ";"))
+            ),
             "display_text": disp,
             "tts_text": tts_text,
             "spoken_units": units_disp,
@@ -288,6 +301,9 @@ def normalize_script_to_plan(
         "polyphone_hints_count": total_polyphone_hints,
         "beats": plan_beats,
     }
+    pause_min = _resolve_sentence_pause_min_ms(profile_dir)
+    if pause_min is not None:
+        plan["sentence_break_pause_min_ms"] = pause_min
     if out_path is not None:
         out_path = out_path.resolve()
         out_path.parent.mkdir(parents=True, exist_ok=True)

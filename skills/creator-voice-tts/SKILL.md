@@ -39,18 +39,19 @@ description: 底座可配置的本地语音工程闭环 Skill（参考默认 Qwe
   --tier L0 \
   --profile ./my-profile
 
+# 按计划顺序提供全部拍，文件名须匹配拍 ID。自定义文件名时用 --beat-ids 按序配对。
 # 4. 真实房声尾气口修补 + 等功率交叉淡化拼接（传入 --plan 自动回填每拍文本与默认间隔）
 ./engines/voice_tts/voice.sh stitch \
-  --wavs ./voice_out/beats/B01.wav ./voice_out/beats/B02.wav \
+  --wavs ./voice_out/beats/B*.wav \
   --plan ./voice_out/tts_plan.json \
-  --gaps-ms 220 \
   --out-wav ./voice_out/main_voice.wav \
   --out-manifest ./voice_out/audio_manifest.json
 
-# 5. 音频质检硬门禁与自检
+# 5. 启用句间停顿规则时，用同一次拼接的清单复测。规划、拼接或审核失败均返回非零退出码。
 ./engines/voice_tts/voice.sh audit \
   --wav ./voice_out/main_voice.wav \
-  --pace-plan ./voice_out/pace_plan.json
+  --pace-plan ./voice_out/pace_plan.json \
+  --manifest ./voice_out/audio_manifest.json
 
 ./engines/voice_tts/voice.sh test
 ```

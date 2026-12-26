@@ -7,6 +7,7 @@ import math
 import re
 import struct
 import subprocess
+import tempfile
 import wave
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -70,7 +71,7 @@ def validate_canvas_spec(
         if dur < MIN_CLIP_DURATION_SEC or dur > MAX_CLIP_DURATION_SEC:
             raise ValueError(f"Clip duration {dur}s out of bounds [{MIN_CLIP_DURATION_SEC}, {MAX_CLIP_DURATION_SEC}]")
         if fps is not None:
-            frames = int(round(dur * fps))
+            frames = _frame_count(dur, fps)
             if frames > MAX_CLIP_FRAMES:
                 raise ValueError(f"Clip frame count {frames} exceeds max {MAX_CLIP_FRAMES}")
     return width, height
@@ -398,10 +399,10 @@ def check_safe_zone_box(
     return (len(violations) == 0, violations)
 
 
-def _probe_media(path: Path) -> Dict[str, Any]:
+def _probe_media(path: Path, *, count_frames: bool = False) -> Dict[str, Any]:
     cmd = [
         "ffprobe", "-v", "error", "-print_format", "json",
-        "-show_format", "-show_streams", str(path),
+        *(["-count_frames"] if count_frames else []), "-show_format", "-show_streams", str(path),
     ]
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if proc.returncode != 0:
@@ -412,7 +413,8 @@ def _probe_media(path: Path) -> Dict[str, Any]:
     a_stream = next((s for s in streams if s.get("codec_type") == "audio"), None)
     fmt = data.get("format") or {}
     return {
-        "duration": float(fmt.get("duration") or (v_stream or {}).get("duration") or 0.0),
+        "duration": float((v_stream or {}).get("duration") or fmt.get("duration") or 0.0),
+        "frame_count": int((v_stream or {}).get("nb_read_frames") or 0),
         "has_video": v_stream is not None,
         "has_audio": a_stream is not None,
         "width": int((v_stream or {}).get("width") or 0),
@@ -577,7 +579,7 @@ def _render_native_mov(
     bright_rgb: Optional[Tuple[int, int, int]] = None,
     forbid_left_accent_stripe: bool = False,
 ) -> Dict[str, Any]:
-    total_frames = max(3, int(round(max(0.12, duration_sec) * fps)))
+    total_frames = _frame_count(duration_sec, fps)
     out_mov.parent.mkdir(parents=True, exist_ok=True)
     cmd = [
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
@@ -586,24 +588,25 @@ def _render_native_mov(
         "-c:v", "qtrle", "-pix_fmt", "argb", "-an",
         str(out_mov),
     ]
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-    assert proc.stdin is not None
-    try:
-        for f_idx in range(total_frames):
-            prog = f_idx / max(1, total_frames - 1)
-            frame = _render_fx_frame(
-                recipe_id, width, height, box, prog, accent_rgb,
-                highlight_rgb=highlight_rgb,
-                focus_rgb=focus_rgb,
-                bright_rgb=bright_rgb,
-                forbid_left_accent_stripe=forbid_left_accent_stripe,
-            )
-            proc.stdin.write(frame)
-        proc.stdin.close()
-    except BrokenPipeError:
-        pass
-    stderr_bytes = proc.stderr.read() if proc.stderr else b""
-    rc = proc.wait()
+    with tempfile.TemporaryFile() as errors, subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=errors) as proc:
+        assert proc.stdin is not None
+        try:
+            for f_idx in range(total_frames):
+                prog = f_idx / max(1, total_frames - 1)
+                frame = _render_fx_frame(
+                    recipe_id, width, height, box, prog, accent_rgb,
+                    highlight_rgb=highlight_rgb,
+                    focus_rgb=focus_rgb,
+                    bright_rgb=bright_rgb,
+                    forbid_left_accent_stripe=forbid_left_accent_stripe,
+                )
+                proc.stdin.write(frame)
+            proc.stdin.close()
+        except BrokenPipeError:
+            pass
+        rc = proc.wait()
+        errors.seek(0)
+        stderr_bytes = errors.read()
     if rc != 0:
         raise RuntimeError(f"ffmpeg native FX render failed ({recipe_id}): {stderr_bytes.decode('utf-8', 'replace')}")
 
@@ -665,6 +668,52 @@ def _synthesize_sfx_wavs(
     return out
 
 
+def _frame_count(duration: float, fps: int) -> int:
+    return max(3, math.ceil(duration * fps - 1e-8))
+
+
+def render_budget(shots: list[dict], width: int, height: int, fps: int) -> dict:
+    """Compute exact native work and contiguous, independently resumable batches."""
+    validate_canvas_spec(width, height, fps=fps)
+    batches = []
+    items = []
+    seen = set()
+    for shot in shots:
+        if not shot.get("fx_enabled"):
+            continue
+        sid = str(shot.get("shot_id") or f"shot_{len(items)+1:02d}")
+        if sid in seen:
+            raise ValueError(f"Duplicate FX shot ID: {sid}")
+        seen.add(sid)
+        start, end = shot.get("t_start"), shot.get("t_end")
+        if not _is_finite_number(start) or not _is_finite_number(end) or not 0 <= start < end:
+            raise ValueError(f"Shot {sid} has invalid timestamp interval: [{start}, {end}]")
+        duration = round(end - start, 3)
+        validate_canvas_spec(width, height, fps=fps, duration_sec=duration)
+        frames = _frame_count(duration, fps)
+        cost = frames * width * height
+        if cost > MAX_TOTAL_PIXEL_FRAMES:
+            raise ValueError(f"Shot {sid} needs {cost} pixel-frames > {MAX_TOTAL_PIXEL_FRAMES}. "
+                             "Split the shot or reduce resolution or fps before rendering.")
+        if not batches or batches[-1]["pixel_frames"] + cost > MAX_TOTAL_PIXEL_FRAMES:
+            batches.append({"batch_index": len(batches) + 1, "pixel_frames": 0, "shot_ids": []})
+        batches[-1]["shot_ids"].append(sid)
+        batches[-1]["pixel_frames"] += cost
+        items.append({"shot_id": sid, "frame_count": frames, "batch_index": len(batches)})
+    return {"width": width, "height": height, "fps": fps, "limit_per_batch": MAX_TOTAL_PIXEL_FRAMES,
+            "total_frames": sum(r["frame_count"] for r in items),
+            "total_pixel_frames": sum(b["pixel_frames"] for b in batches), "shots": items, "batches": batches}
+
+
+def _save_progress(path: Path, manifest: dict) -> None:
+    manifest["rendered_count"] = sum(c["status"] == "rendered" for c in manifest["clips"])
+    manifest["complete"] = manifest["planned_count"] == manifest["rendered_count"]
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as f:
+        json.dump(manifest, f, ensure_ascii=False, indent=2, allow_nan=False)
+        f.write("\n")
+    Path(f.name).replace(path)
+
+
 def generate_fx_assets(
     profile_dir: Path,
     fx_plan: Dict[str, Any],
@@ -677,6 +726,8 @@ def generate_fx_assets(
     render_sfx: bool = False,
     fallback_native: bool = False,
     sfx_peak: float = DEFAULT_SFX_PEAK,
+    batch_index: Optional[int] = None,
+    resume: bool = False,
 ) -> Dict[str, Any]:
     if backend not in ("native", "remotion-shotcraft"):
         raise ValueError(f"Unsupported FX backend: {backend}")
@@ -711,35 +762,24 @@ def generate_fx_assets(
     subtitle_style = ctx.get("subtitle_style")
 
     clips_dir = out_dir / "clips"
-    out_dir.mkdir(parents=True, exist_ok=True)
-
     enabled_shots = [s for s in (fx_plan.get("shots") or []) if bool(s.get("fx_enabled", False))]
+    budget = render_budget(enabled_shots, width, height, fps)
+    batch_count = len(budget["batches"])
+    if batch_index is not None and not (_is_strict_int(batch_index) and 1 <= batch_index <= batch_count):
+        raise ValueError(f"Batch index must be in [1, {batch_count}]")
+    if batch_count > 1 and batch_index is None and not resume and effective_backend != "remotion-shotcraft":
+        raise ValueError(f"FX needs {budget['total_pixel_frames']} pixel-frames across {batch_count} batches. "
+                         f"Select --batch-index 1..{batch_count} or --resume. {budget['batches']}")
     sfx_map: Dict[str, str] = {}
-    if render_sfx:
-        sfx_map = _synthesize_sfx_wavs(out_dir / "sfx", peak=sfx_peak)
-
     clips: List[Dict[str, Any]] = []
     remotion_commands: List[Dict[str, Any]] = []
     used_sc_names: set = set()
-    rendered_count = 0
-    total_pixel_frames = 0
 
     for idx, s in enumerate(enabled_shots, start=1):
         sid = str(s.get("shot_id") or f"shot_{idx:02d}")
         safe_sid = re.sub(r"[^A-Za-z0-9_-]", "_", sid)
-        t_start_raw = s.get("t_start", 0.0)
-        t_end_raw = s.get("t_end", float(t_start_raw) + 1.2 if _is_finite_number(t_start_raw) else 1.2)
-        if not _is_finite_number(t_start_raw) or not _is_finite_number(t_end_raw):
-            raise ValueError(f"Shot {sid} has non-finite timestamps: ({t_start_raw!r}, {t_end_raw!r})")
-        t_start = float(t_start_raw)
-        t_end = float(t_end_raw)
-        if t_start < 0.0 or t_end <= t_start:
-            raise ValueError(f"Shot {sid} has invalid timestamp interval: [{t_start}, {t_end}]")
-        dur = round(t_end - t_start, 3)
-        validate_canvas_spec(width, height, fps=fps, duration_sec=dur)
-        total_pixel_frames += width * height * max(3, int(round(dur * fps)))
-        if total_pixel_frames > MAX_TOTAL_PIXEL_FRAMES:
-            raise ValueError(f"Cumulative FX pixel-frame budget exceeded ({total_pixel_frames} > {MAX_TOTAL_PIXEL_FRAMES})")
+        t_start = float(s["t_start"])
+        dur = round(s["t_end"] - t_start, 3)
 
         recipe_id = str(s.get("recipe_card_id") or s.get("fx_recipe") or select_local_recipe(
             str(s.get("fx_tag") or ""),
@@ -824,20 +864,17 @@ def generate_fx_assets(
                 ],
             })
         else:
-            out_mov = clips_dir / clip_filename
-            meta = _render_native_mov(
-                recipe_id, out_mov, width, height, fps, dur, box, accent_rgb,
-                highlight_rgb=highlight_rgb,
-                focus_rgb=focus_rgb,
-                bright_rgb=bright_rgb,
-                forbid_left_accent_stripe=forbid_stripe,
-            )
-            clip_entry["status"] = "rendered"
-            clip_entry["path"] = str(out_mov)
-            clip_entry.update(meta)
-            rendered_count += 1
-
+            clip_entry.update(status="pending", path=str(clips_dir / clip_filename),
+                              batch_index=budget["shots"][idx - 1]["batch_index"])
         clips.append(clip_entry)
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if render_sfx:
+        sfx_map = _synthesize_sfx_wavs(out_dir / "sfx", peak=sfx_peak)
+        for clip in clips:
+            sound = sfx_map.get(clip["sfx_cue"])
+            if sound:
+                clip.update(sfx_path=sound, sfx_sha256=_sha256_file(Path(sound)))
 
     props_path: Optional[str] = None
     if backend == "remotion-shotcraft":
@@ -866,14 +903,91 @@ def generate_fx_assets(
         "height": height,
         "fps": fps,
         "planned_count": len(enabled_shots),
-        "rendered_count": rendered_count,
+        "rendered_count": 0,
         "sfx_files": sfx_map,
         "remotion_props_path": props_path,
         "clips": clips,
     }
     mf_path = out_dir / "fx_manifest.json"
-    mf_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    fingerprint = hashlib.sha256(json.dumps([ctx, effective_backend, clips, budget, "native-v2"],
+                                            sort_keys=True, allow_nan=False).encode()).hexdigest()
+    manifest["render_key"] = fingerprint
+    manifest["render_budget"] = budget
+    if (resume or batch_index is not None) and mf_path.is_file():
+        cached = json.loads(mf_path.read_text(encoding="utf-8"))
+        if cached.get("render_key") != fingerprint:
+            raise ValueError("FX inputs changed since checkpoint. Use a new output directory.")
+        prior = {c["shot_id"]: c for c in cached["clips"]}
+        for clip in clips:
+            old = prior.get(clip["shot_id"])
+            if (old and old.get("status") == "rendered" and old.get("path") == clip["path"]
+                    and Path(clip["path"]).is_file() and old.get("sha256") == _sha256_file(Path(clip["path"]))):
+                clip.update({k: old[k] for k in ("frame_count", "sha256", "pix_fmt", "codec_name", "bytes", "duration_sec")})
+                clip["status"] = "rendered"
+
+    _save_progress(mf_path, manifest)
+    selected = batch_index or next((c["batch_index"] for c in clips if c["status"] == "pending"), None)
+    for clip in clips:
+        if clip["status"] != "pending" or clip["batch_index"] != selected:
+            continue
+        meta = _render_native_mov(
+            clip["recipe_card_id"], Path(clip["path"]), width, height, fps,
+            clip["duration_sec"], clip["safe_zone"], accent_rgb, highlight_rgb=highlight_rgb,
+            focus_rgb=focus_rgb, bright_rgb=bright_rgb, forbid_left_accent_stripe=forbid_stripe,
+        )
+        clip.update(meta, status="rendered")
+        _save_progress(mf_path, manifest)
     return {"ok": True, "manifest_path": str(mf_path), "manifest": manifest}
+
+
+def verify_rendered_clip(clip: dict, fps: int) -> dict:
+    path = Path(clip["path"]).resolve()
+    if not path.is_file() or _sha256_file(path) != clip.get("sha256"):
+        raise ValueError(f"E_FX_DIGEST_MISMATCH: {path.name}")
+    info = _probe_media(path, count_frames=True)
+    if (not info["has_video"] or info["pix_fmt"] not in TRANSPARENT_PIX_FMTS
+            or info["pix_fmt"] != clip.get("pix_fmt")):
+        raise ValueError(f"E_FX_ALPHA_MISSING: {path.name}")
+    span = round(clip["end_sec"] - clip["start_sec"], 3)
+    validate_canvas_spec(info["width"], info["height"], fps=fps, duration_sec=span)
+    frames = _frame_count(span, fps)
+    if (not _is_strict_int(clip.get("frame_count")) or frames != clip["frame_count"]
+            or info["frame_count"] != frames or not math.isclose(info["duration"], frames / fps, abs_tol=0.003)
+            or not _is_finite_number(clip.get("duration_sec"))
+            or abs(info["duration"] - clip["duration_sec"]) > 0.003):
+        raise ValueError(f"E_FX_FRAME_MISMATCH: {path.name}, expected {frames} frames for {span}s")
+    return info
+
+
+def _scale_box(box: dict, cw: int, ch: int, width: int, height: int) -> dict:
+    if (not isinstance(box, dict) or box.get("canvas_width", cw) != cw or box.get("canvas_height", ch) != ch
+            or not all(_is_finite_number(box.get(k)) for k in ("x", "y", "w", "h"))):
+        return {}
+    return {key: box[key] * (width / cw if key in ("x", "w") else height / ch) for key in ("x", "y", "w", "h")}
+
+
+def verify_fx_report_files(report: dict, plan: Optional[dict] = None) -> None:
+    """Repeat file and interval checks when an independent reviewer consumes a report."""
+    output = Path(report["out_video"])
+    if not output.is_file() or _sha256_file(output) != report["output_sha256"]:
+        raise ValueError("Output hash no longer matches")
+    entries = report["resolutions_verified"]
+    if not isinstance(entries, list) or len(entries) != report["inserted_count"]:
+        raise ValueError("Incomplete clip evidence")
+    expected = {s["shot_id"]: s for s in (plan or {}).get("shots", []) if s.get("fx_enabled")}
+    ids = set()
+    for row in entries:
+        sid = row["shot_id"]
+        if not sid or sid in ids:
+            raise ValueError("Missing or duplicate FX shot ID")
+        ids.add(sid)
+        verify_rendered_clip(row, row["fps"])
+        if expected:
+            shot = expected[sid]
+            if any(abs(shot["t_" + t] - row[t + "_sec"]) > 0.001 for t in ("start", "end")):
+                raise ValueError("FX interval differs from plan")
+    if expected and set(expected) != ids:
+        raise ValueError("FX coverage differs from plan")
 
 
 def insert_fx_into_video(
@@ -917,7 +1031,9 @@ def insert_fx_into_video(
     validate_canvas_spec(width, height)
 
     all_clips = list(fx_manifest.get("clips") or [])
-    planned_count = int(fx_manifest.get("planned_count", len(all_clips)))
+    planned_count = fx_manifest.get("planned_count", len(all_clips))
+    if not _is_strict_int(planned_count) or planned_count < 0:
+        raise ValueError("Invalid planned_count")
     rendered_clips = [c for c in all_clips if c.get("status") == "rendered" and c.get("path")]
 
     safe_zone_violations: List[Dict[str, Any]] = []
@@ -938,29 +1054,43 @@ def insert_fx_into_video(
                 f"FX clip {c.get('shot_id')} interval [{s_t}, {e_t}] outside base video duration [0, {base_dur:.3f}]"
             )
         s_t = max(0.0, s_t)
-        box = c.get("safe_zone")
+        clip_info = verify_rendered_clip(c, fx_manifest.get("fps"))
+        cw = clip_info["width"]
+        ch = clip_info["height"]
+        if (cw, ch) != (fx_manifest.get("width"), fx_manifest.get("height")):
+            raise ValueError("E_FX_RESOLUTION_MISMATCH: FX canvas differs from manifest")
+        if mix_sfx and c.get("sfx_path") and _sha256_file(Path(c["sfx_path"])) != c.get("sfx_sha256"):
+            raise ValueError("E_FX_SFX_MISMATCH: sound effect has changed")
+        box = _scale_box(c.get("safe_zone"), cw, ch, width, height)
         sz_ok, viols = check_safe_zone_box(
             box, width=width, height=height, has_avatar_circle=bool(c.get("has_avatar_circle", False)),
             avatar_policy=avatar_policy, subtitle_style=subtitle_style,
         )
         if not sz_ok:
             safe_zone_violations.append({"shot_id": c.get("shot_id"), "violations": viols})
-        clip_info = _probe_media(clip_fp)
-        cw = clip_info["width"]
-        ch = clip_info["height"]
         scaled = (cw > 0 and ch > 0 and (cw != width or ch != height))
         resolutions_verified.append({
             "shot_id": c.get("shot_id"),
             "clip_size": f"{cw}x{ch}",
             "base_size": f"{width}x{height}",
             "scaled_to_base": scaled,
+            "scaled_box": box,
+            "path": str(clip_fp),
+            "start_sec": s_t,
+            "end_sec": e_t,
+            "fps": fx_manifest["fps"],
+            "sha256": c["sha256"],
+            "duration_sec": clip_info["duration"],
+            "frame_count": clip_info["frame_count"],
+            "pix_fmt": clip_info["pix_fmt"],
         })
         valid_clips.append({**c, "start_sec": s_t, "end_sec": e_t, "resolved_path": str(clip_fp), "needs_scale": scaled})
 
     inserted_count = len(valid_clips)
     safe_zone_ok = len(safe_zone_violations) == 0
     preflight_error: Optional[str] = None
-    if planned_count > 0 and inserted_count < planned_count:
+    if (planned_count != inserted_count or planned_count != len(all_clips)
+            or len({c.get("shot_id") for c in valid_clips}) != inserted_count):
         preflight_error = f"E_FX_NOT_INSERTED: planned_count={planned_count} but only {inserted_count} rendered FX clips available"
     elif not safe_zone_ok and not plan_only:
         preflight_error = f"E_FX_SAFE_ZONE_VIOLATION: {len(safe_zone_violations)} FX clips violate safe zone"

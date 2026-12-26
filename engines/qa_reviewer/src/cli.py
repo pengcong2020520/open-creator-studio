@@ -45,6 +45,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_aud.add_argument("--fx-insert-report", default=None, help="Optional fx_insert_report.json")
     p_aud.add_argument("--source-gates-report", default=None, help="Optional Gate 3B/3C source visual audit report JSON")
     p_aud.add_argument("--vertical-subtitle-spec", default=None, help="Optional vertical subtitle spec JSON")
+    p_aud.add_argument("--asset-manifest", help="Same shot assets and confirmations as the director")
+    p_aud.add_argument("--delivery-manifest", help="Planned or delivered media outputs to check")
     p_aud.add_argument("--evidence-bundle", default=None, help="Optional 4D source evidence bundle JSON")
     p_aud.add_argument("--max-fx-drift", type=float, default=None, help="Override max FX density drift (defaults to DNA)")
     p_aud.add_argument("--out", default=None, help="Optional output audit report JSON path")
@@ -83,6 +85,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 source_gates_report=_load_optional_json(args.source_gates_report),
                 vertical_subtitle_spec=_load_optional_json(args.vertical_subtitle_spec),
                 evidence_bundle=_load_optional_json(args.evidence_bundle),
+                asset_manifest=_load_optional_json(args.asset_manifest),
+                delivery_manifest=_load_optional_json(args.delivery_manifest),
                 max_fx_ratio_drift=args.max_fx_drift,
                 out_path=Path(args.out) if args.out else None,
             )

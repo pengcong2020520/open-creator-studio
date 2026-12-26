@@ -4,6 +4,8 @@ from __future__ import annotations
 import sys
 import tempfile
 import unittest
+
+from tests.media_fixtures import attach_media
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -47,7 +49,7 @@ class TestQAReviewer(unittest.TestCase):
             sp = Path(tmp) / "script.md"
             sp.write_text(self.script_lines, encoding="utf-8")
 
-            sl_warm = build_plan(self.warm, sp)["shotlist"]
+            sl_warm = attach_media(build_plan(self.warm, sp)["shotlist"], Path(tmp))
             fx_warm = build_fx_plan(self.warm, sl_warm)["plan"]
 
             # Warm artifacts audited against warm DNA -> PASS
@@ -169,7 +171,7 @@ class TestQAReviewer(unittest.TestCase):
         # 2. Same source_gates_report (borderLeft=2, zoom=1.28), cover_spec (wireframe=True, 15 chars),
         #    and partial evidence_bundle -> FAILS warm-paper DNA, PASSES geek-dark DNA!
         shared_source_gates = {
-            "gate_3b": {"passed": False, "border_left_hits_count": 2, "thin_stripe_div_hits_count": 0},
+            "gate_3b": {"passed": True, "border_left_hits_count": 2, "thin_stripe_div_hits_count": 0},
             "gate_3c": {"passed": True, "observed_max_scale": 1.28, "object_fit_cover_count": 0},
         }
         shared_cover = {
@@ -320,12 +322,15 @@ class TestQAReviewer(unittest.TestCase):
                 {"shot_id": "S04", "duration_sec": 4.0, "visual_kind": "motion_card", "visual_medium": "filmstrip_relay", "avatar_role": "none", "bespoke_motion_brief": "Physical filmstrip last-frame handoff"},
             ],
         )
-        good_audit = audit_dna_alignment(self.warm, shotlist=good_shotlist)
+        with tempfile.TemporaryDirectory() as tmp:
+            attach_media(good_shotlist, Path(tmp))
+            evidence = dict(code_diff="diff", gates_report="pass", skill_tests="pass", invocation_trace="completed")
+            good_audit = audit_dna_alignment(self.warm, shotlist=good_shotlist, evidence_bundle=evidence)
         self.assertTrue(good_audit["ok"], good_audit)
         self.assertEqual(good_audit["verdict"], "PASS")
         self.assertEqual(good_audit["p0_count"], 0)
         good_verdict = evaluate_verdict(
-            {"reviews": [{"reviewer": "r1", "total_score": 95, "p0_count": 0}]},
+            {"reviews": [{"reviewer": "r1", "total_score": 95}, {"reviewer": "r2", "total_score": 96}]},
             round_num=1,
             profile_dir=self.warm,
             dna_audit=good_audit,

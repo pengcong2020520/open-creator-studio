@@ -6,6 +6,8 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+
+from tests.media_fixtures import attach_media
 import wave
 import struct
 from pathlib import Path
@@ -178,6 +180,7 @@ class TestPhase3FxPipeline(unittest.TestCase):
             ]
         }
         sl_fp = self.tmp / "shotlist.json"
+        attach_media(shotlist, self.tmp, fx_only=True)
         sl_fp.write_text(json.dumps(shotlist, ensure_ascii=False), encoding="utf-8")
 
         warm_out = self.tmp / "fx_plan_warm.json"
@@ -230,6 +233,7 @@ class TestPhase3FxPipeline(unittest.TestCase):
             ]
         }
         sl_fp = self.tmp / "sl_real.json"
+        attach_media(shotlist, self.tmp, fx_only=True)
         sl_fp.write_text(json.dumps(shotlist, ensure_ascii=False), encoding="utf-8")
 
         fx_plan_fp = self.tmp / "fx_plan.json"

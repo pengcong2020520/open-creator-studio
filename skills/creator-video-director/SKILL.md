@@ -17,6 +17,12 @@ description: profile 驱动的视频策划导演 Skill：读取 brand_visual.jso
 | `asset-copyboard` | 导出通用零外链离线一键素材采集看板（HTML + 可选 Markdown，工具名称全部读取 `asset_gap_list[].tool_name`，双语文案来自 `presets/i18n/`，零硬编码工具品牌名） |
 | `test` | 运行 `video_director` 回归单元测试 |
 
+## 从规划到实证
+
+规划只给出候选介质与待采集任务。传入配音清单时，按 `source_line` 关联拆拍，保留实际起点、停顿和尾垫。正式校验与剪辑、独立 QA 共用 `--asset-manifest`，示例见 [素材与评审契约](../../spec/creator-dna-v1/SPEC.md#素材与评审契约)。
+
+启用 `bespoke_motion_policy` 时，跨镜复用同一生成静帧的路径或 ID 会报 `E_DUP_GENERATED_IMAGE`。允许重复的参考图须在对应镜头标明 `reusable_reference: true`。
+
 ## 标准执行流程
 
 ```bash
@@ -29,9 +35,10 @@ description: profile 驱动的视频策划导演 Skill：读取 brand_visual.jso
   --mode review \
   --out-dir ./director_out
 
-# 2. 独立执行硬门禁校验（含 Opt-In 真实媒体与去单一模板校验）
+# 2. 有采集任务时，先执行第 4 步并填写素材清单，再独立校验
 ./engines/video_director/director.sh validate \
   --shotlist ./director_out/shotlist.json \
+  --asset-manifest ./director_out/assets.json \
   --profile ./my-profile
 
 # 3. 导出动态换肤的离线 HTML 审稿分镜板

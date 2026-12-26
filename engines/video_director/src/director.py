@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import html
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+from .evidence import duplicated_images, has_media, resolve_assets, shot_duration
 
 ENGINE_ROOT = Path(__file__).resolve().parents[1]
 I18N_DIR = ENGINE_ROOT / "presets" / "i18n"
@@ -41,7 +44,9 @@ VALID_ASSET_GAP_TYPES = {
     "custom",
 }
 _ASSET_GAP_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
-_FULFILLED_GAP_STATUSES = {"fulfilled", "resolved", "provided", "ready", "done", "verified"}
+_GAP_TYPES = {"real_ai_video": "ai_video_generation", "real_ai_image": "ai_image_generation",
+              "real_screencast": "real_browser_recording", "real_webpage_capture": "screen_capture",
+              "real_camera_footage": "real_camera_footage", "real_audio_waveform": "audio_sample"}
 
 _VISUAL_KIND_TO_DEFAULT_MEDIUM = {
     "screencast": "real_screencast",
@@ -291,98 +296,12 @@ def _resolve_shot_medium(shot: Dict[str, Any]) -> str:
     return _VISUAL_KIND_TO_DEFAULT_MEDIUM.get(vkind, "saas_text_card")
 
 
-def _is_shot_real_media(shot: Dict[str, Any], medium: str) -> bool:
-    if isinstance(shot.get("is_real_media"), bool):
-        return bool(shot["is_real_media"])
-    if medium in MOCK_UI_MEDIUMS or shot.get("is_mock_ui") is True:
-        return False
-    if medium in REAL_MEDIA_MEDIUMS or medium.startswith("real_"):
-        return True
-    if str(shot.get("media_source") or "").strip().lower() == "real":
-        return True
-    if str(shot.get("real_media_path") or "").strip():
-        return True
-    return False
-
-
 def _is_brief_missing_or_placeholder(brief: Any) -> bool:
     s = str(brief or "").strip()
     if s.lower() in PLACEHOLDER_BRIEFS:
         return True
     compact = re.sub(r"\s+", "", s)
     return len(compact) < 4
-
-
-def _collect_unfulfilled_p0_gaps(
-    shotlist: Dict[str, Any],
-    asset_manifest: Optional[Dict[str, Any]] = None,
-) -> List[Dict[str, Any]]:
-    fulfilled_ids: set[str] = set()
-    if isinstance(asset_manifest, dict):
-        for gid in asset_manifest.get("fulfilled_gap_ids") or []:
-            if str(gid).strip():
-                fulfilled_ids.add(str(gid).strip())
-        assets_map = asset_manifest.get("assets")
-        if isinstance(assets_map, dict):
-            for k, v in assets_map.items():
-                if isinstance(v, dict):
-                    st = str(v.get("status") or "").strip().lower()
-                    if v.get("fulfilled") is True or st in _FULFILLED_GAP_STATUSES or str(v.get("path") or v.get("resolved_path") or "").strip():
-                        fulfilled_ids.add(str(k).strip())
-                elif isinstance(v, str) and v.strip():
-                    fulfilled_ids.add(str(k).strip())
-        elif isinstance(assets_map, list):
-            for entry in assets_map:
-                if not isinstance(entry, dict):
-                    continue
-                gid = str(entry.get("gap_id") or entry.get("shot_id") or "").strip()
-                st = str(entry.get("status") or "").strip().lower()
-                if gid and (entry.get("fulfilled") is True or st in _FULFILLED_GAP_STATUSES or str(entry.get("path") or entry.get("resolved_path") or "").strip()):
-                    fulfilled_ids.add(gid)
-
-    unfulfilled: List[Dict[str, Any]] = []
-    seen_keys: set[str] = set()
-
-    for gap in (shotlist.get("asset_gap_list") or []):
-        if not isinstance(gap, dict):
-            continue
-        prio = str(gap.get("priority") or "P0").strip().upper()
-        if prio != "P0":
-            continue
-        gid = str(gap.get("gap_id") or gap.get("id") or "").strip()
-        sid = str(gap.get("shot_id") or "").strip()
-        st = str(gap.get("status") or "pending").strip().lower()
-        resolved = str(gap.get("resolved_path") or gap.get("asset_path") or "").strip()
-        is_done = (
-            bool(gap.get("fulfilled"))
-            or st in _FULFILLED_GAP_STATUSES
-            or bool(resolved)
-            or (gid and gid in fulfilled_ids)
-            or (sid and sid in fulfilled_ids)
-        )
-        if not is_done:
-            key = gid or sid or json.dumps(gap, sort_keys=True, ensure_ascii=False)
-            if key not in seen_keys:
-                seen_keys.add(key)
-                unfulfilled.append(gap)
-
-    for raw in (shotlist.get("unfulfilled_p0_asset_gaps") or []):
-        if isinstance(raw, dict):
-            gid = str(raw.get("gap_id") or raw.get("id") or "").strip()
-            sid = str(raw.get("shot_id") or "").strip()
-            if (gid and gid in fulfilled_ids) or (sid and sid in fulfilled_ids):
-                continue
-            key = gid or sid or json.dumps(raw, sort_keys=True, ensure_ascii=False)
-            if key not in seen_keys:
-                seen_keys.add(key)
-                unfulfilled.append(raw)
-        elif str(raw).strip():
-            sraw = str(raw).strip()
-            if sraw not in fulfilled_ids and sraw not in seen_keys:
-                seen_keys.add(sraw)
-                unfulfilled.append({"gap_id": sraw, "priority": "P0", "status": "pending"})
-
-    return unfulfilled
 
 
 def compute_shotlist_media_metrics(
@@ -392,7 +311,11 @@ def compute_shotlist_media_metrics(
     """Compute duration-weighted real-media, diversity, monotony, brief, and P0 gap metrics."""
     shots = list(shotlist.get("shots") or [])
     total_dur = 0.0
-    real_dur = 0.0
+    real_dur = planned_real = previous = 0.0
+    bound, unfulfilled_p0 = resolve_assets(shotlist, asset_manifest)
+    invalid = []
+    seen_shot_ids = set()
+    verified = []
     saas_dur = 0.0
     medium_durs: Dict[str, float] = {}
     max_consec = 0
@@ -403,13 +326,10 @@ def compute_shotlist_media_metrics(
 
     for idx, s in enumerate(shots):
         sid = str(s.get("shot_id") or f"S{idx + 1:02d}")
-        if s.get("duration_sec") is not None:
-            dur = max(0.0, float(s["duration_sec"]))
-        elif s.get("t_start") is not None and s.get("t_end") is not None:
-            dur = max(0.0, float(s["t_end"]) - float(s["t_start"]))
-        else:
-            dur = 1.0
-        eff_dur = dur if dur > 0.0 else 1.0
+        eff_dur, previous, valid_time = shot_duration(s, previous)
+        if not valid_time or sid in seen_shot_ids:
+            invalid.append(sid)
+        seen_shot_ids.add(sid)
         total_dur += eff_dur
 
         medium = _resolve_shot_medium(s)
@@ -423,8 +343,12 @@ def compute_shotlist_media_metrics(
         if cur_consec > max_consec:
             max_consec = cur_consec
 
-        if _is_shot_real_media(s, medium):
-            real_dur += eff_dur
+        if medium not in MOCK_UI_MEDIUMS and s.get("is_mock_ui") is not True:
+            if medium in REAL_MEDIA_MEDIUMS or medium.startswith("real_") or s.get("planned_real_media"):
+                planned_real += eff_dur
+            if medium not in SAAS_TEXT_CARD_MEDIUMS and has_media(bound.get(sid, {}), medium):
+                verified.append(sid)
+                real_dur += eff_dur
 
         is_saas = (
             bool(s["is_saas_text_card"])
@@ -449,14 +373,33 @@ def compute_shotlist_media_metrics(
             max_single_ratio = r
             dominant_medium = med
 
-    unfulfilled_p0 = _collect_unfulfilled_p0_gaps(shotlist, asset_manifest=asset_manifest)
+    declared = shotlist.get("total_duration_sec", previous)
+    if (not shots or type(declared) not in (float, int)
+            or not math.isclose(declared, previous, abs_tol=0.001)):
+        invalid.append("total_duration_sec")
+    board = (asset_manifest or {}).get("copyboard_path") or shotlist.get("copyboard_path")
+    board_ok = False
+    if isinstance(board, (str, Path)) and board:
+        try:
+            page = Path(board).read_text(encoding="utf-8")
+            board_ok = "class='copy-btn'" in page and all(
+                f"{html.escape(str(g.get('gap_id') or g.get('id') or f'G{i:02d}'))} · {html.escape(str(g['tool_name']).strip())}" in page
+                for i, g in enumerate(shotlist.get("asset_gap_list", []), 1) if isinstance(g, dict) and g.get("tool_name")
+            )
+        except (OSError, UnicodeError, ValueError):
+            pass
 
     return {
         "shot_count": len(shots),
-        "total_duration_sec": round(total_dur, 3),
-        "real_media_ratio": round(real_dur / denom, 4) if shots else 0.0,
-        "saas_text_card_ratio": round(saas_dur / denom, 4) if shots else 0.0,
-        "max_single_visual_medium_ratio": round(max_single_ratio, 4) if shots else 0.0,
+        "total_duration_sec": round(total_dur, 6),
+        "invalid_timeline_shots": invalid,
+        "duplicate_generated_images": duplicated_images(shots, bound),
+        "verified_real_media_shots": verified,
+        "planned_real_media_ratio": planned_real / denom,
+        "copyboard_verified": board_ok,
+        "real_media_ratio": real_dur / denom,
+        "saas_text_card_ratio": saas_dur / denom,
+        "max_single_visual_medium_ratio": max_single_ratio,
         "dominant_visual_medium": dominant_medium,
         "distinct_visual_media_count": len(medium_durs),
         "medium_distribution": {k: round(v / denom, 4) for k, v in sorted(medium_durs.items())},
@@ -467,6 +410,153 @@ def compute_shotlist_media_metrics(
         "mock_ui_demo_count": len(mock_ui_shots),
         "unfulfilled_p0_asset_gaps": unfulfilled_p0,
         "unfulfilled_p0_asset_gaps_count": len(unfulfilled_p0),
+    }
+
+
+def evaluate_media_gate(shotlist: dict, vis_auth: dict, bespoke: dict, asset_manifest=None,
+                        *, planning: bool = False, bespoke_enabled: bool = False) -> dict:
+    """One policy evaluator for the director, editing and independent QA."""
+    metrics = compute_shotlist_media_metrics(shotlist, asset_manifest=asset_manifest)
+    enforced = bool(vis_auth or bespoke) or bespoke_enabled
+
+    if not enforced:
+        return {
+            "ok": True,
+            "enforced": False,
+            "skipped": True,
+            "code": "SKIPPED_NOT_IN_DNA",
+            "verdict": "PASS",
+            "p0_count": 0,
+            "render_blocked": False,
+            **metrics,
+            "violations": [],
+        }
+
+    violations: List[Dict[str, Any]] = []
+
+    def add_p0(code: str, field: str, expected: Any, actual: Any, detail: str) -> None:
+        violations.append({
+            "code": code,
+            "severity": "P0",
+            "field": field,
+            "expected": expected,
+            "actual": actual,
+            "detail": detail,
+        })
+
+    block_p0_gaps = bool(vis_auth.get("block_render_on_unfulfilled_p0_gaps", False))
+    render_blocked = False
+
+    if metrics["invalid_timeline_shots"]:
+        add_p0("E_INVALID_SHOT_TIMELINE", "duration_sec", "consistent finite endpoints",
+               metrics["invalid_timeline_shots"], "Invalid or inconsistent shot timeline")
+    if bespoke_enabled and metrics["duplicate_generated_images"]:
+        add_p0("E_DUP_GENERATED_IMAGE", "generated_image", "distinct or explicitly reusable",
+               metrics["duplicate_generated_images"], "Generated static image reused across shots")
+    if vis_auth:
+        if vis_auth.get("require_creator_copyboard_for_web_tools") and not planning:
+            tools = [g for g in shotlist.get("asset_gap_list", []) if isinstance(g, dict) and g.get("tool_name")]
+            if tools and not metrics["copyboard_verified"]:
+                add_p0("E_MISSING_ASSET_COPYBOARD", "copyboard_path", "offline asset copyboard", None,
+                       "Web capture requires an exported copyboard")
+        req_real = bool(vis_auth.get("require_real_media_for_visual_topics", True))
+        if req_real and ("min_real_media_duration_ratio" in vis_auth or vis_auth.get("require_real_media_for_visual_topics")):
+            min_real = float(vis_auth.get("min_real_media_duration_ratio", 0))
+            actual = metrics["planned_real_media_ratio" if planning else "real_media_ratio"]
+            if actual < min_real or (min_real == 0 and actual == 0 and "min_real_media_duration_ratio" not in vis_auth):
+                add_p0(
+                    "E_MISSING_REQUIRED_REAL_MEDIA",
+                    "visual_authenticity_policy.min_real_media_duration_ratio",
+                    f">={min_real}",
+                    actual,
+                    f"real_media_ratio={actual:.3f} < DNA min {min_real:.3f}",
+                )
+        if bool(vis_auth.get("forbid_mock_ui_as_real_demo", False)) and metrics["mock_ui_demo_shots"]:
+            add_p0(
+                "E_MOCK_UI_AS_REAL_DEMO",
+                "visual_authenticity_policy.forbid_mock_ui_as_real_demo",
+                0,
+                metrics["mock_ui_demo_shots"],
+                f"mock UI demo forbidden by DNA on shots {metrics['mock_ui_demo_shots']}",
+            )
+        if not planning and block_p0_gaps and metrics["unfulfilled_p0_asset_gaps"]:
+            render_blocked = True
+            gap_ids = [
+                str(g.get("gap_id") or g.get("shot_id") or "P0_GAP")
+                for g in metrics["unfulfilled_p0_asset_gaps"]
+                if isinstance(g, dict)
+            ]
+            add_p0(
+                "E_UNFULFILLED_P0_ASSET_GAP",
+                "visual_authenticity_policy.block_render_on_unfulfilled_p0_gaps",
+                [],
+                gap_ids,
+                f"unfulfilled P0 asset gaps block render: {gap_ids}",
+            )
+
+    shot_count = int(metrics["shot_count"])
+    if bespoke:
+        if "max_saas_text_card_ratio" in bespoke:
+            max_saas = float(bespoke["max_saas_text_card_ratio"])
+            if metrics["saas_text_card_ratio"] > max_saas + 1e-9:
+                add_p0(
+                    "E_SINGLE_TEMPLATE_MONOTONY",
+                    "bespoke_motion_policy.max_saas_text_card_ratio",
+                    f"<={max_saas}",
+                    metrics["saas_text_card_ratio"],
+                    f"saas_text_card_ratio={metrics['saas_text_card_ratio']:.3f} > DNA max {max_saas:.3f}",
+                )
+        if "max_single_visual_medium_ratio" in bespoke and shot_count >= 3:
+            max_single = float(bespoke["max_single_visual_medium_ratio"])
+            if metrics["max_single_visual_medium_ratio"] > max_single + 1e-9:
+                add_p0(
+                    "E_SINGLE_TEMPLATE_MONOTONY",
+                    "bespoke_motion_policy.max_single_visual_medium_ratio",
+                    f"<={max_single}",
+                    metrics["max_single_visual_medium_ratio"],
+                    f"max_single_visual_medium_ratio={metrics['max_single_visual_medium_ratio']:.3f} "
+                    f"({metrics['dominant_visual_medium']}) > DNA max {max_single:.3f}",
+                )
+        if "min_distinct_visual_media" in bespoke and shot_count >= 2:
+            eff_min = min(int(bespoke["min_distinct_visual_media"]), shot_count)
+            if metrics["distinct_visual_media_count"] < eff_min:
+                add_p0(
+                    "E_SINGLE_TEMPLATE_MONOTONY",
+                    "bespoke_motion_policy.min_distinct_visual_media",
+                    f">={eff_min}",
+                    metrics["distinct_visual_media_count"],
+                    f"distinct_visual_media_count={metrics['distinct_visual_media_count']} < required {eff_min}",
+                )
+        if "max_consecutive_same_medium" in bespoke:
+            max_consec = int(bespoke["max_consecutive_same_medium"])
+            if metrics["max_consecutive_same_medium"] > max_consec:
+                add_p0(
+                    "E_CONSECUTIVE_SAME_MEDIUM",
+                    "bespoke_motion_policy.max_consecutive_same_medium",
+                    f"<={max_consec}",
+                    metrics["max_consecutive_same_medium"],
+                    f"max_consecutive_same_medium={metrics['max_consecutive_same_medium']} > DNA max {max_consec}",
+                )
+        if bool(bespoke.get("require_line_driven_visual_brief", False)) and metrics["missing_bespoke_brief_shots"]:
+            add_p0(
+                "E_MISSING_BESPOKE_MOTION_BRIEF",
+                "bespoke_motion_policy.require_line_driven_visual_brief",
+                "non-empty bespoke_motion_brief on every shot",
+                metrics["missing_bespoke_brief_shots"],
+                f"missing or placeholder bespoke_motion_brief on shots {metrics['missing_bespoke_brief_shots']}",
+            )
+
+    p0_count = len(violations)
+    return {
+        "ok": p0_count == 0,
+        "enforced": True,
+        "skipped": False,
+        "code": "PASS" if p0_count == 0 else violations[0]["code"],
+        "verdict": "REJECT" if p0_count > 0 else "PASS",
+        "p0_count": p0_count,
+        "render_blocked": render_blocked or p0_count > 0,
+        **metrics,
+        "violations": violations,
     }
 
 
@@ -625,13 +715,13 @@ def build_plan(
         raise ValueError("Script contains no speakable lines.")
 
     audio_beats: List[Dict[str, Any]] = []
-    if audio_manifest_path and audio_manifest_path.exists():
+    if audio_manifest_path is not None:
         mf = json.loads(audio_manifest_path.read_text(encoding="utf-8"))
         audio_beats = list(mf.get("beats") or [])
 
     cues_by_beat: Dict[int, List[Dict[str, Any]]] = {}
     standalone_inserts_after: Dict[int, List[Dict[str, Any]]] = {}
-    if cues_path and cues_path.exists():
+    if cues_path is not None:
         cd = json.loads(cues_path.read_text(encoding="utf-8"))
         for c in (cd.get("cues") or []):
             if c.get("standalone") and c.get("action_type") == "audio_insert":
@@ -641,24 +731,31 @@ def build_plan(
                 bi = int(c.get("beat_index", 1))
                 cues_by_beat.setdefault(bi, []).append(c)
 
+    if (any(not 1 <= k <= len(raw_lines) for k in cues_by_beat)
+            or any(not 0 <= k <= len(raw_lines) for k in standalone_inserts_after)):
+        raise ValueError("Cue refers to a missing source line")
+    insert_lengths = {}
+    if audio_manifest_path is not None:
+        from .timeline import bind_narration
+        source_lines = [_CUE_RE.sub("", s).strip() for s in raw_lines]
+        raw_lines, cues_by_beat, standalone_inserts_after, est_durations, insert_lengths, total_est = (
+            bind_narration(source_lines, mf, cues_by_beat, standalone_inserts_after)
+        )
+
     shots: List[Dict[str, Any]] = []
     cursor = 0.0
     total_lines = len(raw_lines)
-    raw_full_open_sec = float(ap.get("fullscreen_open_sec", 0.0)) if avatar_mode == "hybrid_restrained" else 0.0
-
-    min_beat_est = max(1.0, float(eg.get("shot_rhythm", {}).get("avg_shot_sec", 3.6)) * 0.6)
-    est_durations: List[float] = []
-    for idx, raw_line in enumerate(raw_lines):
-        clean_line = _CUE_RE.sub("", raw_line).strip()
-        if idx < len(audio_beats):
-            dur = max(0.8, float(audio_beats[idx]["end_s"]) - float(audio_beats[idx]["start_s"]))
-        else:
-            dur = max(round(min_beat_est, 2), round(len(re.sub(r"\s+", "", clean_line)) / max(1.5, target_cps), 2))
-        est_durations.append(dur)
+    raw_full_open_sec = float(ap.get("fullscreen_open_sec", 0.0))
     insert_default_dur = float(eg.get("shot_rhythm", {}).get("avg_shot_sec", 3.0))
     standalone_count = sum(len(v) for v in standalone_inserts_after.values())
-    standalone_dur_total = insert_default_dur * standalone_count
-    total_est = sum(est_durations) + standalone_dur_total
+    if audio_manifest_path is None:
+        min_beat_est = max(1.0, float(eg.get("shot_rhythm", {}).get("avg_shot_sec", 3.6)) * 0.6)
+        est_durations = [
+            max(round(min_beat_est, 2),
+                round(len(re.sub(r"\s+", "", _CUE_RE.sub("", line))) / max(1.5, target_cps), 2))
+            for line in raw_lines
+        ]
+        total_est = sum(est_durations) + insert_default_dur * standalone_count
     total_shots_est = total_lines + standalone_count
     planned_medium_durs: Dict[str, float] = {}
     planned_prev_mediums: List[str] = []
@@ -666,12 +763,10 @@ def build_plan(
 
     avatar_time_used = 0.0
     avatar_budget = total_est * float(ap.get("max_ratio", 0.0)) if avatar_mode != "none" else 0.0
-    full_open_sec = raw_full_open_sec
-    if avatar_mode == "hybrid_restrained" and full_open_sec > 0 and avatar_budget > 0:
-        if full_open_sec > avatar_budget:
-            full_open_sec = round(avatar_budget, 3) if avatar_budget >= 1.5 else 0.0
+    full_open_sec = min(raw_full_open_sec, avatar_budget)
+    host_budget = min(avatar_budget, total_est * float(ap.get("target_ratio", 0.0)))
+    max_full_sec = float(ap.get("fullscreen_open_max_sec") or 0.0)
 
-    # Circle PiP placement anchors configurable via edit_grammar.avatar_policy.circle_anchors_norm
     custom_anchors = ap.get("circle_anchors_norm")
     circle_target_indices: set[int] = set()
     if avatar_mode == "circle_only" and total_lines >= 4:
@@ -686,12 +781,15 @@ def build_plan(
     elif avatar_mode == "hybrid_restrained" and total_lines >= 2:
         circle_target_indices = {max(1, total_lines // 2)}
 
+    if avatar_mode == "circle_only" and not circle_target_indices:
+        circle_target_indices.add(total_lines // 2)
+
     def _emit_standalone_inserts(after_beat_num: int) -> None:
         nonlocal cursor, planned_real_dur
         for ins in standalone_inserts_after.get(after_beat_num, []):
-            dur_ins = round(insert_default_dur, 3)
-            ts_ins = round(cursor, 3)
-            te_ins = round(cursor + dur_ins, 3)
+            dur_ins = round(insert_lengths.get(after_beat_num, insert_default_dur), 6)
+            ts_ins = round(cursor, 6)
+            te_ins = round(cursor + dur_ins, 6)
             cursor = te_ins
             ins_excerpt = str(ins.get("text") or "PAUSE_CLICK_PLAY")[:120]
             ins_entry: Dict[str, Any] = {
@@ -720,7 +818,8 @@ def build_plan(
             if track_bespoke_media:
                 ins_med = "real_audio_waveform"
                 ins_entry["visual_medium"] = ins_med
-                ins_entry["is_real_media"] = True
+                ins_entry["planned_real_media"] = True
+                ins_entry["is_real_media"] = False
                 ins_entry["bespoke_motion_brief"] = _build_bespoke_brief(ins_med, ins_excerpt, i18n)
                 planned_medium_durs[ins_med] = planned_medium_durs.get(ins_med, 0.0) + dur_ins
                 planned_prev_mediums.append(ins_med)
@@ -748,9 +847,11 @@ def build_plan(
         clean_line = _CUE_RE.sub("", raw_line).strip()
         beat_cues = cues_by_beat.get(idx + 1, [])
         has_pause_play = ("PAUSE_CLICK_PLAY" in raw_line) or any(c.get("action_type") == "audio_insert" for c in beat_cues)
-        dur = round(est_durations[idx], 3)
-        t_start = round(cursor, 3)
-        t_end = round(cursor + dur, 3)
+        dur = round(est_durations[idx], 6)
+        t_start = round(cursor, 6)
+        if audio_beats and (idx or 0 in insert_lengths):
+            t_start = float(audio_beats[idx]["start_s"])
+        t_end = round(t_start + dur, 6)
         cursor = t_end
 
         vkind = _choose_visual_kind(
@@ -763,13 +864,23 @@ def build_plan(
         fx_recipe = fx_tag_map.get(fx_tag, "clean_hold") if fx_on else "none"
 
         shot_avatar_role = "none"
-        if avatar_mode == "hybrid_restrained" and idx == 0 and full_open_sec > 0 and not has_pause_play:
-            shot_avatar_role = "full_open"
-            avatar_time_used += min(dur, full_open_sec)
-        elif avatar_mode in {"hybrid_restrained", "circle_only"} and ap.get("circle_pip_enabled") and not has_pause_play:
-            if idx in circle_target_indices and (avatar_time_used + dur <= avatar_budget or (avatar_time_used == 0.0 and dur <= avatar_budget + 0.01)):
-                shot_avatar_role = "round_corner"
-                avatar_time_used += dur
+        avatar_sec = 0.0
+        remaining = max(0.0, avatar_budget - avatar_time_used)
+        if not has_pause_play and remaining > 0:
+            if avatar_mode in {"talking_head", "full_host", "custom"}:
+                available = min(dur, max(0.0, host_budget - avatar_time_used))
+                if max_full_sec > 0:
+                    shot_avatar_role, avatar_sec = "full_open", min(available, max_full_sec)
+                elif ap.get("circle_pip_enabled"):
+                    shot_avatar_role, avatar_sec = "round_corner", available
+            elif avatar_mode == "hybrid_restrained" and idx == 0:
+                shot_avatar_role, avatar_sec = "full_open", min(dur, full_open_sec)
+            elif idx in circle_target_indices and ap.get("circle_pip_enabled"):
+                shot_avatar_role, avatar_sec = "round_corner", min(dur, remaining, host_budget)
+        avatar_sec = math.floor((avatar_sec + 1e-9) * 1000) / 1000
+        if avatar_sec <= 0:
+            shot_avatar_role = "none"
+        avatar_time_used += avatar_sec
 
         if vkind == "avatar_full_open" and shot_avatar_role != "full_open":
             vkind = "motion_card"
@@ -793,7 +904,7 @@ def build_plan(
             "viewer_gain": gain_text,
             "relevance_proof": "anchored_to_spoken_beat",
             "avatar_role": shot_avatar_role,
-            "avatar_sec": round(min(dur, full_open_sec) if shot_avatar_role == "full_open" else (dur if shot_avatar_role == "round_corner" else 0.0), 3),
+            "avatar_sec": avatar_sec,
             "bottom_caption_layers": 0 if has_pause_play else 1,
             "caption_policy": "pure_listen_zero_caption" if has_pause_play else "concise_single_line",
             "is_decorative_waveform": False,
@@ -805,6 +916,11 @@ def build_plan(
             "bgm_energy": bgm_energy,
             "layout_mode": "split_theory_demo" if (split_enabled and is_demo_shot) else "full_frame",
         }
+        if audio_beats:
+            beat = audio_beats[idx]
+            shot_entry.update(audio_beat_id=beat.get("id", f"B{idx + 1:02d}"),
+                              source_line=beat.get("source_line", idx + 1),
+                              narration_start_s=beat["start_s"], narration_end_s=beat["end_s"])
         if media_fit_mode is not None:
             shot_entry["media_fit_mode"] = media_fit_mode
         if max_zoom_scale is not None:
@@ -834,7 +950,8 @@ def build_plan(
             )
             is_real_med = chosen_medium in REAL_MEDIA_MEDIUMS or chosen_medium.startswith("real_")
             shot_entry["visual_medium"] = chosen_medium
-            shot_entry["is_real_media"] = is_real_med
+            shot_entry["planned_real_media"] = is_real_med
+            shot_entry["is_real_media"] = False
             shot_entry["bespoke_motion_brief"] = _build_bespoke_brief(chosen_medium, clean_line, i18n)
             planned_medium_durs[chosen_medium] = planned_medium_durs.get(chosen_medium, 0.0) + dur
             planned_prev_mediums.append(chosen_medium)
@@ -863,7 +980,13 @@ def build_plan(
         "chapter_taxonomy": chapter_taxonomy,
         "visual_authenticity_policy": vis_auth_policy,
         "bespoke_motion_policy": bespoke_policy,
-        "asset_gap_list": [],
+        "asset_gap_list": [
+            {"gap_id": f"capture-{s['shot_id']}", "shot_id": s["shot_id"], "priority": "P0",
+             "gap_type": _GAP_TYPES.get(s["visual_medium"], "custom"), "status": "pending", "requires_media": True,
+             "capture_instruction": s["bespoke_motion_brief"]}
+            for s in shots if s.get("planned_real_media") and vis_auth_policy
+            and vis_auth_policy.get("require_real_media_for_visual_topics", "min_real_media_duration_ratio" in vis_auth_policy)
+        ],
         "fx_ratio": actual_fx_ratio,
         "theme": {
             "theme_name": bv["theme_name"],
@@ -873,7 +996,7 @@ def build_plan(
         },
         "aspect_profiles": eg["aspect_profiles"],
         "avatar_policy": ap,
-        "total_duration_sec": round(cursor, 3),
+        "total_duration_sec": round(cursor, 6),
         "shot_count": len(shots),
         "shots": shots,
     }
@@ -882,7 +1005,7 @@ def build_plan(
         shotlist["platform"] = eff_platform
         shotlist["title_check"] = title_check
 
-    report = validate_shotlist(shotlist, profile_dir=profile_dir)
+    report = validate_shotlist(shotlist, profile_dir=profile_dir, planning=True)
     fx_family_disp = (motion_fx or {}).get("fx_family") or "none"
     treatment_lines = [
         f"# {ui.get('treatment_title', 'Video Director Treatment')} · {prof['display_name']}",
@@ -915,7 +1038,8 @@ def build_plan(
     return {"ok": report["ok"], "shotlist": shotlist, "report": report, "treatment_md": treatment_md}
 
 
-def validate_shotlist(shotlist: Dict[str, Any], profile_dir: Optional[Path] = None) -> Dict[str, Any]:
+def validate_shotlist(shotlist: Dict[str, Any], profile_dir: Optional[Path] = None, *,
+                      asset_manifest: Optional[dict] = None, planning: bool = False) -> Dict[str, Any]:
     """Run all 5 executable hard gates on shotlist.json using DNA or shotlist snapshots."""
     errors: List[Dict[str, str]] = []
 
@@ -928,6 +1052,7 @@ def validate_shotlist(shotlist: Dict[str, Any], profile_dir: Optional[Path] = No
         if isinstance(shotlist.get("visual_authenticity_policy"), dict)
         else {}
     )
+    bespoke_enabled = isinstance(shotlist.get("bespoke_motion_policy"), dict)
     bespoke_rule = (
         dict(shotlist["bespoke_motion_policy"])
         if isinstance(shotlist.get("bespoke_motion_policy"), dict)
@@ -957,6 +1082,7 @@ def validate_shotlist(shotlist: Dict[str, Any], profile_dir: Optional[Path] = No
                 if isinstance(eg.get("visual_authenticity_policy"), dict)
                 else {}
             )
+            bespoke_enabled = isinstance(eg.get("bespoke_motion_policy"), dict)
             bespoke_rule = (
                 dict(eg["bespoke_motion_policy"])
                 if isinstance(eg.get("bespoke_motion_policy"), dict)
@@ -1000,9 +1126,9 @@ def validate_shotlist(shotlist: Dict[str, Any], profile_dir: Optional[Path] = No
 
     for i, s in enumerate(shots):
         sid = str(s.get("shot_id") or f"S{i + 1:02d}")
-        ts = float(s.get("t_start", -1.0))
-        te = float(s.get("t_end", -1.0))
-        if ts < 0 or te <= ts:
+        dur, te, valid_time = shot_duration(s, prev_end)
+        ts = te - dur
+        if not valid_time:
             fail("schema_timeline", "E_BAD_TIME_RANGE", f"{sid}: invalid range {ts}..{te}")
         if i > 0 and abs(ts - prev_end) > 0.05:
             fail("schema_timeline", "E_TIMELINE_GAP_OR_OVERLAP", f"{sid}: starts at {ts}, expected ~{prev_end}")
@@ -1090,89 +1216,12 @@ def validate_shotlist(shotlist: Dict[str, Any], profile_dir: Optional[Path] = No
                     f"asset_gap_list[{idx_g}].gap_type {gtype!r} must be a lowercase slug (e.g. 'ai_video_generation')",
                 )
 
-    media_metrics = compute_shotlist_media_metrics(shotlist)
-    gates_checked = 5
-
-    # Opt-In Gate 6: visual_authenticity_policy (only when explicitly declared in DNA/shotlist)
-    if vis_auth_rule:
-        gates_checked += 1
-        req_real = bool(vis_auth_rule.get("require_real_media_for_visual_topics", True))
-        if req_real and "min_real_media_duration_ratio" in vis_auth_rule:
-            min_real = float(vis_auth_rule["min_real_media_duration_ratio"])
-            if media_metrics["real_media_ratio"] < min_real - 1e-9:
-                fail(
-                    "visual_authenticity",
-                    "E_MISSING_REQUIRED_REAL_MEDIA",
-                    f"real_media_ratio={media_metrics['real_media_ratio']:.3f} < DNA min {min_real:.3f}",
-                    severity="P0",
-                )
-        if bool(vis_auth_rule.get("forbid_mock_ui_as_real_demo", False)) and media_metrics["mock_ui_demo_shots"]:
-            fail(
-                "visual_authenticity",
-                "E_MOCK_UI_AS_REAL_DEMO",
-                f"mock UI demo forbidden by DNA on shots {media_metrics['mock_ui_demo_shots']}",
-                severity="P0",
-            )
-        if bool(vis_auth_rule.get("block_render_on_unfulfilled_p0_gaps", False)) and media_metrics["unfulfilled_p0_asset_gaps"]:
-            gap_ids = [
-                str(g.get("gap_id") or g.get("shot_id") or "P0_GAP")
-                for g in media_metrics["unfulfilled_p0_asset_gaps"]
-                if isinstance(g, dict)
-            ]
-            fail(
-                "visual_authenticity",
-                "E_UNFULFILLED_P0_ASSET_GAP",
-                f"unfulfilled P0 asset gaps block render: {gap_ids}",
-                severity="P0",
-            )
-
-    # Opt-In Gate 7: bespoke_motion_policy (only when explicitly declared in DNA/shotlist)
-    if bespoke_rule:
-        gates_checked += 1
-        if "max_saas_text_card_ratio" in bespoke_rule:
-            max_saas = float(bespoke_rule["max_saas_text_card_ratio"])
-            if media_metrics["saas_text_card_ratio"] > max_saas + 1e-9:
-                fail(
-                    "bespoke_motion",
-                    "E_SINGLE_TEMPLATE_MONOTONY",
-                    f"saas_text_card_ratio={media_metrics['saas_text_card_ratio']:.3f} > DNA max {max_saas:.3f}",
-                    severity="P0",
-                )
-        if "max_single_visual_medium_ratio" in bespoke_rule and len(shots) >= 3:
-            max_single = float(bespoke_rule["max_single_visual_medium_ratio"])
-            if media_metrics["max_single_visual_medium_ratio"] > max_single + 1e-9:
-                fail(
-                    "bespoke_motion",
-                    "E_SINGLE_TEMPLATE_MONOTONY",
-                    f"max_single_visual_medium_ratio={media_metrics['max_single_visual_medium_ratio']:.3f} "
-                    f"({media_metrics['dominant_visual_medium']}) > DNA max {max_single:.3f}",
-                    severity="P0",
-                )
-        if "min_distinct_visual_media" in bespoke_rule and len(shots) >= 2:
-            eff_min_distinct = min(int(bespoke_rule["min_distinct_visual_media"]), len(shots))
-            if media_metrics["distinct_visual_media_count"] < eff_min_distinct:
-                fail(
-                    "bespoke_motion",
-                    "E_SINGLE_TEMPLATE_MONOTONY",
-                    f"distinct_visual_media_count={media_metrics['distinct_visual_media_count']} < required {eff_min_distinct}",
-                    severity="P0",
-                )
-        if "max_consecutive_same_medium" in bespoke_rule:
-            max_consec = int(bespoke_rule["max_consecutive_same_medium"])
-            if media_metrics["max_consecutive_same_medium"] > max_consec:
-                fail(
-                    "bespoke_motion",
-                    "E_CONSECUTIVE_SAME_MEDIUM",
-                    f"max_consecutive_same_medium={media_metrics['max_consecutive_same_medium']} > DNA max {max_consec}",
-                    severity="P0",
-                )
-        if bool(bespoke_rule.get("require_line_driven_visual_brief", False)) and media_metrics["missing_bespoke_brief_shots"]:
-            fail(
-                "bespoke_motion",
-                "E_MISSING_BESPOKE_MOTION_BRIEF",
-                f"missing or placeholder bespoke_motion_brief on shots {media_metrics['missing_bespoke_brief_shots']}",
-                severity="P0",
-            )
+    media = evaluate_media_gate(shotlist, vis_auth_rule, bespoke_rule, asset_manifest,
+                                planning=planning, bespoke_enabled=bespoke_enabled)
+    gates_checked = 5 + int(bool(vis_auth_rule)) + int(bespoke_enabled)
+    for violation in media["violations"]:
+        gate = "bespoke_motion" if violation["field"].startswith("bespoke_motion") else "visual_authenticity"
+        fail(gate, violation["code"], violation["detail"], severity="P0")
 
     p0_count = sum(1 for e in errors if e.get("severity") == "P0")
     return {
@@ -1183,7 +1232,8 @@ def validate_shotlist(shotlist: Dict[str, Any], profile_dir: Optional[Path] = No
         "total_duration_sec": round(total_dur, 3),
         "still_ratio": round(static_dur / max(0.001, total_dur), 3),
         "avatar_ratio": round(avatar_dur / max(0.001, total_dur), 3),
-        "media_authenticity_metrics": media_metrics,
+        "planning_only": planning,
+        "media_authenticity_metrics": media,
         "errors": errors,
     }
 
@@ -2125,9 +2175,9 @@ def export_asset_copyboard(
         tool_name = str(g.get("tool_name") or "").strip() or unspecified_tool
         if tool_name not in tools_referenced:
             tools_referenced.append(tool_name)
-        st_raw = str(g.get("status") or "pending").strip().lower()
-        resolved = str(g.get("resolved_path") or g.get("asset_path") or "").strip()
-        is_fulfilled = bool(g.get("fulfilled")) or st_raw in _FULFILLED_GAP_STATUSES or bool(resolved)
+        _, pending = resolve_assets({**shotlist, "asset_gap_list": [{**g, "priority": "P0"}],
+                                     "unfulfilled_p0_asset_gaps": []}, None)
+        is_fulfilled = not pending
         prompt_text = str(g.get("prompt") or g.get("capture_instruction") or "").strip()
         notes_text = str(g.get("notes") or "").strip()
         normalized_gaps.append({
