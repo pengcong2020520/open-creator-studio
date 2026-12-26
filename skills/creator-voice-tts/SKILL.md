@@ -7,6 +7,8 @@ description: 底座可配置的本地语音工程闭环 Skill（参考默认 Qwe
 
 本 Skill 读取 `creator-dna/v1` 中的 `public/voice_lexicon.json`、`public/style_dna.json` 与本地 `private/voice/voice_config.json`，通过 `engines/voice_tts/voice.sh` 固化 `v2.6` 全套稳态长音频工程门禁（纯 Python 标准库，0 外部付费 API）。
 
+本页的 `./engines/…` 命令从仓库根目录运行。安装后，在创作目录用 `"<技能安装目录>/ocs" voice_tts` 替换脚本路径，保留其余参数。先加 `--help` 验证入口。
+
 ## 可用子命令速查
 
 | 子命令 | 核心作用 |

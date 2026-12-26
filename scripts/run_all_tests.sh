@@ -47,9 +47,7 @@ echo "=== [13/15] creator-video-editing ==="
 echo "=== [14/15] creator-qa-reviewer ==="
 ./engines/qa_reviewer/review.sh test
 
-echo "=== [15/15] Validate all community presets (including blank-neutral) ==="
-./engines/profile_coach/coach.sh validate --profile ./community-profiles/blank-neutral
-./engines/profile_coach/coach.sh validate --profile ./community-profiles/tech-warm-paper
-./engines/profile_coach/coach.sh validate --profile ./community-profiles/geek-dark-minimal
+echo "=== [15/15] Validate, privacy-check and round-trip every community profile ==="
+python3 -B scripts/check_community_profiles.py --root ./community-profiles
 
 echo "ALL_TESTS_AND_GATES_PASSED"

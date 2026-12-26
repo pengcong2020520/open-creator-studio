@@ -124,6 +124,9 @@
             "new_followers": { "type": ["number", "null"] }
           }
         },
+        "observed_in_capture": { "type": "boolean" },
+        "last_observed_at": { "type": ["string", "null"] },
+        "observed_metrics": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
         "delta_since_prev": {
           "type": "object",
           "properties": {

@@ -6,10 +6,11 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from engines.platform_policy import URL_RE, platform_policy
+from .cues import parse_script
+
 ENGINE_ROOT = Path(__file__).resolve().parents[1]
 LOCALES_DIR = ENGINE_ROOT / "presets" / "locales"
-URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
-STRIP_CUE_RE = re.compile(r"【[^】]*】")
 
 
 def _resolve_public_dir(profile_dir: Path) -> Path:
@@ -35,34 +36,7 @@ def _load_locale_ruleset(locale: Optional[str]) -> Dict[str, Any]:
     return {}
 
 
-def _platform_policy(ch: Dict[str, Any], plat: str) -> Dict[str, Any]:
-    plat_l = plat.lower()
-    p_entry: Dict[str, Any] = {}
-    for item in ch.get("platforms") or []:
-        if isinstance(item, dict) and str(item.get("platform") or "").lower() == plat_l:
-            p_entry = item
-            break
-    pcg = ch.get("platform_compliance_gates") if isinstance(ch.get("platform_compliance_gates"), dict) else {}
-    per_plat = pcg.get("per_platform") if isinstance(pcg.get("per_platform"), dict) else {}
-    p_gate = per_plat.get(plat_l) if isinstance(per_plat.get(plat_l), dict) else {}
-
-    forbid_urls = bool(
-        p_gate["forbid_external_urls"]
-        if "forbid_external_urls" in p_gate
-        else (str(p_entry.get("compliance_profile") or "") == "clean_no_external_links")
-    )
-    global_banned = [str(w).strip() for w in (pcg.get("global_banned_terms") or []) if str(w).strip()]
-    strict_zero = [str(w).strip() for w in (p_gate.get("strict_zero_terms") or []) if str(w).strip()]
-    max_title_chars = p_gate.get("max_title_chars")
-    return {
-        "forbid_external_urls": forbid_urls,
-        "global_banned_terms": global_banned,
-        "strict_zero_terms": strict_zero,
-        "max_title_chars": int(max_title_chars) if max_title_chars is not None else None,
-    }
-
-
-def _load_profile_rules(
+def load_profile_rules(
     profile_dir: Optional[Path],
     ruleset: Optional[str] = None,
 ) -> Dict[str, Any]:
@@ -202,7 +176,12 @@ def lint_title(
     ruleset: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Validate candidate video title against title_grammar and generic per-platform compliance gates."""
-    rules = _load_profile_rules(profile_dir, ruleset=ruleset)
+    rules = load_profile_rules(profile_dir, ruleset=ruleset)
+    return check_title(title, rules, platform)
+
+
+def check_title(title: str, rules: dict, platform: Optional[str] = None) -> Dict[str, Any]:
+    """Check the final, rendered platform text against a loaded set of rules."""
     tg = rules.get("title_grammar") or {}
     ch = rules.get("channel_dna") or {}
     loc = rules.get("locale_pack") or {}
@@ -210,7 +189,7 @@ def lint_title(
         plats = ch.get("platforms") or []
         platform = str(plats[0]["platform"]) if plats and isinstance(plats[0], dict) else "default"
     plat = platform.lower()
-    p_pol = _platform_policy(ch, plat)
+    p_pol = platform_policy(ch, plat)
 
     clean = title.strip()
     length = len(clean)
@@ -229,12 +208,7 @@ def lint_title(
         if length > int(pcr[1]):
             add("P1", "title_over_preferred_range", f"Title length {length} > preferred max {pcr[1]}")
 
-    pmc = tg.get("platform_max_chars")
-    cap: Optional[int] = None
-    if isinstance(pmc, dict) and plat in pmc:
-        cap = int(pmc[plat])
-    elif p_pol["max_title_chars"] is not None:
-        cap = p_pol["max_title_chars"]
+    cap = p_pol["max_title_chars"]
     if cap is not None and length > cap:
         add("P0", "title_exceeds_platform_max", f"{plat} title length {length} > max {cap}")
 
@@ -280,7 +254,7 @@ def lint_script(
     title: Optional[str] = None,
     ruleset: Optional[str] = None,
 ) -> Dict[str, Any]:
-    rules = _load_profile_rules(profile_dir, ruleset=ruleset)
+    rules = load_profile_rules(profile_dir, ruleset=ruleset)
     eg_rules = rules.get("expression_guardrails") or {}
     ch = rules.get("channel_dna") or {}
     loc = rules.get("locale_pack") or {}
@@ -291,9 +265,9 @@ def lint_script(
         plats = ch.get("platforms") or []
         platform = str(plats[0]["platform"]) if plats and isinstance(plats[0], dict) else "default"
     plat = platform.lower()
-    p_pol = _platform_policy(ch, plat)
+    p_pol = platform_policy(ch, plat)
 
-    lines = script_text.splitlines()
+    parsed = parse_script(script_text, for_lint=True)
     findings: List[Dict[str, Any]] = []
 
     def add(severity: str, code: str, lineno: int, detail: str, fix_hint: str) -> None:
@@ -305,19 +279,8 @@ def lint_script(
             "fix_hint": fix_hint,
         })
 
-    # 1. Universal bracket balance check for 【...】 director tags
-    depth = 0
-    for lineno, line in enumerate(lines, start=1):
-        for ch_sym in line:
-            if ch_sym == "【":
-                depth += 1
-            elif ch_sym == "】":
-                depth -= 1
-                if depth < 0:
-                    add("P0", "unclosed_cue_bracket", lineno, "Extra closing bracket '】' detected", "Balance or remove unpaired 【...】 director cue")
-                    depth = 0
-    if depth > 0:
-        add("P0", "unclosed_cue_bracket", len(lines), f"{depth} unclosed '【' director bracket(s) detected", "Close all 【...】 cues before TTS")
+    for code, lineno, detail in parsed["errors"]:
+        add("P0", code, lineno, detail, "Check metadata, director cues and spoken text before TTS")
 
     toc_pat_str = str(loc.get("toc_opening_regex") or "").strip()
     toc_re = re.compile(toc_pat_str, re.IGNORECASE) if toc_pat_str else None
@@ -331,15 +294,9 @@ def lint_script(
     banned_global = list(dict.fromkeys(p_pol["global_banned_terms"] + rules["avoid_words"]))
 
     # 2. Line-by-line rule checks
-    non_empty_checked = 0
-    for lineno, raw_line in enumerate(lines, start=1):
-        s = raw_line.strip()
-        if not s or s.startswith("#"):
-            continue
-        spoken = STRIP_CUE_RE.sub("", s).strip()
-        if not spoken:
-            continue
-        non_empty_checked += 1
+    for paragraph in parsed["paragraphs"]:
+        lineno, spoken = paragraph["line"], paragraph["text"]
+        non_empty_checked = paragraph["beat_index"]
 
         if non_empty_checked <= 2:
             for opener in rules["avoid_openings"]:
@@ -385,7 +342,7 @@ def lint_script(
                 add("P1", "beat_too_long", lineno, f"Beat length {clean_len} > max {rules['max_beat_chars']}", hint)
 
     # 3. Document-level naturalness / sterility check (>= 400 spoken chars, only if DNA requests min thresholds)
-    all_spoken = STRIP_CUE_RE.sub("", "\n".join(ln for ln in lines if not ln.strip().startswith("#")))
+    all_spoken = parsed["clean_text"]
     char_count = len(re.sub(r"\s+", "", all_spoken))
     particle_hits = sum(all_spoken.count(p) for p in rules["particles"] if p)
     quirk_vocab = list(dict.fromkeys(rules["catchphrases"] + rules["transitions"]))

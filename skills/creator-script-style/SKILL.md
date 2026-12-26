@@ -7,6 +7,8 @@ description: 宿主 Agent 原生、0 外部 LLM API Key 强绑的口播稿风格
 
 本 Skill 采用 **宿主 Agent 原生起草润色 + 纯 Python 确定性硬门禁** 架构，通过 `engines/script_style/script.sh` 执行风格锚点检索、去 AI 味/合规检查、`【...】` 导演指令剥离与 `>=90%` 盲评门禁校验。
 
+本页的 `./engines/…` 命令从仓库根目录运行。安装后，在创作目录用 `"<技能安装目录>/ocs" script_style` 替换脚本路径，保留其余参数。先加 `--help` 验证入口。
+
 ## 可用子命令速查
 
 | 子命令 | 核心作用 |
@@ -16,6 +18,12 @@ description: 宿主 Agent 原生、0 外部 LLM API Key 强绑的口播稿风格
 | `strip-cues` | 剥离全部 `【...】` 导演指令并导出 `director_cues.json`，硬断言纯文本 0 残留 |
 | `review-gate` | 生成盲评评分 Rubric 或核验多视角盲评分数是否达到 DNA 配置阈值且 `0 P0`（阈值/轮数可由 DNA 或 CLI 指定，参考示例值 `90` / `3`） |
 | `test` | 运行 `script_style` 回归单元测试 |
+
+## 正文与盲评契约
+
+写稿、配音和分镜使用相同的正文顺序。开头的 YAML 元数据、标题和 Markdown 分隔线不朗读。清理结果保存原稿行号 `source_lines` 与正文摘要 `clean_sha256`。独立 `【PAUSE_CLICK_PLAY】` 的 `insert_after_beat` 记录前一正文段编号，开头为 0。正文为空、指令越界或清单不匹配时，请重新生成正文和清单。
+
+评分文件和每位评审均可提供 `p0_issues` 数组与非负整数 `p0_count`。同一层取两者较大值，再合并各层阻断项。写稿和终审均要求阻断数为零。
 
 ## 标准执行流程
 

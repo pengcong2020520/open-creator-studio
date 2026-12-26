@@ -7,6 +7,8 @@ description: profile 驱动的视频策划导演 Skill：读取 brand_visual.jso
 
 本 Skill 读取 `creator-dna/v1` 中的视觉与剪辑语法，通过 `engines/video_director/director.sh` 确定性生成分镜方案、执行 5 大硬门禁校验并渲染离线 HTML 分镜审稿板（0 外链 CDN、0 付费 API）。
 
+本页的 `./engines/…` 命令从仓库根目录运行。安装后，在创作目录用 `"<技能安装目录>/ocs" video_director` 替换脚本路径，保留其余参数。先加 `--help` 验证入口。
+
 ## 可用子命令速查
 
 | 子命令 | 核心作用 |

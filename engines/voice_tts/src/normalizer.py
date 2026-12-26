@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from engines.script_style.src.cues import parse_script
 from .pace import _resolve_sentence_pause_min_ms
 
 ENGINE_ROOT = Path(__file__).resolve().parents[1]
@@ -181,12 +182,11 @@ def apply_lexicon_with_boundaries(text: str, cfg: Dict[str, Any]) -> Tuple[str, 
 
 
 def _split_into_beats(
-    clean_text: str,
+    paragraphs: List[str],
     sweet_min: int,
     sweet_max: int,
     max_units: int,
 ) -> List[Dict[str, Any]]:
-    paragraphs = [p.strip() for p in clean_text.splitlines() if p.strip() and not p.strip().startswith("#")]
     beats = []
     for p_idx, para in enumerate(paragraphs):
         buf = ""
@@ -223,7 +223,8 @@ def normalize_script_to_plan(
     profile_dir: Optional[Path] = None,
     out_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
-    if "【" in raw_text or "】" in raw_text:
+    parsed = parse_script(raw_text)
+    if parsed["director_cues"]:
         raise ValueError(
             "Input text still contains director cue brackets '【' or '】'. "
             "Run script.sh strip-cues first before voice normalization."
@@ -236,7 +237,8 @@ def normalize_script_to_plan(
     target_rate = float(cfg["target_chars_per_sec"])
     cont_prefixes = tuple(str(p) for p in (cfg.get("continuous_head_prefixes") or []) if str(p))
 
-    raw_beats = _split_into_beats(raw_text, sweet_min=sweet_min, sweet_max=sweet_max, max_units=max_units)
+    paragraphs = [p["text"] for p in parsed["paragraphs"]]
+    raw_beats = _split_into_beats(paragraphs, sweet_min=sweet_min, sweet_max=sweet_max, max_units=max_units)
     bounded = []
     for beat in raw_beats:
         parts = _bounded_parts(beat["text"], cfg, max_units)
@@ -272,6 +274,7 @@ def normalize_script_to_plan(
         plan_beats.append({
             "id": f"B{idx + 1:02d}",
             "source_line": b["para_index"] + 1,
+            "script_line": parsed["source_lines"][b["para_index"]],
             "sentence_break_after": idx + 1 < len(raw_beats) and (
                 b["is_para_end"] or disp.endswith(("。", "！", "？", ".", "!", "?", "；", ";"))
             ),

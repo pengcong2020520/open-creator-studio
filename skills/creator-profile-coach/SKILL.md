@@ -7,6 +7,8 @@ description: 引导创作者建立、校验、迭代并分享符合 creator-dna/
 
 本 Skill 面向所有支持 Agent Skills 的宿主 Agent，采用 **0 外部 API Key 强绑、纯本地确定性引擎** 设计：认知提问、文案理解与标杆方法论拆解由当前宿主 Agent 完成，Schema 校验、统计分析、隐私拦截与打包切换由 `engines/profile_coach/coach.sh` 执行。
 
+本页的 `./engines/…` 命令从仓库根目录运行。安装后，在创作目录用 `"<技能安装目录>/ocs" profile_coach` 替换脚本路径，保留其余参数。先加 `--help` 验证入口。
+
 ## 可用子命令速查
 
 | 子命令 | 核心作用 |

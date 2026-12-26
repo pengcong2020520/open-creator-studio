@@ -16,7 +16,8 @@ usage() {
   cat <<'EOF'
 Usage: scripts/install_skills.sh [options]
 
-Install all 10 open-creator-studio Agent Skills into your host Agent skills directory.
+Install all 10 open-creator-studio Agent Skills and a project-relative ocs launcher.
+Keep the checkout in place. From another directory, run <target>/ocs profile_coach --help.
 
 Options:
   --target <dir>       Explicit target skills directory

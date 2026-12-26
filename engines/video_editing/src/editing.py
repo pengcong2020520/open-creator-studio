@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from engines.platform_policy import platform_policy, sanitize_copy
 from engines.video_director.src.director import evaluate_media_gate
 
 from .master_checks import contact_pages, media_duration, verify_master
@@ -21,7 +22,6 @@ from .fx_engine import (
 
 ENGINE_ROOT = Path(__file__).resolve().parents[1]
 LOCALES_DIR = ENGINE_ROOT / "presets" / "locales"
-URL_RE = re.compile(r"https?://[^\s，。！？；：、（）【】\"'<>]+", re.IGNORECASE)
 
 
 def _load_locale_rules(language: Optional[str]) -> Dict[str, Any]:
@@ -68,43 +68,6 @@ def _load_profile(profile_dir: Path) -> Dict[str, Any]:
         "brand_visual": json.loads((pub / "brand_visual.json").read_text(encoding="utf-8")),
         "edit_grammar": json.loads((pub / "edit_grammar.json").read_text(encoding="utf-8")),
         "channel_dna": json.loads((pub / "channel_dna.json").read_text(encoding="utf-8")),
-    }
-
-
-def _platform_entry(ch: Dict[str, Any], plat: str) -> Dict[str, Any]:
-    plat_l = plat.lower()
-    for p in ch.get("platforms") or []:
-        if isinstance(p, dict) and str(p.get("platform") or "").lower() == plat_l:
-            return p
-    return {}
-
-
-def _platform_gate(ch: Dict[str, Any], plat: str) -> Dict[str, Any]:
-    pcg = ch.get("platform_compliance_gates") if isinstance(ch.get("platform_compliance_gates"), dict) else {}
-    per_plat = pcg.get("per_platform") if isinstance(pcg.get("per_platform"), dict) else {}
-    p_gate = per_plat.get(plat.lower()) if isinstance(per_plat.get(plat.lower()), dict) else {}
-    p_entry = _platform_entry(ch, plat)
-
-    global_terms = [str(w).strip() for w in (pcg.get("global_banned_terms") or []) if str(w).strip()]
-    tr = ch.get("title_rules") if isinstance(ch.get("title_rules"), dict) else {}
-    avoid_words = [str(w).strip() for w in (tr.get("avoid_words") or []) if str(w).strip()]
-    strict_zero = [str(w).strip() for w in (p_gate.get("strict_zero_terms") or []) if str(w).strip()]
-    merged_terms = list(dict.fromkeys(global_terms + avoid_words + strict_zero))
-
-    is_clean = bool(
-        p_gate.get("forbid_external_urls")
-        if "forbid_external_urls" in p_gate
-        else (str(p_entry.get("compliance_profile") or "") == "clean_no_external_links")
-    )
-    publish_notes = str(p_gate.get("publish_notes") or p_entry.get("publish_notes") or "").strip()
-    return {
-        "platform": plat.lower(),
-        "preferred_aspect": str(p_entry.get("preferred_aspect") or ""),
-        "forbid_external_urls": is_clean,
-        "banned_terms": merged_terms,
-        "global_banned_terms": list(dict.fromkeys(global_terms + avoid_words)),
-        "publish_notes": publish_notes,
-        "require_dedicated_sanitized_assets": bool(p_gate.get("require_dedicated_sanitized_assets", False)),
     }
 
 
@@ -789,7 +752,7 @@ def audit_cover(spec: Dict[str, Any], profile_dir: Path, platform: Optional[str]
             fail("E_COVER_MISSING_KEYWORD", f"headline missing required keyword from {must_any[:5]}")
 
     plat_key = platform or (ch["platforms"][0]["platform"] if ch.get("platforms") else "")
-    gate = _platform_gate(ch, plat_key)
+    gate = platform_policy(ch, plat_key)
     banned_terms = gate["banned_terms"] if platform else gate["global_banned_terms"]
     for ew in banned_terms:
         matched = (ew.lower() in headline.lower()) if ew.isascii() else (ew in headline)
@@ -844,7 +807,7 @@ def build_master_plan(
 
     out_dir = out_dir.resolve()
     plat = (platform or (ch["platforms"][0]["platform"] if ch.get("platforms") else "default")).lower()
-    gate = _platform_gate(ch, plat)
+    gate = platform_policy(ch, plat)
     is_clean = gate["forbid_external_urls"]
 
     with_bgm_mp4 = out_dir / f"master_{plat}_with_bgm.mp4"
@@ -941,34 +904,6 @@ def build_master_plan(
     return {"ok": True, "plan_path": str(plan_fp), "plan": plan}
 
 
-def _sanitize_copy(
-    text: str,
-    strip_urls: bool,
-    banned_terms: List[str],
-    dangling_lead_re: Optional[re.Pattern[str]] = None,
-) -> Tuple[str, List[str]]:
-    out = text
-    warnings: List[str] = []
-    if strip_urls and URL_RE.search(out):
-        out = URL_RE.sub("", out)
-        if dangling_lead_re is not None:
-            out = dangling_lead_re.sub("", out)
-        warnings.append("removed_external_url")
-    for ew in banned_terms:
-        if not ew:
-            continue
-        if ew.isascii():
-            pat = re.compile(re.escape(ew), re.IGNORECASE)
-            if pat.search(out):
-                out = pat.sub("", out)
-                warnings.append(f"removed_banned_term:{ew}")
-        else:
-            if ew in out:
-                out = out.replace(ew, "")
-                warnings.append(f"removed_banned_term:{ew}")
-    return re.sub(r"\s{2,}", " ", out).strip(), warnings
-
-
 def package_delivery(
     profile_dir: Path,
     title: str,
@@ -1001,16 +936,9 @@ def package_delivery(
         raise ValueError("Encoded masters require a verified master plan")
 
     def clean(value: str, gate: dict, field: str) -> str:
-        # Deleting a term can join its neighbors into another forbidden expression.
-        text = " ".join(value.split())
-        while True:
-            result, warnings = _sanitize_copy(text, gate["forbid_external_urls"], gate["banned_terms"], dangling_re)
-            all_warnings.extend(f"{gate['platform']}:{field}:{x}" for x in warnings)
-            if not warnings:
-                return result
-            if result == text:
-                raise ValueError(f"Unable to sanitize {field} for {gate['platform']}")
-            text = result
+        result, warnings = sanitize_copy(value, gate, dangling_re)
+        all_warnings.extend(f"{gate['platform']}:{field}:{x}" for x in warnings)
+        return result
 
     def prepare(gate: dict) -> dict:
         items = []
@@ -1023,7 +951,7 @@ def package_delivery(
                 items.append({"time": stamp, "label": label})
         return {"title": clean(title, gate, "title"), "summary": clean(summary, gate, "summary"), "chapters": items}
 
-    gates = [_platform_gate(ch_dna, plat) for plat in platforms]
+    gates = [platform_policy(ch_dna, plat) for plat in platforms]
     common = prepare({"platform": "shared", "forbid_external_urls": any(g["forbid_external_urls"] for g in gates),
                       "banned_terms": list(dict.fromkeys(word for g in gates for word in g["banned_terms"]))})
     h_pack = labels.get("publish_copy_heading", "Publish Copy Pack")

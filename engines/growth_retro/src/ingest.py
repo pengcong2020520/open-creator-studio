@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import csv
 import datetime as dt
+import hashlib
 import json
 import math
 import os
 import tempfile
 from pathlib import Path
 from typing import Any
+
+from engines.profile_coach.src.transactions import directory_lock
 
 from .constants import DEFAULT_THRESHOLDS, DELTA_KEYS, METRIC_KEYS, PCT_METRIC_KEYS, is_valid_platform
 
@@ -112,6 +115,63 @@ def _empty_delta() -> dict[str, Any]:
     return {k: None for k in DELTA_KEYS}
 
 
+def _promotion_state(raw: dict, previous: dict | None = None) -> dict:
+    """Blank CSV cells retain prior observations. JSON null explicitly clears a field."""
+    nested = raw.get("promotion_audit")
+    if "promotion_audit" in raw and nested is None:
+        return dict(eligible=None, status=None, reject_reason=None)
+    if nested is not None and not isinstance(nested, dict):
+        raise ValueError("Expected a promotion audit object or null")
+    values = nested if nested is not None else {
+        k: raw["promotion_" + k] for k in ("eligible", "status", "reject_reason") if "promotion_" + k in raw
+    }
+    update = dict(values)
+    result = dict(eligible=None, status=None, reject_reason=None)
+    result.update(previous or {})
+    if not update:
+        return result
+    status = str(update.get("status") or "").strip() or None
+    eligible = _to_bool_or_none(update.get("eligible"))
+    reason = str(update.get("reject_reason") or "").strip() or None
+    code = (status or "").casefold()
+    accepted = code in {"approved", "accepted", "passed", "eligible", "normal", "通过", "已通过", "可投放"}
+    rejected = code in {"rejected", "restricted", "denied", "ineligible", "revoked", "拒绝", "受限", "不可投放"}
+    if (accepted and eligible is False) or (rejected and eligible is True):
+        raise ValueError("Contradictory promotion status and eligibility")
+    if eligible is True or accepted:
+        return dict(eligible=True, status=status, reject_reason=None)
+    if eligible is False or rejected or reason:
+        if "reject_reason" not in update and result.get("eligible") is False:
+            reason = result.get("reject_reason")
+        return dict(eligible=False, status=status, reject_reason=reason)
+    if "eligible" in update or "status" in update:
+        return dict(eligible=None, status=status, reject_reason=None)
+    if "reject_reason" in update:
+        result["reject_reason"] = None
+    return result
+
+
+def promotion_rejected(audit: dict) -> bool:
+    return _promotion_state({"promotion_audit": audit})["eligible"] is False
+
+
+def observed_metrics(rec: dict) -> dict:
+    """Preserve last-known values for display but never pair old counters with new denominators."""
+    if rec.get("observed_in_capture") is False:
+        return {}
+    data = rec.get("metrics") or {}
+    fields = rec.get("observed_metrics")
+    return {key: data.get(key) for key in fields} if isinstance(fields, list) else data
+
+
+def has_ctr_sample(metrics: dict, thresholds: dict, *, winning: bool = False) -> bool:
+    impressions = metrics.get("impressions")
+    minimum = thresholds["cover_ctr_min_impressions"]
+    if winning:
+        minimum = max(minimum, thresholds["winning_ctr_min_impressions"])
+    return metrics.get("cover_ctr_pct") is not None and impressions is not None and impressions > 0 and impressions >= minimum
+
+
 def normalize_record(raw: dict[str, Any]) -> tuple[str, str | None, list[str], dict[str, Any]]:
     """Normalize a single flat or nested record into (work_key, canonical_title, topic_tags, record)."""
     platform = str(raw.get("platform") or "").strip().lower()
@@ -146,31 +206,7 @@ def normalize_record(raw: dict[str, Any]) -> tuple[str, str | None, list[str], d
         else infer_format_variant(aspect, duration_sec)
     )
 
-    promo_raw = raw.get("promotion_audit") if isinstance(raw.get("promotion_audit"), dict) else None
-    if promo_raw is not None:
-        promotion_audit = {
-            "eligible": _to_bool_or_none(promo_raw.get("eligible")),
-            "status": str(promo_raw["status"]).strip() if promo_raw.get("status") not in (None, "") else None,
-            "reject_reason": (
-                str(promo_raw["reject_reason"]).strip()
-                if promo_raw.get("reject_reason") not in (None, "")
-                else None
-            ),
-        }
-    else:
-        promotion_audit = {
-            "eligible": _to_bool_or_none(raw.get("promotion_eligible")),
-            "status": (
-                str(raw["promotion_status"]).strip()
-                if raw.get("promotion_status") not in (None, "")
-                else None
-            ),
-            "reject_reason": (
-                str(raw["promotion_reject_reason"]).strip()
-                if raw.get("promotion_reject_reason") not in (None, "")
-                else None
-            ),
-        }
+    promotion_audit = _promotion_state(raw)
 
     aud_raw = raw.get("audience_signals") if isinstance(raw.get("audience_signals"), dict) else None
     if aud_raw is not None:
@@ -186,12 +222,6 @@ def normalize_record(raw: dict[str, Any]) -> tuple[str, str | None, list[str], d
             "friction_points": _to_str_list(raw.get("friction_points")),
         }
 
-    delta_raw = raw.get("delta_since_prev") if isinstance(raw.get("delta_since_prev"), dict) else {}
-    delta = _empty_delta()
-    for key in DELTA_KEYS:
-        if key in delta_raw:
-            delta[key] = _to_float_or_none(delta_raw.get(key), field_name=f"delta_{key}", allow_negative=True)
-
     record: dict[str, Any] = {
         "platform": platform,
         "platform_id": str(raw["platform_id"]).strip() if raw.get("platform_id") not in (None, "") else None,
@@ -204,7 +234,7 @@ def normalize_record(raw: dict[str, Any]) -> tuple[str, str | None, list[str], d
         "cover_style": str(raw["cover_style"]).strip() if raw.get("cover_style") not in (None, "") else None,
         "hook_type": str(raw["hook_type"]).strip() if raw.get("hook_type") not in (None, "") else None,
         "metrics": metrics,
-        "delta_since_prev": delta,
+        "delta_since_prev": _empty_delta(),
         "promotion_audit": promotion_audit,
         "audience_signals": audience_signals,
         "evidence_screenshots": _to_str_list(raw.get("evidence_screenshots")),
@@ -222,7 +252,8 @@ def _load_input_payload(input_path: Path) -> dict[str, Any]:
         delimiter = "\t" if suffix == ".tsv" else ","
         with input_path.open("r", encoding="utf-8-sig", newline="") as fh:
             reader = csv.DictReader(fh, delimiter=delimiter)
-            rows = [dict(row) for row in reader if any(str(v or "").strip() for v in row.values())]
+            rows = [{k: v for k, v in row.items() if str(v or "").strip()}
+                    for row in reader if any(str(v or "").strip() for v in row.values())]
         return {"collector": "byod-csv", "records": rows}
 
     data = json.loads(input_path.read_text(encoding="utf-8"))
@@ -261,22 +292,10 @@ def _index_snapshot_records(snapshot: dict[str, Any]) -> dict[tuple[str, ...], d
         wk = work["work_key"]
         for rec in work.get("records", []):
             key = _record_identity_key(wk, rec)
-            idx.setdefault(key, rec)
+            if key in idx:
+                raise ValueError(f"Duplicate record identity in snapshot: {key!r}")
+            idx[key] = rec
     return idx
-
-
-def _records_match(old_rec: dict[str, Any], new_rec: dict[str, Any]) -> bool:
-    if old_rec.get("platform") != new_rec.get("platform"):
-        return False
-    old_pid = old_rec.get("platform_id") or ""
-    new_pid = new_rec.get("platform_id") or ""
-    if old_pid or new_pid:
-        return bool(old_pid and new_pid and old_pid == new_pid)
-    old_var = old_rec.get("format_variant") or ""
-    new_var = new_rec.get("format_variant") or ""
-    if old_var or new_var:
-        return bool(old_var and new_var and old_var == new_var)
-    return True
 
 
 def _merge_record(old_rec: dict[str, Any], new_rec: dict[str, Any]) -> dict[str, Any]:
@@ -298,18 +317,8 @@ def _merge_record(old_rec: dict[str, Any], new_rec: dict[str, Any]) -> dict[str,
     # Keep delta_since_prev computed strictly against the pre-merge previous snapshot.
     merged["delta_since_prev"] = new_rec.get("delta_since_prev") or _empty_delta()
 
-    # Promotion audit: preserve existing subfields when new round omits them.
-    old_promo = merged.get("promotion_audit") or {"eligible": None, "status": None, "reject_reason": None}
-    new_promo = new_rec.get("promotion_audit") or {}
-    merged["promotion_audit"] = {
-        "eligible": new_promo.get("eligible") if new_promo.get("eligible") is not None else old_promo.get("eligible"),
-        "status": new_promo.get("status") if new_promo.get("status") not in (None, "") else old_promo.get("status"),
-        "reject_reason": (
-            new_promo.get("reject_reason")
-            if new_promo.get("reject_reason") not in (None, "")
-            else old_promo.get("reject_reason")
-        ),
-    }
+    for field in ("promotion_audit", "observed_in_capture", "last_observed_at", "observed_metrics"):
+        merged[field] = new_rec[field]
 
     # Audience signals: preserve existing non-empty lists when omitted.
     old_aud = merged.get("audience_signals") or {"top_questions": [], "positive_feedback": [], "friction_points": []}
@@ -329,7 +338,7 @@ def _merge_record(old_rec: dict[str, Any], new_rec: dict[str, Any]) -> dict[str,
 
 def _compute_delta(current_rec: dict[str, Any], prev_rec: dict[str, Any] | None) -> dict[str, Any]:
     if prev_rec is None:
-        return current_rec.get("delta_since_prev") or _empty_delta()
+        return _empty_delta()
     cur_m = current_rec.get("metrics", {})
     prev_m = prev_rec.get("metrics", {})
     delta: dict[str, Any] = {}
@@ -357,34 +366,23 @@ def _generate_alerts(
         wk = work["work_key"]
         for rec in work.get("records", []):
             plat = rec["platform"]
-            m = rec.get("metrics", {})
+            m = observed_metrics(rec)
             imp = m.get("impressions")
             ctr = m.get("cover_ctr_pct")
             b2 = m.get("bounce_2s_pct")
             b3 = m.get("bounce_3s_pct")
             promo = rec.get("promotion_audit") or {}
 
-            if ctr is not None and ctr < ctr_min:
-                if ctr == 0 and (imp is None or imp == 0):
-                    alerts.append(
-                        {
-                            "severity": "info",
-                            "platform": plat,
-                            "work_key": wk,
-                            "type": "low_ctr",
-                            "message": "封面点击率 0% 且缺少曝光分母，先核对样本后再判断是否优化封面",
-                        }
-                    )
-                else:
-                    alerts.append(
-                        {
-                            "severity": "medium",
-                            "platform": plat,
-                            "work_key": wk,
-                            "type": "low_ctr",
-                            "message": f"封面点击率偏低 ({ctr}%)，建议排查封面反差与标题钩子",
-                        }
-                    )
+            if ctr is not None and not has_ctr_sample(m, t):
+                alerts.append({
+                    "severity": "info", "platform": plat, "work_key": wk, "type": "ctr_sample_missing",
+                    "message": "曝光分母缺失或样本不足，请补录后再判断封面表现",
+                })
+            elif ctr is not None and ctr < ctr_min:
+                alerts.append({
+                    "severity": "medium", "platform": plat, "work_key": wk, "type": "low_ctr",
+                    "message": f"封面点击率偏低 ({ctr}%)，建议排查封面反差与标题钩子",
+                })
 
             if b2 is not None and b2 >= b2_high:
                 alerts.append(
@@ -407,7 +405,7 @@ def _generate_alerts(
                     }
                 )
 
-            if promo.get("eligible") is False or promo.get("reject_reason"):
+            if promotion_rejected(promo):
                 reason = promo.get("reject_reason") or "未提供原因"
                 alerts.append(
                     {
@@ -421,20 +419,27 @@ def _generate_alerts(
     return alerts
 
 
-def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _serialize(payload: dict) -> bytes:
+    return (json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
+
+
+def _atomic_write_json(path: Path, payload: dict[str, Any], *, exclusive: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    text = _serialize(payload)
     fd, tmp_name = tempfile.mkstemp(prefix=".tmp_", suffix=".json", dir=str(path.parent))
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        with os.fdopen(fd, "wb") as fh:
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp_name, path)
-    except Exception:
+        if exclusive:
+            # Link a complete, synced file without ever replacing someone else's history.
+            os.link(tmp_name, path)
+        else:
+            os.replace(tmp_name, path)
+    finally:
         if os.path.exists(tmp_name):
             os.unlink(tmp_name)
-        raise
 
 
 def _unique_snapshot_path(snapshots_dir: Path, capture_id: str) -> tuple[str, Path]:
@@ -443,12 +448,12 @@ def _unique_snapshot_path(snapshots_dir: Path, capture_id: str) -> tuple[str, Pa
     if not safe_id:
         safe_id = _default_capture_id()
     candidate = snapshots_dir / f"{safe_id}.json"
-    if not candidate.exists():
+    if not candidate.exists() and not candidate.is_symlink():
         return safe_id, candidate
     for idx in range(2, 1000):
         next_id = f"{safe_id}_r{idx}"
         cand = snapshots_dir / f"{next_id}.json"
-        if not cand.exists():
+        if not cand.exists() and not cand.is_symlink():
             return next_id, cand
     raise RuntimeError(f"Could not allocate unique snapshot file for capture_id={capture_id}")
 
@@ -461,7 +466,64 @@ def load_snapshot(path: Path) -> dict[str, Any]:
     return data
 
 
+def _recover_publication(data_dir: Path) -> None:
+    """Complete a publication interrupted after the exclusive snapshot but before latest."""
+    journal = data_dir / ".pending-capture.json"
+    if not journal.exists():
+        return
+    pending = json.loads(journal.read_text(encoding="utf-8"))
+    name = pending.get("name")
+    if not isinstance(name, str) or Path(name).name != name or not name.endswith(".json"):
+        raise ValueError("Invalid pending capture filename")
+    path = data_dir / "snapshots" / name
+    if path.is_symlink():
+        raise ValueError("Linked recovery snapshot")
+    if path.exists():
+        body = path.read_bytes()
+        if hashlib.sha256(body).hexdigest() != pending.get("sha256"):
+            raise ValueError("Interrupted publication has a different history entry. Review before continuing.")
+        _atomic_write_json(data_dir / "latest" / "summary.json", json.loads(body))
+    journal.unlink()
+
+
+def _publish(data_dir: Path, history: Path, latest: Path, snapshot: dict) -> None:
+    journal = data_dir / ".pending-capture.json"
+    _atomic_write_json(journal, {"name": history.name, "sha256": hashlib.sha256(_serialize(snapshot)).hexdigest()},
+                       exclusive=True)
+    try:
+        _atomic_write_json(history, snapshot, exclusive=True)
+    except OSError:
+        if not history.exists() or history.is_symlink() or history.read_bytes() != _serialize(snapshot):
+            journal.unlink()
+        raise
+    # A failed latest write leaves a verified, recoverable history entry for the next locked writer.
+    _atomic_write_json(latest, snapshot)
+    journal.unlink()
+
+
 def ingest_metrics(
+    data_dir: Path,
+    input_path: Path,
+    *,
+    capture_id: str | None = None,
+    captured_at: str | None = None,
+    collector: str | None = None,
+    merge_mode: str = "upsert",
+) -> dict[str, Any]:
+    """Serialize the full read/merge/publish operation across processes."""
+    if data_dir.is_symlink():
+        raise ValueError("Linked analytics directory")
+    data_dir.mkdir(parents=True, exist_ok=True)
+    with directory_lock(data_dir):
+        for name in ("latest", "latest/summary.json", "snapshots", ".pending-capture.json"):
+            if (data_dir / name).is_symlink():
+                raise ValueError(f"Linked analytics path: {name}")
+        _recover_publication(data_dir)
+        return _ingest_locked(data_dir, input_path, capture_id=capture_id, captured_at=captured_at,
+                              collector=collector, merge_mode=merge_mode)
+
+
+def _ingest_locked(
     data_dir: Path,
     input_path: Path,
     *,
@@ -486,7 +548,24 @@ def ingest_metrics(
         prev_snapshot = load_snapshot(latest_path)
     prev_index = _index_snapshot_records(prev_snapshot) if prev_snapshot else {}
 
-    # Normalize incoming works
+    # One identity index covers the compact, CSV, grouped, first, replace and upsert paths.
+    seen: dict[tuple[str, ...], int] = {}
+
+    def collect(raw, record, wk):
+        key = _record_identity_key(wk, record)
+        row = len(seen) + 1
+        if key in seen:
+            raise ValueError(f"Duplicate record identity at rows {seen[key]} and {row}: {key!r}")
+        seen[key] = row
+        old = prev_index.get(key)
+        prior_promo = (old or {}).get("promotion_audit") if merge_mode == "upsert" else None
+        record["promotion_audit"] = _promotion_state(raw, prior_promo)
+        record["observed_in_capture"] = True
+        record["last_observed_at"] = ts
+        record["observed_metrics"] = [k for k, v in record["metrics"].items() if v is not None]
+        record["delta_since_prev"] = _compute_delta(record, old)
+        return record
+
     incoming_works: dict[str, dict[str, Any]] = {}
     if "works_cross_platform" in payload:
         for work in payload["works_cross_platform"]:
@@ -508,8 +587,10 @@ def ingest_metrics(
                 merged_raw = dict(raw_rec)
                 merged_raw.setdefault("work_key", wk)
                 merged_raw.setdefault("canonical_title", work.get("canonical_title"))
-                _, _, _, norm_rec = normalize_record(merged_raw)
-                w_entry["records"].append(norm_rec)
+                raw_key, _, _, norm_rec = normalize_record(merged_raw)
+                if raw_key != wk:
+                    raise ValueError("Record work_key does not match its group")
+                w_entry["records"].append(collect(merged_raw, norm_rec, wk))
     else:
         for raw_rec in payload.get("records", []):
             wk, c_title, tags, norm_rec = normalize_record(raw_rec)
@@ -529,19 +610,14 @@ def ingest_metrics(
             for tag in tags:
                 if tag not in w_entry["topic_tags"]:
                     w_entry["topic_tags"].append(tag)
-            w_entry["records"].append(norm_rec)
+            w_entry["records"].append(collect(raw_rec, norm_rec, wk))
 
-    if not incoming_works:
+    if not seen or any(not work["records"] for work in incoming_works.values()):
         raise ValueError(f"No records found in input: {input_path}")
 
-    # Compute delta_since_prev on all incoming records
-    for wk, w_entry in incoming_works.items():
+    for w_entry in incoming_works.values():
         variants = list(w_entry.get("format_variants") or [])
         for rec in w_entry["records"]:
-            id_key = _record_identity_key(wk, rec)
-            prev_rec = prev_index.get(id_key)
-            if prev_rec is not None:
-                rec["delta_since_prev"] = _compute_delta(rec, prev_rec)
             v = rec.get("format_variant")
             if v and v not in variants:
                 variants.append(v)
@@ -551,7 +627,15 @@ def ingest_metrics(
     final_works_map: dict[str, dict[str, Any]] = {}
     if merge_mode == "upsert" and prev_snapshot is not None:
         for prev_work in prev_snapshot.get("works_cross_platform", []):
-            final_works_map[prev_work["work_key"]] = json.loads(json.dumps(prev_work))
+            prior = json.loads(json.dumps(prev_work))
+            if prior["work_key"] in final_works_map:
+                raise ValueError("Duplicate work group in previous snapshot")
+            for rec in prior["records"]:
+                rec["delta_since_prev"] = _empty_delta()
+                rec.setdefault("last_observed_at", prev_snapshot.get("captured_at"))
+                rec["observed_metrics"] = []
+                rec["observed_in_capture"] = False
+            final_works_map[prior["work_key"]] = prior
 
     for wk, new_work in incoming_works.items():
         if wk not in final_works_map:
@@ -570,15 +654,13 @@ def ingest_metrics(
                 existing["format_variants"].append(v)
 
         existing_records = existing.setdefault("records", [])
+        positions = {_record_identity_key(wk, rec): i for i, rec in enumerate(existing_records)}
         for new_rec in new_work["records"]:
-            replaced = False
-            for i, old_rec in enumerate(existing_records):
-                if _records_match(old_rec, new_rec):
-                    existing_records[i] = _merge_record(old_rec, new_rec) if merge_mode == "upsert" else new_rec
-                    replaced = True
-                    break
-            if not replaced:
+            index = positions.get(_record_identity_key(wk, new_rec))
+            if index is None:
                 existing_records.append(new_rec)
+            else:
+                existing_records[index] = _merge_record(existing_records[index], new_rec)
 
     works_list = list(final_works_map.values())
 
@@ -615,11 +697,10 @@ def ingest_metrics(
         "collector": col,
         "platforms_status": platforms_status,
         "works_cross_platform": works_list,
-        "alerts": payload.get("alerts") if "works_cross_platform" in payload and payload.get("alerts") is not None else _generate_alerts(works_list),
+        "alerts": _generate_alerts(works_list),
     }
 
-    _atomic_write_json(snapshot_path, snapshot)
-    _atomic_write_json(latest_path, snapshot)
+    _publish(data_dir, snapshot_path, latest_path, snapshot)
 
     return {
         "ok": True,

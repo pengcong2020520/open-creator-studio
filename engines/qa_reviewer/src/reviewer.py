@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from engines.review_scores import blocking_issues, parse_reviews
 from engines.video_director.src.director import evaluate_media_gate
 from .evidence import has_nomusic_export, source_failures, trace_findings
 
@@ -760,10 +761,6 @@ def evaluate_verdict(
     profile_dir: Optional[Path] = None,
     dna_audit: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    reviews = scores_payload.get("reviews")
-    if not isinstance(reviews, list) or not reviews:
-        raise ValueError("scores JSON must contain a non-empty 'reviews' list.")
-
     qa_pol: Dict[str, Any] = {}
     if profile_dir is not None:
         eg_fp = _resolve_public_dir(profile_dir) / "edit_grammar.json"
@@ -776,43 +773,18 @@ def evaluate_verdict(
     if not 0 <= eff_min_score <= 100 or eff_max_rounds < 1 or round_num < 1:
         raise ValueError("Invalid review score or round range")
 
-    totals: List[float] = []
-    total_p0 = 0
-    low_reviewers: List[Dict[str, Any]] = []
-    action_items: List[str] = []
-
-    identities = set()
-    for idx, rev in enumerate(reviews, start=1):
-        if not isinstance(rev, dict) or type(rev.get("total_score")) not in (int, float):
-            raise ValueError("Expected numeric reviewer score")
-        if type(rev.get("p0_count", 0)) is not int or rev.get("p0_count", 0) < 0:
-            raise ValueError("Invalid P0 count")
-        if isinstance(rev.get("reviewer"), str) and rev["reviewer"].strip():
-            identities.add(rev["reviewer"].strip().casefold())
-        rid = str(rev.get("reviewer") or f"reviewer_{idx}")
-        sc = float(rev.get("total_score", 0.0))
-        if not math.isfinite(sc) or not 0 <= sc <= 100:
-            raise ValueError("Reviewer score must be in [0, 100]")
-        rev_p0_list = list(rev.get("p0_issues") or [])
-        p0 = max(int(rev.get("p0_count", 0)), len(rev_p0_list))
-        totals.append(sc)
-        total_p0 += p0
-        if sc < eff_min_score or p0 > 0:
-            low_reviewers.append({"reviewer": rid, "score": sc, "p0_count": p0})
-            for iss in (rev.get("issues") or []):
-                action_items.append(f"[{rid}] {iss}")
-            for p0_iss in rev_p0_list:
-                action_items.append(f"[{rid}][P0] {p0_iss}")
-
-    for p0_top in (scores_payload.get("p0_issues") or []):
-        total_p0 += 1
-        action_items.append(f"[P0] {p0_top}")
+    parsed = parse_reviews(scores_payload, eff_min_score)
+    reviews = scores_payload["reviews"]
+    totals, total_p0 = parsed.totals, parsed.total_p0
+    low_reviewers, action_items = parsed.low_reviewers, parsed.actions
+    identities = parsed.identities
 
     eff_dna_audit = dna_audit if dna_audit is not None else scores_payload.get("dna_audit")
     if isinstance(eff_dna_audit, dict):
         audit_p0_drifts = [d for d in (eff_dna_audit.get("drifts") or []) if isinstance(d, dict) and d.get("severity") == "P0"]
-        audit_p0_cnt = max(int(eff_dna_audit.get("p0_count", 0)), len(audit_p0_drifts))
-        total_p0 += audit_p0_cnt
+        audit_p0_cnt, audit_issues = blocking_issues(eff_dna_audit)
+        total_p0 += max(audit_p0_cnt, len(audit_p0_drifts))
+        action_items.extend(f"[dna_audit][P0] {item}" for item in audit_issues)
         for d in audit_p0_drifts:
             action_items.append(f"[dna_audit][P0][{d.get('code')}] {d.get('detail')}")
 

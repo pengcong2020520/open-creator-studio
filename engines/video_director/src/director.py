@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from engines.script_style.src.cues import bind_cues, parse_script
 from .evidence import duplicated_images, has_media, resolve_assets, shot_duration
 
 ENGINE_ROOT = Path(__file__).resolve().parents[1]
@@ -91,12 +92,6 @@ _FALLBACK_MEDIUM_POOL: List[str] = [
     "kinetic_title_card",
 ]
 
-_CUE_RE = re.compile(r"【[^】]*】")
-_YAML_KEY_RE = re.compile(r"^[A-Za-z0-9_.-]+[ \t]*:")
-_YAML_CONT_RE = re.compile(r"^[ \t]+(?:-\s|\S)")
-_HR_RE = re.compile(r"^[-*_]{3,}$")
-
-
 def _load_theme_defaults() -> Dict[str, Any]:
     return json.loads(THEME_DEFAULTS_PATH.read_text(encoding="utf-8"))
 
@@ -115,37 +110,6 @@ def _load_i18n(language: Optional[str]) -> Dict[str, Any]:
         if fp.is_file():
             return json.loads(fp.read_text(encoding="utf-8"))
     return {}
-
-
-def _strip_yaml_frontmatter(text: str) -> str:
-    """Strictly strip leading YAML frontmatter only when all inner non-empty/comment lines are valid YAML."""
-    lines = text.splitlines(keepends=True)
-    if not lines or lines[0].rstrip("\r\n").rstrip(" \t") != "---":
-        return text
-    close_idx: Optional[int] = None
-    saw_key = False
-    has_content = False
-    for idx in range(1, len(lines)):
-        raw = lines[idx].rstrip("\r\n")
-        stripped_end = raw.rstrip(" \t")
-        if stripped_end in ("---", "..."):
-            close_idx = idx
-            break
-        s = raw.strip()
-        if not s or s.startswith("#"):
-            continue
-        has_content = True
-        if _YAML_KEY_RE.match(raw):
-            saw_key = True
-        elif _YAML_CONT_RE.match(raw):
-            continue
-        else:
-            return text
-    if close_idx is None:
-        return text
-    if has_content and not saw_key:
-        return text
-    return "".join(lines[close_idx + 1 :])
 
 
 def _resolve_public_dir(profile_dir: Path) -> Path:
@@ -702,42 +666,19 @@ def build_plan(
     plats = ch.get("platforms") or []
     eff_platform = (platform or (str(plats[0]["platform"]) if plats and isinstance(plats[0], dict) else "default")).lower()
 
-    raw_script = _strip_yaml_frontmatter(script_path.read_text(encoding="utf-8-sig"))
-    raw_lines = [
-        ln.strip()
-        for ln in raw_script.splitlines()
-        if ln.strip()
-        and not ln.strip().startswith("#")
-        and not _HR_RE.fullmatch(ln.strip())
-        and _CUE_RE.sub("", ln).strip()
-    ]
-    if not raw_lines:
-        raise ValueError("Script contains no speakable lines.")
-
-    audio_beats: List[Dict[str, Any]] = []
+    parsed = parse_script(script_path.read_text(encoding="utf-8-sig"))
+    raw_lines = [p["text"] for p in parsed["paragraphs"]]
+    external = json.loads(cues_path.read_text(encoding="utf-8")) if cues_path is not None else None
+    if cues_path is not None and external is None:
+        raise ValueError("Missing director cue sheet")
+    cues_by_beat, standalone_inserts_after = bind_cues(parsed, external)
+    insert_lengths = {}
+    audio_beats = []
     if audio_manifest_path is not None:
         mf = json.loads(audio_manifest_path.read_text(encoding="utf-8"))
-        audio_beats = list(mf.get("beats") or [])
-
-    cues_by_beat: Dict[int, List[Dict[str, Any]]] = {}
-    standalone_inserts_after: Dict[int, List[Dict[str, Any]]] = {}
-    if cues_path is not None:
-        cd = json.loads(cues_path.read_text(encoding="utf-8"))
-        for c in (cd.get("cues") or []):
-            if c.get("standalone") and c.get("action_type") == "audio_insert":
-                after_bi = int(c.get("insert_after_beat", c.get("beat_index", 0)))
-                standalone_inserts_after.setdefault(after_bi, []).append(c)
-            else:
-                bi = int(c.get("beat_index", 1))
-                cues_by_beat.setdefault(bi, []).append(c)
-
-    if (any(not 1 <= k <= len(raw_lines) for k in cues_by_beat)
-            or any(not 0 <= k <= len(raw_lines) for k in standalone_inserts_after)):
-        raise ValueError("Cue refers to a missing source line")
-    insert_lengths = {}
-    if audio_manifest_path is not None:
+        audio_beats = mf.get("beats") or []
         from .timeline import bind_narration
-        source_lines = [_CUE_RE.sub("", s).strip() for s in raw_lines]
+        source_lines = raw_lines
         raw_lines, cues_by_beat, standalone_inserts_after, est_durations, insert_lengths, total_est = (
             bind_narration(source_lines, mf, cues_by_beat, standalone_inserts_after)
         )
@@ -752,7 +693,7 @@ def build_plan(
         min_beat_est = max(1.0, float(eg.get("shot_rhythm", {}).get("avg_shot_sec", 3.6)) * 0.6)
         est_durations = [
             max(round(min_beat_est, 2),
-                round(len(re.sub(r"\s+", "", _CUE_RE.sub("", line))) / max(1.5, target_cps), 2))
+                round(len(re.sub(r"\s+", "", line)) / max(1.5, target_cps), 2))
             for line in raw_lines
         ]
         total_est = sum(est_durations) + insert_default_dur * standalone_count
@@ -832,9 +773,10 @@ def build_plan(
         fx_target_count = max(1, min(total_lines, round(total_lines * fx_target_ratio)))
         scored_fx_priority: List[Tuple[int, int]] = []
         for idx, raw_line in enumerate(raw_lines):
-            clean_line = _CUE_RE.sub("", raw_line).strip()
+            clean_line = raw_line
             vkind_est = _choose_visual_kind(
-                idx, total_lines, clean_line, "PAUSE_CLICK_PLAY" in raw_line, avatar_mode,
+                idx, total_lines, clean_line,
+                any(c.get("action_type") == "audio_insert" for c in cues_by_beat.get(idx + 1, [])), avatar_mode,
                 i18n, forbid_code_and_dark_terminal=forbid_code_terminal,
             )
             tag = _infer_fx_tag(idx, total_lines, clean_line, vkind_est, i18n)
@@ -844,9 +786,9 @@ def build_plan(
         fx_enabled_indices = {idx for _, idx in scored_fx_priority[:fx_target_count]}
 
     for idx, raw_line in enumerate(raw_lines):
-        clean_line = _CUE_RE.sub("", raw_line).strip()
+        clean_line = raw_line
         beat_cues = cues_by_beat.get(idx + 1, [])
-        has_pause_play = ("PAUSE_CLICK_PLAY" in raw_line) or any(c.get("action_type") == "audio_insert" for c in beat_cues)
+        has_pause_play = any(c.get("action_type") == "audio_insert" for c in beat_cues)
         dur = round(est_durations[idx], 6)
         t_start = round(cursor, 6)
         if audio_beats and (idx or 0 in insert_lengths):
@@ -2231,7 +2173,7 @@ def export_asset_copyboard(
             f"<div class='meta'>{' · '.join(meta_bits)}</div>"
             f"<div class='prompt-wrap'>"
             f"<div class='prompt-head'><span>{html.escape(str(cb.get('prompt_label', 'Prompt')))}</span>"
-            f"<button type='button' class='copy-btn' data-idx='{idx}'>{html.escape(str(cb.get('btn_copy', 'Copy Prompt')))}</button></div>"
+            f"<button type='button' class='copy-btn' aria-live='polite' data-idx='{idx}'>{html.escape(str(cb.get('btn_copy', 'Copy Prompt')))}</button></div>"
             f"<pre class='prompt-box' id='prompt-{idx}'>{html.escape(g['prompt'])}</pre>"
             f"</div>"
             f"{notes_block}"
@@ -2245,6 +2187,7 @@ def export_asset_copyboard(
     )
     btn_copy_js = _safe_json_for_script(str(cb.get("btn_copy", "Copy Prompt")))
     btn_copied_js = _safe_json_for_script(str(cb.get("btn_copied", "Copied")))
+    btn_manual_js = _safe_json_for_script(str(cb.get("btn_copy_manually", "Copy the prompt manually")))
 
     html_doc = f"""<!doctype html>
 <html lang="{html.escape(language)}">
@@ -2359,16 +2302,37 @@ def export_asset_copyboard(
 (function() {{
   const COPY_TXT = {btn_copy_js};
   const COPIED_TXT = {btn_copied_js};
+  const MANUAL_TXT = {btn_manual_js};
   document.querySelectorAll('.copy-btn').forEach(function(btn) {{
-    btn.addEventListener('click', function() {{
+    let resetTimer;
+    btn.addEventListener('click', async function() {{
+      if (btn.disabled) return;
+      clearTimeout(resetTimer);
+      btn.disabled = true;
+      btn.textContent = COPY_TXT;
       const idx = btn.getAttribute('data-idx');
       const box = document.getElementById('prompt-' + idx);
-      const txt = box ? box.textContent : '';
-      if (navigator.clipboard && navigator.clipboard.writeText) {{
-        navigator.clipboard.writeText(txt).catch(function() {{}});
+      try {{
+        if (!box || !box.textContent || !navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {{
+          throw new Error('Clipboard unavailable');
+        }}
+        await navigator.clipboard.writeText(box.textContent);
+        btn.textContent = COPIED_TXT;
+        resetTimer = setTimeout(function() {{ btn.textContent = COPY_TXT; }}, 1400);
+      }} catch (error) {{
+        btn.textContent = MANUAL_TXT;
+        if (box && document.createRange && window.getSelection) {{
+          const range = document.createRange();
+          range.selectNodeContents(box);
+          const selection = window.getSelection();
+          if (selection) {{
+            selection.removeAllRanges();
+            selection.addRange(range);
+          }}
+        }}
+      }} finally {{
+        btn.disabled = false;
       }}
-      btn.textContent = COPIED_TXT;
-      setTimeout(function() {{ btn.textContent = COPY_TXT; }}, 1400);
     }});
   }});
   document.querySelectorAll('.flt').forEach(function(btn) {{

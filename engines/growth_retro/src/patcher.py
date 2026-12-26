@@ -16,6 +16,7 @@ from engines.profile_coach.src.transactions import (
     check_base, check_before, check_documents, commit_files, locked_profile, read_documents,
 )
 from .evolve import _get_by_path
+from .receipts import RECEIPTS, read_receipts, receipt_key
 from .constants import (
     ALLOWED_PROFILE_FILES,
     FORBIDDEN_PATCH_EXTENSIONS,
@@ -203,8 +204,31 @@ def apply_patch(
     else:
         active_changes = list(changes)
 
-    if not active_changes:
+    if selected_ids is not None and not active_changes:
         raise ValueError("No matching changes to apply.")
+    applied = read_receipts(target_root)
+    capture = patch.get("source_capture_id")
+    pending = set()
+    applicable = []
+    for change in active_changes:
+        _validate_target_file(target_root, str(change.get("target_file") or ""))
+        key = receipt_key(capture, change)
+        if key is not None:
+            if key in applied:
+                continue
+            if key in pending:
+                raise ValueError("Duplicate growth rule in this patch")
+            pending.add(key)
+        applicable.append(change)
+    active_changes = applicable
+    if not active_changes:
+        marker = receipt_key(capture, {"target_file": "growth_roadmap.md", "json_path": "iteration_log",
+                                       "op": "append_markdown_section"})
+        if not changes and marker not in applied:
+            raise ValueError("No matching changes to apply.")
+        check_base(patch, read_documents(target_root))
+        return {"ok": True, "mode": "already_applied", "patch_id": patch.get("patch_id"), "changes_count": 0,
+                "files_affected": [], "diffs": [], "backup_dir": None, "created_files": []}
 
     # Pre-validate ALL changes before touching any file or creating any backup dir
     staged_json: dict[Path, dict[str, Any]] = {}
@@ -254,6 +278,11 @@ def apply_patch(
         final_contents[dest] = new_text
     for dest, text in staged_md.items():
         final_contents[dest] = text
+
+    if pending:
+        ledger = target_root / RECEIPTS
+        original_texts[ledger] = ledger.read_text(encoding="utf-8") if ledger.exists() else None
+        final_contents[ledger] = json.dumps(sorted(applied | pending), indent=2) + "\n"
 
     for dest in sorted(final_contents.keys()):
         old_text = original_texts[dest] or ""
