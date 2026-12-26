@@ -8,6 +8,8 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
+import stat
 import shutil
 import tempfile
 import zipfile
@@ -15,6 +17,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Dict, List
 
 from .init_profile import ensure_private_skeleton
+from .transactions import directory_lock, locked_profile, publish_directory
 from .validator import (
     OPTIONAL_PUBLIC_FILES,
     PUBLIC_FILES,
@@ -41,57 +44,92 @@ def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def export_pack(profile_dir: Path, out_zip: Path) -> Dict[str, Any]:
-    public_dir = resolve_public_dir(profile_dir)
-    validation = validate_profile(public_dir)
-    if not validation["ok"]:
-        raise ValueError(f"Profile validation failed before export: {validation['errors']}")
+_PUBLIC_NAMES = tuple(name for name, _ in PUBLIC_FILES) + OPTIONAL_PUBLIC_FILES
+_ALLOWED_MEMBERS = {"manifest.json", "public/"} | {f"public/{name}" for name in _PUBLIC_NAMES}
 
-    gate_mod = _load_gate_module()
-    gate_report = gate_mod.run_gate(public_dir, strict=True)
-    if not gate_report["ok"]:
-        raise ValueError(f"Privacy release gate blocked export: {gate_report['violations']}")
 
+def _check_size(size: int) -> None:
+    if size > MAX_UNCOMPRESSED_BYTES:
+        raise ValueError(f"Pack exceeds {MAX_UNCOMPRESSED_BYTES} uncompressed bytes (zip bomb guard)")
+
+
+def _copy_bounded(source, target, total: int) -> int:
+    while True:
+        block = source.read(min(65536, MAX_UNCOMPRESSED_BYTES - total + 1))
+        if not block:
+            return total
+        total += len(block)
+        _check_size(total)
+        target.write(block)
+
+
+def _snapshot(public: Path, stage: Path) -> int:
+    """Read each regular member once through a pinned directory descriptor."""
+    total = 0
+    directory = os.open(public, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        for name in os.listdir(directory):
+            info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+            if stat.S_ISLNK(info.st_mode):
+                raise ValueError(f"Symlink forbidden in public profile: {name}")
+            if name not in _PUBLIC_NAMES:
+                continue
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise ValueError(f"Expected a unique regular public file: {name}")
+            _check_size(total + info.st_size)
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+            with os.fdopen(fd, "rb") as src:
+                if not os.path.samestat(info, os.fstat(fd)):
+                    raise ValueError(f"Public file changed while exporting: {name}")
+                with (stage / name).open("xb") as dst:
+                    total = _copy_bounded(src, dst, total)
+    finally:
+        os.close(directory)
+    return total
+
+
+@locked_profile
+def export_pack(profile_dir: Path, out_zip: Path, *, extra_blocklist_files=None) -> Dict[str, Any]:
+    public = resolve_public_dir(profile_dir)
+    if out_zip.is_symlink() or out_zip.resolve().is_relative_to(public):
+        raise ValueError("Export must write outside public/ to a non-symlink path")
     out_zip = out_zip.resolve()
     out_zip.parent.mkdir(parents=True, exist_ok=True)
-
-    prof = json.loads((public_dir / "profile.json").read_text(encoding="utf-8"))
-    files_meta: List[Dict[str, Any]] = []
-
-    export_names = [fname for fname, _ in PUBLIC_FILES]
-    for opt in OPTIONAL_PUBLIC_FILES:
-        if (public_dir / opt).is_file():
-            export_names.append(opt)
-
-    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for fname in export_names:
-            fp = public_dir / fname
-            raw = fp.read_bytes()
-            arcname = f"public/{fname}"
-            zf.writestr(arcname, raw)
-            files_meta.append({
-                "path": arcname,
-                "bytes": len(raw),
-                "sha256": _sha256_bytes(raw),
-            })
-
-        manifest = {
-            "schema_version": SCHEMA_VERSION,
-            "profile_id": prof["profile_id"],
-            "version": prof["version"],
-            "share_scope": "public_only",
-            "files": files_meta,
+    with tempfile.TemporaryDirectory(dir=out_zip.parent, prefix=".ocs-pack-") as tmp:
+        stage = Path(tmp) / "public"
+        stage.mkdir()
+        size = _snapshot(public, stage)
+        validation = validate_profile(stage)
+        if not validation["ok"]:
+            raise ValueError(f"Profile validation failed before export: {validation['errors']}")
+        gate = _load_gate_module().run_gate(stage, strict=True, extra_blocklist_files=extra_blocklist_files)
+        if not gate["ok"]:
+            raise ValueError(f"Privacy release gate blocked export: {gate['violations']}")
+        prof = json.loads((stage / "profile.json").read_text(encoding="utf-8"))
+        entries = []
+        archive = Path(tmp) / "pack.zip"
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for name in _PUBLIC_NAMES:
+                if not (stage / name).is_file():
+                    continue
+                data = (stage / name).read_bytes()
+                arcname = f"public/{name}"
+                entries.append({"path": arcname, "bytes": len(data), "sha256": _sha256_bytes(data)})
+                zf.writestr(arcname, data)
+            manifest = {
+                "schema_version": SCHEMA_VERSION, "profile_id": prof["profile_id"],
+                "version": prof["version"], "share_scope": "public_only", "files": entries,
+            }
+            payload = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+            _check_size(size + len(payload))
+            zf.writestr("manifest.json", payload)
+        os.replace(archive, out_zip)
+        return {
+            "ok": True, "zip_path": str(out_zip), "profile_id": prof["profile_id"],
+            "file_count": len(entries), "uncompressed_bytes": size + len(payload),
+            "included_optional_files": [n for n in OPTIONAL_PUBLIC_FILES if (stage / n).exists()],
+            "gate_summary": gate["summary"],
         }
-        zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
-
-    return {
-        "ok": True,
-        "zip_path": str(out_zip),
-        "profile_id": prof["profile_id"],
-        "file_count": len(files_meta),
-        "included_optional_files": [f for f in export_names if f in OPTIONAL_PUBLIC_FILES],
-        "gate_summary": gate_report["summary"],
-    }
 
 
 def _check_safe_member(member_name: str, forbidden_suffixes: set[str]) -> None:
@@ -115,6 +153,8 @@ def import_pack(pack_zip: Path, target_profile_dir: Path) -> Dict[str, Any]:
         raise FileNotFoundError(f"Pack archive not found: {pack_zip}")
 
     gate_mod = _load_gate_module()
+    if target_profile_dir.is_symlink():
+        raise ValueError("Symlink target profile forbidden")
     target_profile_dir = target_profile_dir.resolve()
     target_public = target_profile_dir / "public"
     private_dir = target_profile_dir / "private"
@@ -127,24 +167,21 @@ def import_pack(pack_zip: Path, target_profile_dir: Path) -> Dict[str, Any]:
 
         with zipfile.ZipFile(pack_zip, "r") as zf:
             infos = zf.infolist()
+            if len(infos) > len(_ALLOWED_MEMBERS) or len({i.filename for i in infos}) != len(infos):
+                raise ValueError("Duplicate or excess unlisted ZIP members")
+            _check_size(sum(i.file_size for i in infos))
             for info in infos:
                 _check_safe_member(info.filename, gate_mod.FORBIDDEN_SUFFIXES)
-            for info in infos:
+                if info.filename not in _ALLOWED_MEMBERS or stat.S_ISLNK(info.external_attr >> 16):
+                    raise ValueError(f"Forbidden or unlisted ZIP entry: {info.filename}")
                 if info.is_dir():
                     continue
-                raw = zf.read(info.filename)
-                total_bytes += len(raw)
-                if total_bytes > MAX_UNCOMPRESSED_BYTES:
-                    raise ValueError(
-                        f"Zip uncompressed payload exceeds {MAX_UNCOMPRESSED_BYTES} bytes limit (zip bomb guard)"
-                    )
-                dest = (stage_root / info.filename).resolve()
-                if stage_root.resolve() not in dest.parents:
-                    raise ValueError(f"Zip slip blocked: {info.filename}")
+                dest = stage_root / info.filename
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(raw)
+                with zf.open(info) as src, dest.open("xb") as dst:
+                    total_bytes = _copy_bounded(src, dst, total_bytes)
                 if info.filename.startswith("public/"):
-                    extracted_public_digests[info.filename] = _sha256_bytes(raw)
+                    extracted_public_digests[info.filename] = _sha256_bytes(dest.read_bytes())
 
         # Mandatory manifest.json SHA-256 integrity verification
         manifest_path = stage_root / "manifest.json"
@@ -161,6 +198,8 @@ def import_pack(pack_zip: Path, target_profile_dir: Path) -> Dict[str, Any]:
             expected_sha = str(entry.get("sha256", ""))
             if not epath or not expected_sha:
                 raise ValueError(f"Invalid manifest entry: {entry}")
+            if epath in manifest_paths:
+                raise ValueError("Duplicate manifest entry")
             if epath not in extracted_public_digests:
                 raise ValueError(f"Manifest entry missing from archive: {epath}")
             actual_sha = extracted_public_digests[epath]
@@ -183,14 +222,19 @@ def import_pack(pack_zip: Path, target_profile_dir: Path) -> Dict[str, Any]:
         if not gate_report["ok"]:
             raise ValueError(f"Imported pack blocked by privacy gate: {gate_report['violations']}")
 
-        # Replace public/ only; NEVER touch existing private/
+        prof = json.loads((staged_public / "profile.json").read_text(encoding="utf-8"))
+        if (manifest.get("profile_id"), manifest.get("version"), manifest.get("schema_version")) != (
+            prof["profile_id"], prof["version"], SCHEMA_VERSION
+        ):
+            raise ValueError("Manifest profile identity or version mismatch")
         target_profile_dir.mkdir(parents=True, exist_ok=True)
-        if target_public.exists():
-            shutil.rmtree(target_public)
-        shutil.copytree(staged_public, target_public)
+        with directory_lock(target_profile_dir), tempfile.TemporaryDirectory(dir=target_profile_dir) as tmp:
+            candidate = Path(tmp) / "public"
+            shutil.copytree(staged_public, candidate)
+            if not private_dir.exists():
+                ensure_private_skeleton(target_profile_dir)
+            publish_directory(candidate, target_public)
 
-    ensure_private_skeleton(target_profile_dir)
-    prof = json.loads((target_public / "profile.json").read_text(encoding="utf-8"))
     return {
         "ok": True,
         "target_dir": str(target_profile_dir),

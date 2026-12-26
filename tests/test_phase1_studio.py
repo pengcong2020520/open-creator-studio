@@ -99,6 +99,10 @@ def _write_synthetic_png(path: Path, text_chunk: tuple[str, str] | None = None) 
     path.write_bytes(b"".join(parts))
 
 
+SAMPLE_EMAIL = "sample" + "@" + "example.invalid"
+SAMPLE_PHONE = "13" + "0" * 9
+
+
 class TestSchemaAndCommunityProfiles(unittest.TestCase):
     def test_all_six_schemas_valid_json(self) -> None:
         schema_dir = REPO_ROOT / "spec" / "creator-dna-v1"
@@ -290,7 +294,7 @@ class TestProfileCoachEngine(unittest.TestCase):
             corpus.write_text(
                 "先说结论，做教程最怕绕弯子！\n"
                 "你看啊，如果把步骤拆清楚，其实每个人都能复现。\n"
-                "先说结论，这一步千万别省，联系 user@example.org 或 https://example.com/demo 或 "
+                f"先说结论，这一步千万别省，联系 {SAMPLE_EMAIL} 或 https://example.com/demo 或 "
                 f"{sample_home} 都会被脱敏。\n"
                 "那具体怎么做呢？把重复工作交给脚本吧！\n",
                 encoding="utf-8",
@@ -312,8 +316,8 @@ class TestProfileCoachEngine(unittest.TestCase):
             self.assertIn("！", chunk_text)
 
     def test_sanitize_text_strips_phone(self) -> None:
-        cleaned = sanitize_text("测试电话 13800138000 和邮箱 foo@bar.com")
-        self.assertNotIn("13800138000", cleaned)
+        cleaned = sanitize_text(f"测试电话 {SAMPLE_PHONE} 和邮箱 {SAMPLE_EMAIL}")
+        self.assertNotIn(SAMPLE_PHONE, cleaned)
         self.assertIn("[PHONE]", cleaned)
         self.assertIn("[EMAIL]", cleaned)
 

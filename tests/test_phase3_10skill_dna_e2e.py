@@ -43,6 +43,10 @@ SAMPLE_SCRIPT = "\n".join([
 ])
 
 
+SAMPLE_EMAIL = "sample" + "@" + "example.invalid"
+SAMPLE_PHONE = "13" + "0" * 9
+
+
 class TestPhase3TenSkillDNAE2E(unittest.TestCase):
     def setUp(self) -> None:
         self.warm = REPO_ROOT / "community-profiles" / "tech-warm-paper"
@@ -120,7 +124,7 @@ class TestPhase3TenSkillDNAE2E(unittest.TestCase):
             cand_path = td / "cands.json"
             cand_path.write_text(json.dumps([
                 {"id": "generic", "title": "通用工具入门介绍", "summary": "基础功能概览", "pain_point": "新手入门", "keywords": ["AI"], "heat_score": 72, "outlier_ratio": 1.6, "age_days": 3},
-                {"id": "gene_match", "title": "高留存模板实战对比", "summary": "验证爆款结构", "pain_point": "留存低", "keywords": ["AI"], "heat_score": 72, "outlier_ratio": 1.6, "age_days": 3},
+                {"id": "gene_match", "title": "可收藏的实操教程与实战对比", "summary": "验证爆款结构", "pain_point": "留存低", "keywords": ["AI"], "heat_score": 72, "outlier_ratio": 1.6, "age_days": 3},
             ], ensure_ascii=False), encoding="utf-8")
 
             # === Generation 1 baseline ===
@@ -399,18 +403,18 @@ class TestPhase3TenSkillDNAE2E(unittest.TestCase):
             sample_win_path = "C:" + "\\Users\\bob"
             draft_fp = td / "draft.md"
             final_fp = td / "final.md"
-            draft_fp.write_text(f"联系电话 13800138000，发到 test@example.com，打开 https://example.com，路径 {sample_posix_path} 或 {sample_win_path}。", encoding="utf-8")
+            draft_fp.write_text(f"联系电话 {SAMPLE_PHONE}，发到 {SAMPLE_EMAIL}，打开 https://example.com，路径 {sample_posix_path} 或 {sample_win_path}。", encoding="utf-8")
             final_fp.write_text("直接拿实测结果说话，干脆利落。", encoding="utf-8")
             pii_patch_fp = td / "pii_patch.json"
             distill_preferences(prof_dir, pii_patch_fp, draft_path=draft_fp, final_path=final_fp)
             pii_txt = pii_patch_fp.read_text(encoding="utf-8")
-            for bad in ("13800138000", "test@example.com", "https://example.com", sample_posix_path, sample_win_path):
+            for bad in (SAMPLE_PHONE, SAMPLE_EMAIL, "https://example.com", sample_posix_path, sample_win_path):
                 self.assertNotIn(bad, pii_txt)
 
             # Direct PII injection into apply_dna_patch must raise ValueError
             evil_patch = td / "evil.json"
             evil_patch.write_text(json.dumps({
-                "changes": [{"id": "X1", "target_file": "style_dna.json", "target_path": "deai_rules.banned_cliches", "operation": "append_unique", "after": ["13912345678"]}],
+                "changes": [{"id": "X1", "target_file": "style_dna.json", "target_path": "deai_rules.banned_cliches", "operation": "append_unique", "after": [SAMPLE_PHONE]}],
             }), encoding="utf-8")
             with self.assertRaises(ValueError):
                 apply_dna_patch(prof_dir, evil_patch, confirm=True)

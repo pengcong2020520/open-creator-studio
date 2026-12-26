@@ -58,6 +58,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_exp.add_argument("--profile", required=True, help="Profile directory")
     p_exp.add_argument("--out", required=True, help="Output .zip file path")
 
+    p_exp.add_argument("--extra-blocklist-file", action="append", type=Path, default=[],
+                       help="Local terms prohibited in the shared pack (repeatable)")
+
     p_imp = sub.add_parser("import-pack", help="Import a public .zip pack while preserving local private/")
     p_imp.add_argument("--pack", required=True, help="Input .zip pack path")
     p_imp.add_argument("--target", required=True, help="Target profile directory")
@@ -137,7 +140,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0 if res["ok"] else 1
 
         if args.command == "export-pack":
-            res = export_pack(Path(args.profile), Path(args.out))
+            res = export_pack(Path(args.profile), Path(args.out), extra_blocklist_files=args.extra_blocklist_file)
             _print_json(res)
             return 0
 

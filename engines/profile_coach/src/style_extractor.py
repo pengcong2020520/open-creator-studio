@@ -8,6 +8,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from .transactions import commit_files, locked_profile
 from .validator import resolve_public_dir, validate_document
 
 PRESETS_DIR = Path(__file__).resolve().parent.parent / "presets"
@@ -137,6 +138,7 @@ def _extract_candidate_catchphrases(sentences: List[str], top_k: int = 8) -> Lis
     return repeated[:top_k]
 
 
+@locked_profile
 def extract_style(
     input_paths: List[Path],
     profile_dir: Optional[Path] = None,
@@ -240,21 +242,16 @@ def extract_style(
     if profile_dir is not None:
         pub = resolve_public_dir(profile_dir)
         existing_fp = pub / "style_dna.json"
+        if existing_fp.is_symlink():
+            raise ValueError("Symlink style file forbidden")
         if existing_fp.exists():
-            try:
-                old = json.loads(existing_fp.read_text(encoding="utf-8"))
-                if isinstance(old.get("benchmark_insights"), list):
-                    style_dna["benchmark_insights"] = copy.deepcopy(old["benchmark_insights"])
-                if isinstance(old.get("tone_keywords"), list) and len(old["tone_keywords"]) >= 2:
-                    style_dna["tone_keywords"] = copy.deepcopy(old["tone_keywords"])
-                if isinstance(old.get("persona_summary"), str) and old["persona_summary"].strip():
-                    style_dna["persona_summary"] = old["persona_summary"]
-                if isinstance(old.get("pacing"), dict):
-                    style_dna["pacing"] = copy.deepcopy(old["pacing"])
-                if isinstance(old.get("deai_rules"), dict):
-                    style_dna["deai_rules"] = copy.deepcopy(old["deai_rules"])
-            except Exception:
-                pass
+            old = json.loads(existing_fp.read_text(encoding="utf-8"))
+            if not isinstance(old, dict):
+                raise ValueError("Existing style must be an object")
+            merged = copy.deepcopy(old)
+            for field in ("sentence_profile", "transitions", "colloquial_markers"):
+                merged[field] = style_dna[field]
+            style_dna = merged
         if out_style_path is None:
             out_style_path = existing_fp
 
@@ -263,8 +260,12 @@ def extract_style(
         raise ValueError(f"Generated style_dna failed schema validation: {errors}")
 
     if out_style_path is not None:
-        out_style_path.parent.mkdir(parents=True, exist_ok=True)
-        out_style_path.write_text(json.dumps(style_dna, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        text = json.dumps(style_dna, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+        if profile_dir is not None and out_style_path.resolve() == existing_fp.resolve():
+            commit_files(pub, {existing_fp.name: text})
+        else:
+            out_style_path.parent.mkdir(parents=True, exist_ok=True)
+            out_style_path.write_text(text, encoding="utf-8")
 
     # Build sanitized RAG chunks JSONL preserving original sentence-ending punctuation
     chunks: List[Dict[str, Any]] = []

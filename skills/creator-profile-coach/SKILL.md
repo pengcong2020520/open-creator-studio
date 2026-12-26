@@ -20,7 +20,7 @@ description: 引导创作者建立、校验、迭代并分享符合 creator-dna/
 | `apply-dna-patch` | 内存 Schema 校验 → 备份至 `private/dna_history/` → 原子写回 `public/`（可选 `--append-rag`） |
 | `rollback-dna` | 从 `private/dna_history/` 快照一键原子回滚 `public/` 并复检 Schema |
 | `export-pack` | 先跑 Schema + 零隐私/零媒体硬门禁，再打包 `public/`（含可选 `growth_roadmap.md`）与 `manifest.json`（SHA-256） |
-| `import-pack` | 校验压缩包大小上限（<= 10 MB）、路径安全、SHA-256 与门禁后导入 `public/`，完整保留本地 `private/` |
+| `import-pack` | 校验解压总量（含清单，最多 10 MiB）、路径安全、SHA-256 与门禁后导入 `public/`，完整保留本地 `private/` |
 | `test` | 运行 `profile_coach` 与 Schema 回归单元测试 |
 
 ## 标准协作流程
@@ -45,7 +45,7 @@ description: 引导创作者建立、校验、迭代并分享符合 creator-dna/
 
 ### 2. 提取语言风格（`extract-style`）
 
-若用户提供了自己的 `.txt`/`.md` 历史文稿，运行统计并自动脱敏生成片段库（增量更新已有档案时保留用户自定义的 `persona_summary`、`pacing`、`deai_rules`、`tone_keywords` 与 `benchmark_insights`）：
+若用户提供了自己的 `.txt`/`.md` 历史文稿，运行统计并自动脱敏生成片段库（增量更新只改 `sentence_profile`、`transitions` 和 `colloquial_markers`，保留叙事、表达准则等其他设置）：
 
 ```bash
 ./engines/profile_coach/coach.sh extract-style \
@@ -79,6 +79,10 @@ description: 引导创作者建立、校验、迭代并分享符合 creator-dna/
 ```
 
 ### 4. 校验、导出、导入与自检（`validate` / `export-pack` / `import-pack` / `test`）
+
+已有档案请用 `import-pack` 切换，重复执行 `init` 会保留原件并报错。整份更新依赖本地 Linux 或 macOS 文件系统的原子目录交换，文件系统不支持时中止写入。
+
+导出只接受公开目录内的普通文件，拒绝链接。门禁检查邮箱、手机号等常见模式，私有术语可用可重复的 `--extra-blocklist-file` 补充。分享前还应人工检查项目名及自由文本。
 
 ```bash
 # 校验 creator-dna/v1 全部必填文件与跨字段规则
@@ -115,7 +119,11 @@ python3 scripts/privacy_release_gate.py --root . --strict \
 ./engines/profile_coach/coach.sh distill-preferences \
   --profile ./my-profile --out-patch ./dna_preference_patch.json
 
-# 先干跑预览，确认后带备份原子应用，并将满意改写句脱敏追加至本地 RAG
+# 先预览差异。档案身份、版本或目标原值已变时重新蒸馏和确认。
+./engines/profile_coach/coach.sh apply-dna-patch \
+  --profile ./my-profile --patch ./dna_preference_patch.json --dry-run
+
+# 确认后备份并应用，可选择将改写句脱敏追加至本地 RAG
 ./engines/profile_coach/coach.sh apply-dna-patch \
   --profile ./my-profile --patch ./dna_preference_patch.json --confirm --append-rag
 

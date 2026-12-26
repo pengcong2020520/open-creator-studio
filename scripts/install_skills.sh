@@ -10,6 +10,7 @@ AGENT=""
 COPY_MODE=0
 DRY_RUN=0
 LIST_ONLY=0
+REPLACE=0
 
 usage() {
   cat <<'EOF'
@@ -21,6 +22,7 @@ Options:
   --target <dir>       Explicit target skills directory
   --agent <name>       Preset target: claude | codex | antigravity | agents
   --copy               Copy skill directories instead of symlinking
+  --replace            Back up conflicting entries before replacing them
   --dry-run            Show actions without writing to disk
   --list               List all bundled skills and exit
   --help               Show this help message
@@ -39,6 +41,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --copy)
       COPY_MODE=1
+      shift
+      ;;
+    --replace)
+      REPLACE=1
       shift
       ;;
     --dry-run)
@@ -92,32 +98,4 @@ if [[ -z "${TARGET_DIR}" ]]; then
   exit 1
 fi
 
-MODE_LABEL="symlink"
-if [[ "${COPY_MODE}" -eq 1 ]]; then
-  MODE_LABEL="copy"
-fi
-
-if [[ "${DRY_RUN}" -eq 0 ]]; then
-  mkdir -p "${TARGET_DIR}"
-fi
-
-COUNT=0
-while IFS= read -r src; do
-  [[ -n "${src}" ]] || continue
-  name="$(basename "${src}")"
-  dst="${TARGET_DIR}/${name}"
-  COUNT=$((COUNT + 1))
-  if [[ "${DRY_RUN}" -eq 1 ]]; then
-    echo "[dry-run] ${MODE_LABEL}: ${src} -> ${dst}"
-  else
-    rm -rf "${dst}"
-    if [[ "${COPY_MODE}" -eq 1 ]]; then
-      cp -R "${src}" "${dst}"
-    else
-      ln -s "${src}" "${dst}"
-    fi
-    echo "[installed] ${MODE_LABEL}: ${name} -> ${dst}"
-  fi
-done < <(mapfile_skills)
-
-echo "Done: ${COUNT} skill(s) processed (dry_run=${DRY_RUN}, mode=${MODE_LABEL})."
+exec python3 -B "${SCRIPT_DIR}/install_skills.py" "${SKILLS_SRC}" "${TARGET_DIR}" "${COPY_MODE}" "${DRY_RUN}" "${REPLACE}"

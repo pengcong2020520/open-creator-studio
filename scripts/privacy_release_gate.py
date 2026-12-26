@@ -116,6 +116,8 @@ _PATH_TOKENS = [
 
 # Split literals avoid triggering self-scans on detector definitions.
 _SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
+    ("contact_email", re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")),
+    ("contact_phone", re.compile(r"(?<![A-Za-z0-9])1[3-9]\d{9}(?![A-Za-z0-9])")),
     ("openai_style_key", re.compile(r"\bsk" r"-[A-Za-z0-9_-]{20,}\b")),
     ("anthropic_api_key", re.compile(r"\bsk" r"-ant-[A-Za-z0-9_-]{12,}\b")),
     ("huggingface_token", re.compile(r"\bhf" r"_[A-Za-z0-9]{20,}\b")),
@@ -242,6 +244,11 @@ def _iter_files(root: Path) -> List[Path]:
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
         dp = Path(dirpath)
         for fn in sorted(filenames):
+            # Linked worktrees keep a root Git pointer instead of a directory.
+            if dp == root and fn == ".git" and not (dp / fn).is_symlink():
+                with (dp / fn).open("rb") as pointer:
+                    if re.fullmatch(rb"gitdir: [^\r\n]+\r?\n?", pointer.read(8193)):
+                        continue
             files.append(dp / fn)
     return files
 
@@ -702,6 +709,14 @@ def run_gate(
                 })
                 continue
 
+            if suf == ".json":
+                # Escaped characters in JSON strings must not obscure contact details.
+                try:
+                    decoded = json.dumps(json.loads(content), ensure_ascii=False)
+                except (ValueError, RecursionError):
+                    pass  # Schema validation handles malformed input separately.
+                else:
+                    content += "\n" + decoded
             if suf == ".sh":
                 violations.extend(_check_shell_crawlers(content, rel_str))
             if suf == ".svg" and _SVG_DATA_IMAGE_RE.search(content):
