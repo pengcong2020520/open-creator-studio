@@ -6,6 +6,8 @@ import re
 import sys
 import tempfile
 import unittest
+
+from tests.media_fixtures import attach_media, sample_shotlist
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -100,23 +102,24 @@ class TestVideoEditing(unittest.TestCase):
             td = Path(tmp)
             prof = REPO_ROOT / "community-profiles" / "tech-warm-paper"
 
+            sl = sample_shotlist(prof, td)
             # Without bgm_wav: no fake <BGM_WAV> placeholder
-            mp_no = build_master_plan(prof, td / "base.mp4", td / "voice.wav", None, td / "master_no", platform="xiaohongshu")
+            mp_no = build_master_plan(prof, td / "base.mp4", td / "voice.wav", None, td / "master_no", platform="xiaohongshu", shotlist=sl)
             self.assertTrue(mp_no["ok"])
             self.assertTrue(mp_no["plan"]["requires_bgm_wav"])
             self.assertIsNone(mp_no["plan"]["commands"]["with_bgm"])
             no_cmd = mp_no["plan"]["commands"]["no_bgm"]
             self.assertIn("0:v:0", no_cmd)
             self.assertIn("1:a:0", no_cmd)
-            self.assertIn("-shortest", no_cmd)
+            self.assertNotIn("-shortest", no_cmd)
 
             # With bgm_wav: verify every [N:a]/[N:v] stream index is strictly < number of -i inputs
-            mp = build_master_plan(prof, td / "base.mp4", td / "voice.wav", td / "bgm.wav", td / "master", platform="xiaohongshu")
+            mp = build_master_plan(prof, td / "base.mp4", td / "voice.wav", td / "bgm.wav", td / "master", platform="xiaohongshu", shotlist=sl)
             self.assertTrue(mp["ok"])
             self.assertFalse(mp["plan"]["requires_bgm_wav"])
             w_cmd = mp["plan"]["commands"]["with_bgm"]
             n_inputs = w_cmd.count("-i")
-            self.assertEqual(n_inputs, 2)
+            self.assertEqual(n_inputs, 3)
             fc = w_cmd[w_cmd.index("-filter_complex") + 1]
             refs = [int(m) for m in re.findall(r"\[(\d+):[av]\]", fc)]
             self.assertTrue(all(r < n_inputs for r in refs), f"Out-of-range stream index in {fc} for {n_inputs} inputs")
@@ -234,7 +237,7 @@ class TestVideoEditing(unittest.TestCase):
             self.assertTrue(cov_virt["ok"], cov_virt)
 
             # 4. Douyin 9:16 master plan emits dedicated nosub subtitle + endcard recipe
-            mp_dy = build_master_plan(warm, Path(tmp) / "base.mp4", Path(tmp) / "v.wav", None, Path(tmp) / "dy", platform="douyin")["plan"]
+            mp_dy = build_master_plan(warm, Path(tmp) / "base.mp4", Path(tmp) / "v.wav", None, Path(tmp) / "dy", platform="douyin", shotlist=sample_shotlist(warm, Path(tmp)))["plan"]
             vr = mp_dy["vertical_9x16_recipe"]
             self.assertIsNotNone(vr)
             self.assertTrue(vr["requires_nosub_master"])
@@ -307,10 +310,10 @@ class TestVideoEditing(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "E_UNFULFILLED_P0_ASSET_GAP"):
                 build_master_plan(warm, td / "base.mp4", td / "v.wav", None, td / "m", shotlist=bad_sl)
 
-            # Fulfilling P0 gap via asset_manifest unblocks fx-plan & master-plan
+            # Confirming one task cannot replace authentic footage or the other media gates.
             manifest = {"fulfilled_gap_ids": ["G_VID_01"]}
-            self.assertTrue(build_fx_plan(warm, bad_sl, asset_manifest=manifest)["ok"])
-            self.assertTrue(build_master_plan(warm, td / "base.mp4", td / "v.wav", None, td / "m2", shotlist=bad_sl, asset_manifest=manifest)["ok"])
+            with self.assertRaisesRegex(ValueError, "E_MISSING_REQUIRED_REAL_MEDIA"):
+                build_fx_plan(warm, bad_sl, asset_manifest=manifest)
 
             # 4. Compliant multi-medium real-media shotlist passes real_media_and_variety_gate + audit_source_visual_gates
             good_sl = {
@@ -331,6 +334,9 @@ class TestVideoEditing(unittest.TestCase):
                     {"shot_id": "S04", "duration_sec": 4.0, "visual_kind": "motion_card", "visual_medium": "loupe_annotation", "bespoke_motion_brief": "Optical loupe detail highlight"},
                 ],
             }
+            attach_media(good_sl, td)
+            self.assertTrue(build_fx_plan(warm, good_sl, asset_manifest=manifest)["ok"])
+            self.assertTrue(build_master_plan(warm, td / "base.mp4", td / "v.wav", None, td / "m2", shotlist=good_sl, asset_manifest=manifest)["ok"])
             rep_good = audit_real_media_and_variety_gate(good_sl, profile_dir=warm, asset_manifest=manifest)
             self.assertTrue(rep_good["ok"], rep_good)
             self.assertEqual(rep_good["verdict"], "PASS")

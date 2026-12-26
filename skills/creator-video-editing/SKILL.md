@@ -19,9 +19,16 @@ description: profile 驱动的自动化视频剪辑总装规划 Skill：DNA 驱�
 | `fx-generate` | 真实生成带透明通道的 RGBA `.mov` 动效叠层片段与可选本地合成音效 WAV（支持 `native` 默认后端与 `remotion-shotcraft` 只读适配器） |
 | `fx-insert` | 使用 `ffmpeg` `filter_complex` 将已渲染透明动效片段与可选音效按时间戳真实叠入底片时间轴，并校验安全区与时长偏差 |
 | `cover-audit` | 按创作者 DNA 的 `cover_grammar` 与可选 `cover_policy` 校验封面主体占比、对比度、标题字数/层级与热词合规（具体阈值以 DNA 为准） |
-| `master-plan` | 生成同源视频流（`-c:v copy`）带/无配乐双版 `ffmpeg` 母带方案（响度、压低 dB、竖屏大字幕与落版参数均从 DNA 读取，CLI 参数仅用于显式覆写；传入 `--shotlist` 且 DNA 开启 `block_render_on_unfulfilled_p0_gaps=true` 时对未履行 P0 缺口 Fail-Fast 阻断）及 24MB 防卡死压缩拼图计划 |
+| `master-plan` | 从原始配音分别规划母带。若 `publish_defaults.dual_bgm_export` 显式为 `false`，只规划带配乐版。开启 P0 阻断时必须提供分镜和已落实的证据 |
+| `verify-master` | 复测编码后的音视频时长、真峰值和带页码的拼图清单，失败返回非零 |
 | `package-delivery` | 输出 `delivery_manifest.json` 与分平台洁净发布文案 `publish_copy.md` |
 | `test` | 运行 `video_editing` 回归单元测试 |
+
+## 证据与预算
+
+- 字幕需要非空正文和递增、不重叠的起止时间。正式剪辑使用导演校验时的同一份素材清单。未开启相关规则且无清单时可省略 `--asset-manifest`。
+- `fx-plan` 返回每镜帧数和 `render_budget.batches`。为规划与生成指定相同的宽、高和帧率。多批时每次传 `--batch-index N`（从 1 开始）或 `--resume` 完成下一批。沿用同一输出目录，直到 `fx_manifest.json` 的 `complete` 为真。替换输入后使用新目录。插入前会复查 SHA-256、透明通道、帧数和缩放后的安全区。
+- 交付清单将发布提示与可复制正文分离。要求独立洁净素材的平台可用 `--dedicated-assets` 传入平台名到文件路径列表的 JSON 映射。缺件时 `ready_for_delivery` 保持为假。
 
 ## 标准执行流程
 
@@ -44,12 +51,14 @@ description: profile 驱动的自动化视频剪辑总装规划 Skill：DNA 驱�
 ./engines/video_editing/edit.sh real-media-gate \
   --profile ./my-profile \
   --shotlist ./director_out/shotlist.json \
+  --asset-manifest ./director_out/assets.json \
   --out ./edit_out/real_media_gate.json
 
 # 2.5 按作者 DNA 生成逐镜动效/特效清单（支持可选 --shotcraft-lib 兼容 video-shotcraft 镜头配方库）
 ./engines/video_editing/edit.sh fx-plan \
   --profile ./my-profile \
   --shotlist ./director_out/shotlist.json \
+  --asset-manifest ./director_out/assets.json \
   --shotcraft-lib /path/to/video-shotcraft/gallery/api/library.json \
   --out ./edit_out/fx_plan.json
 
@@ -76,17 +85,24 @@ description: profile 驱动的自动化视频剪辑总装规划 Skill：DNA 驱�
   --spec ./cover_spec.json \
   --profile ./my-profile
 
-# 4. 生成双版母带与 QA 抽帧计划
+# 4. 按档案生成母带与 QA 抽帧计划
 ./engines/video_editing/edit.sh master-plan \
   --profile ./my-profile \
+  --shotlist ./director_out/shotlist.json \
+  --asset-manifest ./director_out/assets.json \
   --base-video ./main_16x9.mp4 \
+  --bgm-wav ./music.wav \
   --voice-wav ./voice_out/main_voice.wav \
   --platform xiaohongshu \
   --out-dir ./edit_out/master
 
+# 检查并执行 master_plan.json 中已生成的母带及拼图命令，再复测编码结果
+./engines/video_editing/edit.sh verify-master --plan ./edit_out/master/master_plan.json
+
 # 5. 生成标准化多平台交付清单
 ./engines/video_editing/edit.sh package-delivery \
   --profile ./my-profile \
+  --master-plan ./edit_out/master/master_plan.json \
   --title "AI 工作流实测" \
   --summary "三步复现完整自动化工作流" \
   --out-dir ./edit_out/delivery

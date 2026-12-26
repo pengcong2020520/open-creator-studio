@@ -39,6 +39,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     p_st = sub.add_parser("stitch", help="Room-tone tail repair + equal-power crossfade WAV stitcher")
     p_st.add_argument("--wavs", nargs="+", required=True, help="Input beat WAV files in order")
+    p_st.add_argument("--beat-ids", nargs="+", help="Ordered beat IDs when WAV stems differ from the plan")
     p_st.add_argument("--gaps-ms", default="", help="Optional comma-separated inter-beat gap ms")
     p_st.add_argument("--out-wav", required=True, help="Output stitched WAV path")
     p_st.add_argument("--out-manifest", default=None, help="Optional output audio_manifest.json path")
@@ -49,6 +50,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_aud = sub.add_parser("audit", help="Pure-stdlib WAV audit (clipping, hot/dead tail, FFT tilt span, pace gates)")
     p_aud.add_argument("--wav", required=True, help="Input WAV path")
     p_aud.add_argument("--pace-plan", default=None, help="Optional pace_plan.json path")
+    p_aud.add_argument("--manifest", help="Stitched audio manifest with measured sentence boundaries")
     p_aud.add_argument("--audit-config", default=None, help="Optional JSON overriding acoustic audit thresholds")
 
     p_rc = sub.add_parser("render-cmd", help="Emit reproducible local Qwen3-TTS render command (L0/L1/L2)")
@@ -85,25 +87,28 @@ def main(argv: Optional[List[str]] = None) -> int:
                 out_path=Path(args.out) if args.out else None,
             )
             _print_json(res)
-            return 0
+            return 0 if res["gates_ok"] else 1
 
         if args.command == "stitch":
             gaps = [int(x.strip()) for x in args.gaps_ms.split(",") if x.strip()]
             res = overlap_stitch(
                 [Path(w) for w in args.wavs],
                 gaps_ms=gaps,
+                beat_ids=args.beat_ids,
                 out_wav=Path(args.out_wav),
                 manifest_path=Path(args.out_manifest) if args.out_manifest else None,
                 xfade_ms=args.xfade_ms,
                 floor_dbfs=args.floor_dbfs,
                 plan_path=Path(args.plan) if args.plan else None,
             )
-            _print_json({"ok": True, "out_wav": res["out_wav"], "beat_count": len(res["manifest"]["beats"])})
-            return 0
+            _print_json({"ok": res["ok"], "out_wav": res["out_wav"], "beat_count": len(res["manifest"]["beats"]),
+                         "pause_checks": res["manifest"]["pause_checks"]})
+            return 0 if res["ok"] else 1
 
         if args.command == "audit":
             acfg = json.loads(Path(args.audit_config).read_text(encoding="utf-8")) if args.audit_config else None
-            res = audit_wav(Path(args.wav), pace_plan_path=Path(args.pace_plan) if args.pace_plan else None, audit_config=acfg)
+            res = audit_wav(Path(args.wav), pace_plan_path=Path(args.pace_plan) if args.pace_plan else None,
+                            audit_config=acfg, manifest_path=Path(args.manifest) if args.manifest else None)
             _print_json(res)
             return 0 if res["ok"] else 1
 

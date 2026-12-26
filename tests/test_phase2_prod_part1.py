@@ -105,21 +105,22 @@ class TestPhase2ProdPart1Pipeline(unittest.TestCase):
                     "--out", str(pace_fp),
                 ])
 
-                b1 = td / "B01.wav"
-                b2 = td / "B02.wav"
-                self._run([str(VOICE_SH), "render-cmd", "--plan", str(plan_fp), "--out-dir", str(td), "--tier", "L0", "--dry-run-wav", str(b1)])
-                self._run([str(VOICE_SH), "render-cmd", "--plan", str(plan_fp), "--out-dir", str(td), "--tier", "L0", "--dry-run-wav", str(b2)])
+                wavs = []
+                for beat in json.loads(plan_fp.read_text())["beats"]:
+                    wav = td / (beat["id"] + ".wav")
+                    self._run([str(VOICE_SH), "render-cmd", "--plan", str(plan_fp), "--out-dir", str(td),
+                               "--tier", "L0", "--dry-run-wav", str(wav)])
+                    wavs.append(str(wav))
 
                 out_wav = td / "main_voice.wav"
                 out_mf = td / "audio_manifest.json"
                 self._run([
                     str(VOICE_SH), "stitch",
-                    "--wavs", str(b1), str(b2),
-                    "--gaps-ms", "220",
+                    "--wavs", *wavs, "--plan", str(plan_fp),
                     "--out-wav", str(out_wav),
                     "--out-manifest", str(out_mf),
                 ])
-                aud_res = self._run([str(VOICE_SH), "audit", "--wav", str(out_wav), "--pace-plan", str(pace_fp)])
+                aud_res = self._run([str(VOICE_SH), "audit", "--wav", str(out_wav), "--pace-plan", str(pace_fp), "--manifest", str(out_mf)])
                 aud_data = json.loads(aud_res.stdout)
                 self.assertTrue(aud_data["ok"], aud_data)
                 self.assertTrue(out_mf.exists())

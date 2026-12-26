@@ -5,6 +5,8 @@ import json
 import sys
 import tempfile
 import unittest
+
+from tests.media_fixtures import attach_media
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -392,7 +394,9 @@ class TestVideoDirector(unittest.TestCase):
                 },
             ],
         }
-        rep_good = validate_shotlist(good_sl, profile_dir=warm)
+        with tempfile.TemporaryDirectory() as tmp:
+            attach_media(good_sl, Path(tmp))
+            rep_good = validate_shotlist(good_sl, profile_dir=warm)
         self.assertTrue(rep_good["ok"], rep_good)
         self.assertEqual(rep_good["p0_count"], 0)
         self.assertGreaterEqual(rep_good["media_authenticity_metrics"]["real_media_ratio"], 0.75)

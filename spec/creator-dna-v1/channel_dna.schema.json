@@ -77,7 +77,7 @@
     "publish_defaults": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["include_chapters", "dual_bgm_export", "deliver_concise_srt"],
+      "required": ["include_chapters", "deliver_concise_srt"],
       "properties": {
         "include_chapters": { "type": "boolean" },
         "dual_bgm_export": { "type": "boolean" },

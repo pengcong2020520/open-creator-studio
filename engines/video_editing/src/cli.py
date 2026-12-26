@@ -14,6 +14,7 @@ from .editing import (
     audit_source_visual_gates,
     build_fx_plan,
     build_master_plan,
+    verify_master,
     build_theme_tokens,
     package_delivery,
     subtitle_lint_and_emit,
@@ -57,6 +58,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_fx.add_argument("--max-ratio-drift", type=float, default=None, help="Override FX density drift threshold")
     p_fx.add_argument("--width", type=int, default=1920)
     p_fx.add_argument("--height", type=int, default=1080)
+    p_fx.add_argument("--fps", type=int, default=25)
     p_fx.add_argument("--asset-manifest", default=None, help="Optional asset_manifest.json resolving P0 gaps")
     p_fx.add_argument("--out", default=None, help="Output fx_plan.json path")
 
@@ -70,6 +72,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_fxg.add_argument("--width", type=int, default=1920)
     p_fxg.add_argument("--height", type=int, default=1080)
     p_fxg.add_argument("--fps", type=int, default=25)
+    p_fxg.add_argument("--batch-index", type=int, help="Render only this 1-based budget batch")
+    p_fxg.add_argument("--resume", action="store_true", help="Render the first unfinished batch after validating cached clips")
     p_fxg.add_argument("--render-sfx", action="store_true", help="Synthesize gentle local SFX WAV assets")
 
     p_fxi = sub.add_parser("fx-insert", help="Composite rendered FX overlays & optional SFX onto base video timeline")
@@ -100,7 +104,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_rm.add_argument("--asset-manifest", default=None, help="Optional asset_manifest.json resolving P0 gaps")
     p_rm.add_argument("--out", default=None, help="Optional JSON report path")
 
-    p_mp = sub.add_parser("master-plan", help="Emit deterministic dual-version ffmpeg master & 24MB QA frame plan")
+    p_mp = sub.add_parser("master-plan", help="Plan profile-selected ffmpeg masters and a paginated QA pack")
     p_mp.add_argument("--profile", required=True, help="Creator profile directory")
     p_mp.add_argument("--base-video", required=True)
     p_mp.add_argument("--voice-wav", required=True)
@@ -108,16 +112,20 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_mp.add_argument("--platform", default=None, help="Target platform slug (defaults to first platform in channel_dna)")
     p_mp.add_argument("--lufs", type=float, default=None, help="Override target LUFS (defaults to DNA)")
     p_mp.add_argument("--true-peak", type=float, default=None, help="Override true peak dBTP (defaults to DNA)")
-    p_mp.add_argument("--shotlist", default=None, help="Optional shotlist.json for Fail-Fast P0 asset gap check")
+    p_mp.add_argument("--shotlist", default=None, help="Required for profiles that block rendering with P0 asset gaps")
     p_mp.add_argument("--asset-manifest", default=None, help="Optional asset_manifest.json resolving P0 gaps")
     p_mp.add_argument("--out-dir", required=True)
 
+    p_verify = sub.add_parser("verify-master", help="Measure encoded streams, loudness and review sheets")
+    p_verify.add_argument("--plan", required=True)
     p_del = sub.add_parser("package-delivery", help="Generate delivery_manifest.json and clean publish_copy.md")
     p_del.add_argument("--profile", required=True, help="Creator profile directory")
     p_del.add_argument("--title", required=True)
     p_del.add_argument("--summary", required=True)
     p_del.add_argument("--chapters-json", default=None, help="Optional JSON file of [{time, label}]")
     p_del.add_argument("--out-dir", required=True)
+    p_del.add_argument("--master-plan", help="Verify encoded masters before including them in the delivery")
+    p_del.add_argument("--dedicated-assets", help="JSON map of platform to sanitized asset paths")
 
     sub.add_parser("test", help="Run video_editing unit tests")
 
@@ -159,6 +167,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 shotcraft_lib=Path(args.shotcraft_lib) if args.shotcraft_lib else None,
                 canvas_width=args.width,
                 canvas_height=args.height,
+                fps=args.fps,
                 asset_manifest=am,
             )
             _print_json(res["plan"])
@@ -177,6 +186,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 fps=args.fps,
                 render_sfx=args.render_sfx,
                 fallback_native=args.fallback_native,
+                batch_index=args.batch_index,
+                resume=args.resume,
             )
             _print_json(res["manifest"])
             return 0
@@ -253,6 +264,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             _print_json({"ok": True, "plan_path": res["plan_path"]})
             return 0
 
+        if args.command == "verify-master":
+            result = verify_master(json.loads(Path(args.plan).read_text(encoding="utf-8")))
+            _print_json(result)
+            return 0 if result["ok"] else 1
+
         if args.command == "package-delivery":
             chapters = (
                 json.loads(Path(args.chapters_json).read_text(encoding="utf-8"))
@@ -263,6 +279,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 Path(args.profile),
                 title=args.title,
                 chapters=chapters,
+                master_plan=json.loads(Path(args.master_plan).read_text(encoding="utf-8")) if args.master_plan else None,
+                dedicated_assets=json.loads(Path(args.dedicated_assets).read_text(encoding="utf-8")) if args.dedicated_assets else None,
                 summary=args.summary,
                 out_dir=Path(args.out_dir),
             )

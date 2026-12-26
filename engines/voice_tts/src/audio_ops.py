@@ -6,10 +6,13 @@ import hashlib
 import json
 import math
 import random
+import re
 import struct
 import wave
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+from .pace import check_sentence_break_pause
 
 ENGINE_ROOT = Path(__file__).resolve().parents[1]
 VOICE_DEFAULTS_PATH = ENGINE_ROOT / "presets" / "voice_defaults.json"
@@ -155,6 +158,27 @@ def repair_tail_with_room_tone(
     return out
 
 
+def _beat_key(name: str) -> str:
+    match = re.fullmatch(r"[Bb]0*(\d+)", name)
+    return f"B{int(match[1])}" if match else name
+
+
+def _pause_checks(samples, sr, timeline, minimum):
+    if minimum is None:
+        return []
+    checks = []
+    for left, right in zip(timeline, timeline[1:]):
+        if not left.get("sentence_break_after", True):
+            continue
+        start = max(0, round((left["end_s"] - 0.08) * sr))
+        end = min(len(samples), round((right["start_s"] + 0.08) * sr))
+        measured = measure_acoustic_silence_ms(samples[start:end], sr)
+        result = check_sentence_break_pause(measured, min_ms=minimum)
+        checks.append({"metric": "sentence_break_pause_ms", "id": left["id"],
+                       "pass": result["ok"], **result})
+    return checks
+
+
 def overlap_stitch(
     beat_wavs: List[Path],
     gaps_ms: List[int],
@@ -164,6 +188,7 @@ def overlap_stitch(
     floor_dbfs: Optional[float] = None,
     end_pad_ms: Optional[int] = None,
     plan_path: Optional[Path] = None,
+    beat_ids: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     if not beat_wavs:
         raise ValueError("No beat WAV files supplied to stitch.")
@@ -173,16 +198,38 @@ def overlap_stitch(
     eff_end_pad = int(end_pad_ms if end_pad_ms is not None else sdef.get("end_pad_ms", 300))
 
     plan_beats: List[Dict[str, Any]] = []
-    if plan_path is not None and plan_path.exists():
+    minimum = None
+    if plan_path is not None:
         pdata = json.loads(plan_path.read_text(encoding="utf-8"))
-        plan_beats = list(pdata.get("beats") or [])
-        if not gaps_ms and plan_beats:
-            gaps_ms = [int(b.get("gap_after_ms", 220)) for b in plan_beats[:-1]]
+        plan_beats = pdata.get("beats")
+        if not isinstance(plan_beats, list) or len(plan_beats) != len(beat_wavs) or (
+            pdata.get("beat_count", len(plan_beats)) != len(plan_beats)
+        ):
+            raise ValueError("Plan beat_count must match WAV count")
+        ids = [b.get("id") for b in plan_beats]
+        if any(not isinstance(i, str) or not i.strip() for i in ids):
+            raise ValueError("Plan requires nonempty beat IDs")
+        keys = [_beat_key(i) for i in ids]
+        supplied = beat_ids if beat_ids is not None else [p.stem for p in beat_wavs]
+        if (len(set(keys)) != len(keys) or keys != [_beat_key(i) for i in supplied]
+                or len({p.resolve() for p in beat_wavs}) != len(beat_wavs)):
+            raise ValueError("Duplicate or mismatched WAV IDs. Use ordered --beat-ids for custom filenames.")
+        if not gaps_ms:
+            gaps_ms = [b.get("gap_after_ms", 220) for b in plan_beats[:-1]]
+        minimum = pdata.get("sentence_break_pause_min_ms")
+    elif beat_ids is not None:
+        raise ValueError("--beat-ids requires --plan")
+    if (gaps_ms and len(gaps_ms) != len(beat_wavs) - 1) or any(
+        type(gap) is not int or gap < 0 for gap in gaps_ms
+    ):
+        raise ValueError("Expected one nonnegative integer gap per beat boundary")
 
     loaded: List[List[float]] = []
     sr_ref = 0
     for wp in beat_wavs:
         mono, sr, _ = read_wav_mono(wp)
+        if not mono:
+            raise ValueError("Empty beat recording")
         if sr_ref == 0:
             sr_ref = sr
         elif sr != sr_ref:
@@ -241,6 +288,9 @@ def overlap_stitch(
             "dur_s": dur_s,
             "tail_db": tail_db,
         }
+        if plan_beats:
+            entry["source_line"] = plan_beats[idx].get("source_line", idx + 1)
+            entry["sentence_break_after"] = plan_beats[idx].get("sentence_break_after", True)
         if idx < len(plan_beats) and plan_beats[idx].get("display_text"):
             entry["text"] = str(plan_beats[idx]["display_text"])
         timeline.append(entry)
@@ -250,7 +300,11 @@ def overlap_stitch(
         stitched.extend(_make_room_tone(pad_n, sr_ref, floor_dbfs=eff_floor, seed=9999))
 
     write_wav_mono(out_wav, stitched, sr=sr_ref, bit_depth=16)
+    pauses = _pause_checks(stitched, sr_ref, timeline, minimum)
     manifest = {
+        "sentence_break_pause_min_ms": minimum,
+        "pause_checks": pauses,
+        "wav_sha256": sha256_file_map({"mix": out_wav})["mix"],
         "schema_version": "1.0",
         "pipeline_version": "v2.6",
         "wav_path": str(out_wav.resolve()),
@@ -264,7 +318,7 @@ def overlap_stitch(
         manifest_path = manifest_path.resolve()
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
         manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    return {"ok": True, "manifest": manifest, "out_wav": str(out_wav.resolve())}
+    return {"ok": all(p["pass"] for p in pauses), "manifest": manifest, "out_wav": str(out_wav.resolve())}
 
 
 def _fft_radix2(x: List[complex]) -> List[complex]:
@@ -388,6 +442,7 @@ def audit_wav(
     wav_path: Path,
     pace_plan_path: Optional[Path] = None,
     audit_config: Optional[Dict[str, Any]] = None,
+    manifest_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
     adef = dict(_load_audio_defaults().get("audit") or {})
     if isinstance(audit_config, dict):
@@ -411,17 +466,31 @@ def audit_wav(
         {"metric": "tilt_span_db", "value": tilt_span, "rule": f"<= {max_tilt} dB", "pass": tilt_span <= max_tilt},
     ]
 
-    if pace_plan_path and pace_plan_path.exists():
+    pp = {}
+    if pace_plan_path is not None:
         pp = json.loads(pace_plan_path.read_text(encoding="utf-8"))
         rr = float(pp.get("rate_ratio", 1.0))
         aj = float(pp.get("max_adj_jump_pct", 0.0))
         checks.append({"metric": "rate_ratio", "value": rr, "rule": f"<= {max_rr}x", "pass": rr <= max_rr})
         checks.append({"metric": "max_adj_jump_pct", "value": aj, "rule": f"<= {max_adj}%", "pass": aj <= max_adj})
 
+    mf = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path else {}
+    minimum = pp.get("sentence_break_pause_min_ms") or mf.get("sentence_break_pause_min_ms")
+    if minimum is not None:
+        timeline = mf.get("beats") or []
+        if not timeline or mf.get("wav_sha256") != sha256_file_map({"mix": wav_path})["mix"]:
+            raise ValueError("A matching --manifest from stitch is required for sentence pause audit")
+        if pp and [b["id"] for b in pp["beats"]] != [b["id"] for b in timeline]:
+            raise ValueError("Pace and audio beat IDs differ")
+        pauses = _pause_checks(mono, sr, timeline, minimum)
+        if pp and [b["id"] for b in pp.get("planned_pauses", [])] != [b["id"] for b in pauses]:
+            raise ValueError("Pace and audio sentence boundaries differ")
+        checks.extend(pauses)
     passed = all(c["pass"] for c in checks)
     return {
         "ok": passed,
         "verdict": "PASS" if passed else "FAIL",
+        "pause_gate_skipped": minimum is None,
         "wav_path": str(wav_path.resolve()),
         "sample_rate_hz": sr,
         "bit_depth": bit_depth,

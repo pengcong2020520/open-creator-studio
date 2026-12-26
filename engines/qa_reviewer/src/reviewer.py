@@ -6,7 +6,8 @@ import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from engines.video_director.src.director import compute_shotlist_media_metrics
+from engines.video_director.src.director import evaluate_media_gate
+from .evidence import has_nomusic_export, source_failures, trace_findings
 
 VALID_STAGES = {"script", "voice", "director", "avatar", "editing", "all"}
 
@@ -211,6 +212,8 @@ def audit_dna_alignment(
     source_gates_report: Optional[Dict[str, Any]] = None,
     vertical_subtitle_spec: Optional[Dict[str, Any]] = None,
     evidence_bundle: Optional[Dict[str, Any]] = None,
+    asset_manifest: Optional[Dict[str, Any]] = None,
+    delivery_manifest: Optional[Dict[str, Any]] = None,
     max_fx_ratio_drift: Optional[float] = None,
     out_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
@@ -296,7 +299,7 @@ def audit_dna_alignment(
                         mock_shots if isinstance(mock_shots, list) and mock_shots else mock_cnt,
                         "mock UI demo forbidden by DNA visual_authenticity_policy",
                     )
-            if bool(expected_vis_auth.get("block_render_on_unfulfilled_p0_gaps", True)):
+            if bool(expected_vis_auth.get("block_render_on_unfulfilled_p0_gaps", False)):
                 unfulfilled = payload.get("unfulfilled_p0_asset_gaps")
                 if isinstance(unfulfilled, list) and len(unfulfilled) > 0:
                     add_p0(
@@ -379,6 +382,20 @@ def audit_dna_alignment(
                         "missing or placeholder bespoke_motion_brief detected",
                     )
 
+    for name, doc in (("shotlist", shotlist), ("fx_plan", fx_plan), ("avatar_plan", avatar_plan),
+                      ("subtitle_qa", subtitle_qa), ("source_gates_report", source_gates_report),
+                      ("vertical_subtitle_spec", vertical_subtitle_spec), ("delivery_manifest", delivery_manifest)):
+        if doc is None:
+            continue
+        if not isinstance(doc, dict):
+            raise ValueError(f"{name} must be an object")
+        if doc.get("profile_id", prof["profile_id"]) != prof["profile_id"]:
+            add_drift("audit", f"{name}.profile_id", prof["profile_id"], doc.get("profile_id"), "Wrong creator profile")
+        if doc.get("profile_version", prof["version"]) != prof["version"]:
+            add_drift("audit", f"{name}.profile_version", prof["version"], doc.get("profile_version"), "Stale DNA version")
+        if "schema_version" in doc and not str(doc["schema_version"]).startswith("1."):
+            add_drift("audit", f"{name}.schema_version", "1.x", doc["schema_version"], "Unsupported artifact version")
+
     if shotlist is not None:
         checks_run.append("shotlist")
         sl_theme = shotlist.get("theme") or {}
@@ -414,7 +431,7 @@ def audit_dna_alignment(
                 add_drift("director", "fx_ratio", exp_r, None, "shotlist missing fx_ratio")
             else:
                 act_r = float(shotlist["fx_ratio"])
-                if abs(act_r - exp_r) > eff_max_drift:
+                if not math.isfinite(act_r) or not 0 <= act_r <= 1 or abs(act_r - exp_r) > eff_max_drift:
                     add_drift("director", "fx_ratio", exp_r, act_r, f"fx_ratio {act_r:.3f} deviates from DNA target {exp_r:.3f} by > {eff_max_drift:.2f}")
         sl_nl = shotlist.get("narrative_logic") or {}
         if expected_nl.get("reasoning_pattern"):
@@ -441,12 +458,14 @@ def audit_dna_alignment(
             if expected_lg.get("forbid_code_and_dark_terminal") and s.get("visual_kind") == "terminal_gate":
                 add_drift("director", f"shots.{s.get('shot_id')}.visual_kind", "non-terminal", "terminal_gate", "terminal_gate forbidden by DNA")
                 break
-        if (expected_vis_auth or expected_bespoke) and (shotlist.get("shots") or shotlist.get("asset_gap_list") or shotlist.get("unfulfilled_p0_asset_gaps")):
-            sl_metrics = compute_shotlist_media_metrics(shotlist)
-            audit_media_and_bespoke("director", sl_metrics, shot_count=int(sl_metrics["shot_count"]))
+        media = evaluate_media_gate(shotlist, expected_vis_auth, expected_bespoke, asset_manifest,
+                                    bespoke_enabled=isinstance(eg.get("bespoke_motion_policy"), dict))
+        drifts.extend({"stage": "director", **v} for v in media["violations"])
 
     if fx_plan is not None:
         checks_run.append("fx_plan")
+        if not fx_plan:
+            add_drift("editing", "fx_plan", "shot recipes", None, "Empty FX plan")
         for key in ("fx_family", "highlight_style", "transition_style", "subtitle_motion", "bgm_energy"):
             if expected_fx.get(key):
                 if not fx_plan.get(key):
@@ -459,12 +478,15 @@ def audit_dna_alignment(
                 add_drift("editing", "fx_plan.actual_fx_ratio", exp_r, None, "fx_plan missing actual_fx_ratio")
             else:
                 act_r = float(fx_plan["actual_fx_ratio"])
-                if abs(act_r - exp_r) > eff_max_drift:
+                if not math.isfinite(act_r) or not 0 <= act_r <= 1 or abs(act_r - exp_r) > eff_max_drift:
                     add_drift("editing", "fx_plan.actual_fx_ratio", exp_r, act_r, f"actual_fx_ratio {act_r:.3f} deviates from DNA target {exp_r:.3f}")
 
     if avatar_plan is not None:
         checks_run.append("avatar_plan")
-        segs = list(avatar_plan.get("segments") or [])
+        segments = avatar_plan.get("segments")
+        segs = [s for s in segments if isinstance(s, dict)] if isinstance(segments, list) else []
+        if segs != segments:
+            add_drift("avatar", "segments", "list of objects", None, "Malformed avatar segments")
         if expected_ap.get("mode") == "none" and segs:
             add_drift("avatar", "segments", 0, len(segs), "avatar_policy.mode == 'none' forbids avatar segments")
         for seg in segs:
@@ -473,11 +495,25 @@ def audit_dna_alignment(
                 add_drift("avatar", f"segments.{seg.get('id', '?')}.role", "round_corner", s_role, "circle_only mode forbids full_open segment")
             if not expected_ap.get("silent_listen_enabled", False) and s_role == "silent_listen":
                 add_drift("avatar", f"segments.{seg.get('id', '?')}.role", "none", s_role, "silent_listen_enabled=false forbids silent_listen segment")
-        bs = avatar_plan.get("budget_summary") or {}
-        if expected_ap.get("mode") not in (None, "none") and bs.get("actual_ratio") is not None and expected_ap.get("max_ratio") is not None:
-            max_r = float(expected_ap["max_ratio"])
-            if float(bs["actual_ratio"]) > max_r + 1e-6:
-                add_drift("avatar", "budget_summary.actual_ratio", f"<={max_r}", bs["actual_ratio"], "avatar ratio exceeds DNA max_ratio")
+        try:
+            if any(type(avatar_plan[k]) not in (int, float) for k in ("total_duration_sec", "avatar_ratio")):
+                raise ValueError
+            if any(type(s[k]) not in (int, float) for s in segs for k in ("t_start", "t_end")):
+                raise ValueError
+            total = float(avatar_plan["total_duration_sec"])
+            declared = float(avatar_plan["avatar_ratio"])
+            elapsed = sum(float(s["t_end"]) - float(s["t_start"]) for s in segs)
+            actual = elapsed / total if total > 0 else -1
+            limit = float(expected_ap.get("max_ratio", 1))
+            if (not isinstance(avatar_plan.get("segments"), list) or not math.isfinite(total)
+                    or not 0 <= actual <= limit + 1e-6 or not 0 <= declared <= limit + 1e-6
+                    or not math.isclose(actual, declared, abs_tol=0.0001)
+                    or any(a["t_end"] > b["t_start"] for a, b in zip(segs, segs[1:]))
+                    or any(not 0 <= float(s["t_start"]) < float(s["t_end"]) <= total for s in segs)):
+                raise ValueError
+        except (ValueError, TypeError, KeyError):
+            add_drift("avatar", "avatar_ratio", expected_ap.get("max_ratio"), avatar_plan.get("avatar_ratio"),
+                      "Missing, inconsistent or over-budget avatar timeline")
         if expected_acp.get("require_square_face_centered_crop"):
             max_dist = float(expected_acp.get("max_aspect_distortion", 0.0))
             if avatar_plan.get("aspect_distortion") is not None and abs(float(avatar_plan["aspect_distortion"])) > max_dist + 1e-9:
@@ -492,7 +528,9 @@ def audit_dna_alignment(
 
     if subtitle_qa is not None:
         checks_run.append("subtitle_qa")
-        if not subtitle_qa.get("ok", True):
+        if type(subtitle_qa.get("entry_count")) is not int or subtitle_qa["entry_count"] <= 0:
+            add_drift("editing", "subtitle_qa.entry_count", ">0", subtitle_qa.get("entry_count"), "No verified subtitles")
+        if subtitle_qa.get("ok") is not True:
             add_drift("editing", "subtitle_qa.ok", True, False, "subtitle QA failed")
         if bool(expected_sub.get("single_track_only", True)) and not subtitle_qa.get("single_track_only", True):
             add_drift("editing", "subtitle_qa.single_track_only", True, False, "single_track_only violated")
@@ -504,6 +542,8 @@ def audit_dna_alignment(
 
     if cover_spec is not None:
         checks_run.append("cover_spec")
+        if not str(cover_spec.get("headline") or "").strip() or cover_spec.get("ok") is False:
+            add_drift("editing", "cover_spec.headline", "valid headline", None, "Missing or failed cover input")
         if expected_ap.get("mode") == "none" and bool(cover_spec.get("has_face", False)):
             add_drift("editing", "cover_spec.has_face", False, True, "cover face forbidden when avatar_policy.mode == 'none'")
         if expected_cover.get("forbid_owner_face"):
@@ -525,6 +565,11 @@ def audit_dna_alignment(
 
     if source_gates_report is not None:
         checks_run.append("source_gates_report")
+        if not source_gates_report or not any(k in source_gates_report for k in (
+            "gate_3b", "gate_3c", "slider_gate", "real_media_and_variety_gate", "real_media_ratio"
+        )):
+            add_drift("editing", "source_gates_report", "gate results", None, "No source gate results")
+        drifts.extend(source_failures(source_gates_report))
         g3b = source_gates_report.get("gate_3b") if isinstance(source_gates_report.get("gate_3b"), dict) else source_gates_report
         g3c = source_gates_report.get("gate_3c") if isinstance(source_gates_report.get("gate_3c"), dict) else source_gates_report
         if expected_card.get("forbid_left_accent_stripe"):
@@ -556,6 +601,8 @@ def audit_dna_alignment(
 
     if vertical_subtitle_spec is not None:
         checks_run.append("vertical_subtitle_spec")
+        if not vertical_subtitle_spec:
+            add_drift("editing", "vertical_subtitle_spec", "subtitle layout", None, "Empty subtitle specification")
         if expected_vsub.get("source_mode") and vertical_subtitle_spec.get("source_mode"):
             if vertical_subtitle_spec["source_mode"] != expected_vsub["source_mode"]:
                 add_drift("editing", "vertical_subtitle_policy.source_mode", expected_vsub["source_mode"], vertical_subtitle_spec["source_mode"], "vertical subtitle source_mode drifts from DNA")
@@ -572,11 +619,41 @@ def audit_dna_alignment(
         if vertical_subtitle_spec.get("double_subtitle_detected") is True:
             add_drift("editing", "vertical_subtitle_policy.zero_double_subtitle", False, True, "double vertical subtitle detected")
 
+    if delivery_manifest is not None:
+        checks_run.append("delivery_manifest")
+        if delivery_manifest.get("ready_for_delivery") is False:
+            add_drift("editing", "delivery_manifest.ready_for_delivery", True, False, "Incomplete delivery artifacts")
+        verification = delivery_manifest.get("master_verification")
+        if isinstance(verification, dict):
+            peaks = (bv.get("audio_playback_distinction") or {}).get("video_master_true_peak_max_dbtp",
+                                                                       bv["bgm_profile"]["true_peak_dbtp"])
+            results = verification.get("masters") or {}
+            if (verification.get("ok") is not True or not results or any(
+                    type(r.get("true_peak_dbtp")) not in (int, float)
+                    or not math.isfinite(r["true_peak_dbtp"]) or r["true_peak_dbtp"] > peaks
+                    for r in results.values())):
+                add_drift("editing", "master_verification", f"peak <= {peaks}", False, "Unverified or over-limit masters")
+        if not delivery_manifest:
+            add_drift("editing", "delivery_manifest", "outputs", None, "Empty delivery manifest")
+    if (ctx["channel_dna"].get("publish_defaults", {}).get("dual_bgm_export") is False
+            and has_nomusic_export([delivery_manifest, evidence_bundle])):
+        drifts.append({"code": "E_UNWANTED_NOMUSIC_EXPORT", "stage": "editing",
+                       "field": "publish_defaults.dual_bgm_export", "expected": False,
+                       "actual": True, "detail": "No-music delivery disabled by this profile"})
+
+    complete_evidence = False
     if evidence_bundle is not None:
         checks_run.append("evidence_bundle")
+        if not isinstance(evidence_bundle, dict):
+            raise ValueError("evidence_bundle must be an object")
         if expected_qa_pol.get("require_4d_source_evidence"):
             req_4d = ("code_diff", "gates_report", "skill_tests", "invocation_trace")
-            missing_4d = [k for k in req_4d if not evidence_bundle.get(k)]
+            missing_4d = [k for k in req_4d if not evidence_bundle.get(k)
+                          or not isinstance(evidence_bundle[k], (str, dict, list))
+                          or (isinstance(evidence_bundle[k], str) and not evidence_bundle[k].strip())]
+            trace_errors = trace_findings(evidence_bundle)
+            drifts.extend(trace_errors)
+            complete_evidence = not missing_4d and not trace_errors
             if missing_4d:
                 add_drift("editing", "qa_and_delivery_policy.require_4d_source_evidence", list(req_4d), {"missing": missing_4d}, f"Missing 4D evidence fields: {missing_4d}")
 
@@ -620,19 +697,25 @@ def audit_dna_alignment(
                 add_fx_err("E_FX_INSERT_FAILED", "fx_insert_report.ok/video_stream_ok", {"ok": True, "video_stream_ok": True}, {"ok": fx_insert_report["ok"], "video_stream_ok": fx_insert_report["video_stream_ok"]}, "FX insert report failed or missing video stream")
             sha_val = fx_insert_report["output_sha256"].strip()
             dur_diff = float(fx_insert_report["duration_diff_sec"])
-            if not sha_val or not math.isfinite(dur_diff) or dur_diff < 0.0 or dur_diff > 0.2:
+            if len(sha_val) != 64 or not math.isfinite(dur_diff) or dur_diff < 0.0 or dur_diff > 0.2:
                 add_fx_err("E_FX_OUTPUT_INVALID", "fx_insert_report.output_sha256/duration_diff_sec", "non-empty sha256 & 0<=diff<=0.2", {"output_sha256": sha_val, "duration_diff_sec": dur_diff}, "invalid SHA-256 or duration drift")
             if fx_insert_report["safe_zone_ok"] is not True or bool(fx_insert_report.get("safe_zone_violations")):
                 add_fx_err("E_FX_SAFE_ZONE_VIOLATION", "fx_insert_report.safe_zone_ok", True, {"safe_zone_ok": fx_insert_report["safe_zone_ok"], "violations": fx_insert_report.get("safe_zone_violations")}, "FX overlay violates safe zone")
             planned_cnt = int(fx_insert_report["planned_count"])
             inserted_cnt = int(fx_insert_report["inserted_count"])
-            if planned_cnt < 0 or inserted_cnt < 0 or (planned_cnt > 0 and inserted_cnt < planned_cnt):
+            from engines.video_editing.src.fx_engine import verify_fx_report_files
+            try:
+                verify_fx_report_files(fx_insert_report, fx_plan)
+            except (KeyError, OSError, TypeError, ValueError, RuntimeError) as exc:
+                add_fx_err("E_FX_CLIP_EVIDENCE", "fx_insert_report.resolutions_verified", "verified clips",
+                           str(exc), "Missing, stale or incomplete FX evidence")
+            if planned_cnt < 0 or inserted_cnt != planned_cnt:
                 add_fx_err("E_FX_NOT_INSERTED", "fx_insert_report.inserted_count", f">={planned_cnt}", {"planned_count": planned_cnt, "inserted_count": inserted_cnt}, "FX clips planned but not inserted")
             if fx_insert_report["profile_id"] != prof["profile_id"]:
                 add_fx_err("E_FX_PROFILE_MISMATCH", "fx_insert_report.profile_id", prof["profile_id"], fx_insert_report["profile_id"], "fx_insert_report profile_id mismatch")
             if fx_plan is not None:
                 expected_enabled = int(fx_plan.get("fx_enabled_count", 0))
-                if planned_cnt < expected_enabled:
+                if planned_cnt != expected_enabled:
                     add_fx_err("E_FX_PLAN_MISMATCH", "fx_insert_report.planned_count", f">={expected_enabled}", planned_cnt, "fx_insert_report planned_count < fx_plan fx_enabled_count")
 
     if not checks_run:
@@ -654,6 +737,8 @@ def audit_dna_alignment(
         "verdict": audit_verdict,
         "profile_id": prof["profile_id"],
         "checks_run": checks_run,
+        "profile_version": prof["version"],
+        "evidence_complete": complete_evidence,
         "drift_count": len(drifts),
         "p0_count": p0_count,
         "p0_codes": sorted({str(d.get("code") or "") for d in p0_items}),
@@ -688,14 +773,26 @@ def evaluate_verdict(
     eff_min_score = float(min_score if min_score is not None else qa_pol.get("review_min_score", 90.0))
     eff_max_rounds = int(max_rounds if max_rounds is not None else qa_pol.get("review_max_rounds", 3))
 
+    if not 0 <= eff_min_score <= 100 or eff_max_rounds < 1 or round_num < 1:
+        raise ValueError("Invalid review score or round range")
+
     totals: List[float] = []
     total_p0 = 0
     low_reviewers: List[Dict[str, Any]] = []
     action_items: List[str] = []
 
+    identities = set()
     for idx, rev in enumerate(reviews, start=1):
+        if not isinstance(rev, dict) or type(rev.get("total_score")) not in (int, float):
+            raise ValueError("Expected numeric reviewer score")
+        if type(rev.get("p0_count", 0)) is not int or rev.get("p0_count", 0) < 0:
+            raise ValueError("Invalid P0 count")
+        if isinstance(rev.get("reviewer"), str) and rev["reviewer"].strip():
+            identities.add(rev["reviewer"].strip().casefold())
         rid = str(rev.get("reviewer") or f"reviewer_{idx}")
         sc = float(rev.get("total_score", 0.0))
+        if not math.isfinite(sc) or not 0 <= sc <= 100:
+            raise ValueError("Reviewer score must be in [0, 100]")
         rev_p0_list = list(rev.get("p0_issues") or [])
         p0 = max(int(rev.get("p0_count", 0)), len(rev_p0_list))
         totals.append(sc)
@@ -719,10 +816,31 @@ def evaluate_verdict(
         for d in audit_p0_drifts:
             action_items.append(f"[dna_audit][P0][{d.get('code')}] {d.get('detail')}")
 
+    requirements = []
+    if qa_pol.get("require_dual_independent_multimodal_review") and len(identities) < 2:
+        requirements.append("Two independently identified reviewers required")
+    if qa_pol.get("require_4d_source_evidence"):
+        if not isinstance(eff_dna_audit, dict) or eff_dna_audit.get("evidence_complete") is not True:
+            requirements.append("Complete four-dimensional source evidence required")
+    if eff_dna_audit is not None:
+        if not isinstance(eff_dna_audit, dict) or eff_dna_audit.get("ok") is not True or eff_dna_audit.get("verdict") != "PASS":
+            requirements.append("Resolve the DNA audit before delivery")
+        elif profile_dir is not None:
+            profile = _load_profile(profile_dir)["profile"]
+            if (eff_dna_audit.get("profile_id") != profile["profile_id"]
+                    or eff_dna_audit.get("profile_version", profile["version"]) != profile["version"]):
+                requirements.append("Audit belongs to a different profile or version")
+    if profile_dir is not None:
+        profile = _load_profile(profile_dir)["profile"]
+        if any(r.get("profile_id", profile["profile_id"]) != profile["profile_id"] or
+               r.get("profile_version", profile["version"]) != profile["version"]
+               for r in [scores_payload, *reviews]):
+            requirements.append("Reviewer target differs from this profile or version")
+    action_items.extend(requirements)
     avg_score = round(sum(totals) / len(totals), 2)
     min_actual = min(totals)
     p0_veto = total_p0 > 0
-    passed = (avg_score >= eff_min_score) and (min_actual >= eff_min_score) and (not p0_veto)
+    passed = (avg_score >= eff_min_score) and (min_actual >= eff_min_score) and not p0_veto and not requirements
 
     if p0_veto:
         verdict = "REJECT"

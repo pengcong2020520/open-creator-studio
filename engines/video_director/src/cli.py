@@ -41,6 +41,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_plan.add_argument("--out-dir", required=True, help="Output directory")
 
     p_val = sub.add_parser("validate", help="Run all 5 executable hard gates on shotlist.json")
+    p_val.add_argument("--asset-manifest", help="Per-shot evidence and task confirmations")
     p_val.add_argument("--shotlist", required=True, help="Path to shotlist.json")
     p_val.add_argument("--profile", default=None, help="Optional profile directory to enforce live edit_grammar")
 
@@ -81,7 +82,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         if args.command == "validate":
             sl = json.loads(Path(args.shotlist).read_text(encoding="utf-8"))
-            rep = validate_shotlist(sl, profile_dir=Path(args.profile) if args.profile else None)
+            manifest = json.loads(Path(args.asset_manifest).read_text(encoding="utf-8")) if args.asset_manifest else None
+            rep = validate_shotlist(sl, profile_dir=Path(args.profile) if args.profile else None, asset_manifest=manifest)
             _print_json(rep)
             return 0 if rep["ok"] else 1
 

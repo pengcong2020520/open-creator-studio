@@ -99,3 +99,32 @@
   - `min_distinct_visual_media`（integer，`>= 1`）：整片最少覆盖的不同视觉介质种类数。
 
 当 DNA 显式声明上述策略且产物违背任一红线时，`creator-qa-reviewer` 将其升格为 `severity: "P0"` 一票否决项，强制裁决为 `REJECT`。
+
+## 素材与评审契约
+
+`channel_dna.publish_defaults.dual_bgm_export` 省略或为 `true` 时兼容双版。显式为 `false` 时，交付清单和命令省略 `no_bgm`。QA 若在交付物或证据中发现 `nomusic` 或 `no_bgm` 版本，报告 `E_UNWANTED_NOMUSIC_EXPORT`。
+
+导演的 `planned_real_media_ratio` 仅用于规划。正式 `real_media_ratio` 从 `t_start` 和 `t_end` 计算，要求按镜头绑定可探测的本地素材。导演校验、剪辑和 QA 可共用如下 `--asset-manifest`。
+
+```json
+{
+  "assets": [{"shot_id": "S01", "path": "media/capture.mp4"}],
+  "fulfilled_gap_ids": ["approval"],
+  "copyboard_path": "director_out/asset_copyboard.html"
+}
+```
+
+`fulfilled_gap_ids` 可关闭无文件要求的任务，不能替代 `requires_media` 的素材，也不增加真实时长。只有显式打开 `block_render_on_unfulfilled_p0_gaps` 才按未兑现 P0 阻断。启用网页采集看板要求时，带 `tool_name` 的任务需匹配已导出的看板。存在 `bespoke_motion_policy` 时，同一 `generated_image_path` 或 `generated_image_id` 跨镜出现会触发 `E_DUP_GENERATED_IMAGE`，显式 `reusable_reference: true` 的镜头除外。
+
+启用双评时，`reviews` 必须含两个不同的 `reviewer`，分数为 0–100 的有限数。启用四维证据时，`verdict` 必须收到同一档案的通过报告，`audit-dna` 核验非空的 `code_diff`、`gates_report`、`skill_tests`、`invocation_trace`。旧的非空文本轨迹仍可用，结构化轨迹可传步骤列表或如下对象。
+
+```json
+{
+  "required_stages": ["script", "director"],
+  "profile_dna_loaded": true,
+  "steps": [{"stage": "script", "status": "completed"}, {"stage": "director", "status": "passed"}],
+  "script_audit": {"cross_family_verified": true}
+}
+```
+
+证据顶层、轨迹或步骤的 `bypassed: true` 和 `profile_dna_loaded: false` 分别触发 P0 `E_SKILL_BYPASS_DETECTED` 和 `E_DNA_NOT_LOADED`。声明的必经阶段缺失、跳过或失败会触发 P0 `E_WORKFLOW_STEP_SKIPPED`。证据顶层或轨迹内的 `script_audit.cross_family_verified: false` 产生非 P0 提示 `W_SAME_FAMILY_SCRIPT_AUDIT`。

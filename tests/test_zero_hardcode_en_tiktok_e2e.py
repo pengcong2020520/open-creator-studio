@@ -21,6 +21,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
+from tests.media_fixtures import sample_shotlist
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -316,11 +318,14 @@ class TestZeroHardcodeEnTiktokE2E(unittest.TestCase):
             td = Path(tmp)
             # geek-dark-minimal has target_lufs_narration = -12.0; omitting --lufs must pick -12.0
             geek_prof = REPO_ROOT / "community-profiles" / "geek-dark-minimal"
+            shots = td / "shots.json"
+            shots.write_text(json.dumps(sample_shotlist(geek_prof, td)), encoding="utf-8")
             proc = subprocess.run(
                 [
                     sys.executable, "-m", "engines.video_editing.src.cli",
                     "master-plan",
                     "--profile", str(geek_prof),
+                    "--shotlist", str(shots),
                     "--base-video", str(td / "base.mp4"),
                     "--voice-wav", str(td / "voice.wav"),
                     "--out-dir", str(td / "geek_master"),

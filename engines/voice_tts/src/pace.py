@@ -152,15 +152,23 @@ def build_pace_plan(
         jump = abs(eff_rates[i] - prev_r) / prev_r * 100.0
         max_adj_jump_pct = max(max_adj_jump_pct, jump)
 
+    minimum = tts_plan.get("sentence_break_pause_min_ms")
+    pauses = [
+        {"id": beat["id"], **check_sentence_break_pause(beat["gap_after_ms"], min_ms=minimum)}
+        for beat in tts_plan.get("beats", [])[:-1]
+        if minimum is not None and beat.get("sentence_break_after", True)
+    ]
     return {
         "schema_version": "1.0",
+        "sentence_break_pause_min_ms": minimum,
+        "planned_pauses": pauses,
         "pipeline_version": "v2.6",
         "beat_count": len(items),
         "overspeed_locked_beats": locked_count,
         "clamped_beats": clamped_count,
         "rate_ratio": rate_ratio,
         "max_adj_jump_pct": round(max_adj_jump_pct, 2),
-        "gates_ok": (rate_ratio <= max_rr) and (max_adj_jump_pct <= max_adj),
+        "gates_ok": rate_ratio <= max_rr and max_adj_jump_pct <= max_adj and all(p["ok"] for p in pauses),
         "beats": items,
     }
 

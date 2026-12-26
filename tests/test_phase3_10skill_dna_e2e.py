@@ -6,6 +6,8 @@ import shutil
 import sys
 import tempfile
 import unittest
+
+from tests.media_fixtures import attach_media
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -78,8 +80,8 @@ class TestPhase3TenSkillDNAE2E(unittest.TestCase):
             self.assertNotEqual(rw["narrative_logic"]["reasoning_pattern"], rd["narrative_logic"]["reasoning_pattern"])
 
             # Director + editing FX plan + theme tokens + master plan divergence
-            sl_w = build_plan(self.warm, sp)["shotlist"]
-            sl_d = build_plan(self.dark, sp)["shotlist"]
+            sl_w = attach_media(build_plan(self.warm, sp)["shotlist"], td)
+            sl_d = attach_media(build_plan(self.dark, sp)["shotlist"], td)
             fx_w = build_fx_plan(self.warm, sl_w)["plan"]
             fx_d = build_fx_plan(self.dark, sl_d)["plan"]
 
@@ -94,8 +96,8 @@ class TestPhase3TenSkillDNAE2E(unittest.TestCase):
             tok_d = build_theme_tokens(self.dark)["tokens"]
             self.assertNotEqual(tok_w["motion_fx_profile"]["fx_family"], tok_d["motion_fx_profile"]["fx_family"])
 
-            mp_w = build_master_plan(self.warm, td / "b.mp4", td / "v.wav", None, td / "mw")["plan"]
-            mp_d = build_master_plan(self.dark, td / "b.mp4", td / "v.wav", None, td / "md")["plan"]
+            mp_w = build_master_plan(self.warm, td / "b.mp4", td / "v.wav", None, td / "mw", shotlist=sl_w)["plan"]
+            mp_d = build_master_plan(self.dark, td / "b.mp4", td / "v.wav", None, td / "md", shotlist=sl_d)["plan"]
             self.assertNotEqual(mp_w["bgm_mix_profile"]["bgm_energy"], mp_d["bgm_mix_profile"]["bgm_energy"])
 
             # 10th skill: qa-reviewer rubric divergence + cross-profile E_DNA_DRIFT guard
@@ -131,7 +133,7 @@ class TestPhase3TenSkillDNAE2E(unittest.TestCase):
             scout_v1 = score_candidates(prof_dir, cand_path)["pool"]
             script_v1 = retrieve_style_anchors(prof_dir, "开场钩子", top_k=3)
             s_rub_v1 = build_review_rubric(prof_dir)
-            sl_v1 = build_plan(prof_dir, sp)["shotlist"]
+            sl_v1 = attach_media(build_plan(prof_dir, sp)["shotlist"], td)
             fx_v1 = build_fx_plan(prof_dir, sl_v1)["plan"]
             qa_rub_v1 = build_rubric(prof_dir, stage="all")["rubric"]
 
@@ -174,7 +176,7 @@ class TestPhase3TenSkillDNAE2E(unittest.TestCase):
             scout_v2 = score_candidates(prof_dir, cand_path)["pool"]
             script_v2 = retrieve_style_anchors(prof_dir, "开场钩子", top_k=3)
             s_rub_v2 = build_review_rubric(prof_dir)
-            sl_v2 = build_plan(prof_dir, sp)["shotlist"]
+            sl_v2 = attach_media(build_plan(prof_dir, sp)["shotlist"], td)
             fx_v2 = build_fx_plan(prof_dir, sl_v2)["plan"]
             qa_rub_v2 = build_rubric(prof_dir, stage="all")["rubric"]
 
@@ -284,7 +286,7 @@ class TestPhase3TenSkillDNAE2E(unittest.TestCase):
             self.assertTrue(any("直接拿实测结果说话" in r["text"] for r in ret_res["results"]))
 
             # 3. Updated highlight_style takes effect immediately in director, editing fx-plan & qa-reviewer!
-            sl = build_plan(prof_dir, sp)["shotlist"]
+            sl = attach_media(build_plan(prof_dir, sp)["shotlist"], td)
             fx = build_fx_plan(prof_dir, sl)["plan"]
             rub = build_rubric(prof_dir, stage="editing")["rubric"]
             self.assertEqual(sl["motion_fx_profile"]["highlight_style"], "yellow_marker_underline")
