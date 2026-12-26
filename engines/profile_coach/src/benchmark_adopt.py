@@ -10,11 +10,11 @@ from __future__ import annotations
 import copy
 import datetime as dt
 import json
-import os
 from pathlib import Path
 from typing import Any, Dict, List, Set
 
-from .validator import PUBLIC_FILES, resolve_public_dir, validate_cross_fields, validate_document, validate_profile
+from .transactions import check_documents, commit_files, locked_profile, read_documents
+from .validator import resolve_public_dir, validate_profile
 
 FORBIDDEN_KEYS: Set[str] = {
     "avatar_image", "face_image", "face_embedding", "portrait_path",
@@ -47,12 +47,7 @@ def _scan_forbidden_keys(obj: Any, trail: str, hits: List[str]) -> None:
             _scan_forbidden_keys(item, f"{trail}[{i}]", hits)
 
 
-def _atomic_write_json(target: Path, data: Dict[str, Any]) -> None:
-    tmp = target.with_suffix(target.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, target)
-
-
+@locked_profile
 def adopt_benchmark(profile_dir: Path, methodology_path: Path) -> Dict[str, Any]:
     public_dir = resolve_public_dir(profile_dir)
     if not methodology_path.exists():
@@ -76,13 +71,7 @@ def adopt_benchmark(profile_dir: Path, methodology_path: Path) -> Dict[str, Any]
             raise ValueError(f"Missing required methodology field: {req}")
 
     # Load all existing public documents into memory first
-    docs: Dict[str, Dict[str, Any]] = {}
-    schema_map = dict(PUBLIC_FILES)
-    for fname, _ in PUBLIC_FILES:
-        fp = public_dir / fname
-        if not fp.exists():
-            raise FileNotFoundError(f"Missing required profile file: {fp}")
-        docs[fname] = json.loads(fp.read_text(encoding="utf-8"))
+    docs = read_documents(public_dir)
 
     today = dt.date.today().isoformat()
     insight: Dict[str, Any] = {
@@ -153,19 +142,12 @@ def adopt_benchmark(profile_dir: Path, methodology_path: Path) -> Dict[str, Any]
         docs["channel_dna.json"] = ch_new
         pending_writes["channel_dna.json"] = ch_new
 
-    # Validate EVERY candidate file + cross-field invariants BEFORE touching disk
-    all_errors: List[str] = []
-    for fname, candidate in pending_writes.items():
-        for err in validate_document(candidate, schema_map[fname]):
-            all_errors.append(f"{fname}: {err}")
-    all_errors.extend(validate_cross_fields(docs))
-    if all_errors:
-        raise ValueError(f"Benchmark adoption validation failed (no files written): {all_errors}")
-
-    # Atomic writes (.tmp -> os.replace)
-    updated_files = sorted(pending_writes.keys())
-    for fname in updated_files:
-        _atomic_write_json(public_dir / fname, pending_writes[fname])
+    check_documents(docs)
+    updated_files = sorted(pending_writes)
+    commit_files(public_dir, {
+        fname: json.dumps(pending_writes[fname], ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+        for fname in updated_files
+    })
 
     validation = validate_profile(profile_dir)
     return {

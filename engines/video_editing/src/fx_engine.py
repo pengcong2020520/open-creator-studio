@@ -886,13 +886,16 @@ def insert_fx_into_video(
     profile_dir: Optional[Path] = None,
     sfx_volume: Optional[float] = None,
 ) -> Dict[str, Any]:
+    from engines.path_checks import protect_inputs
+
     base_fp = Path(base_video).resolve()
     if not base_fp.is_file():
         raise FileNotFoundError(f"Base video not found: {base_fp}")
+    assets = [Path(c[k]) for c in fx_manifest.get("clips") or []
+              for k in ("path", "sfx_path") if c.get(k)]
+    protect_inputs([Path(out_video), Path(out_report)], [base_fp, *assets])
     out_vid = Path(out_video).resolve()
     out_rep = Path(out_report).resolve()
-    if out_vid == base_fp:
-        raise ValueError("out_video must not overwrite base_video.")
 
     avatar_policy: Optional[Dict[str, Any]] = None
     subtitle_style: Optional[Dict[str, Any]] = None
@@ -924,11 +927,6 @@ def insert_fx_into_video(
         clip_fp = Path(str(c["path"])).resolve()
         if not clip_fp.is_file():
             raise FileNotFoundError(f"Rendered FX clip missing: {clip_fp}")
-        if out_vid == clip_fp:
-            raise ValueError(f"out_video must not overwrite FX clip: {clip_fp}")
-        sp_raw = c.get("sfx_path")
-        if sp_raw and Path(str(sp_raw)).resolve() == out_vid:
-            raise ValueError(f"out_video must not overwrite SFX input: {sp_raw}")
         s_raw = c.get("start_sec", 0.0)
         e_raw = c.get("end_sec", 0.0)
         if not _is_finite_number(s_raw) or not _is_finite_number(e_raw):

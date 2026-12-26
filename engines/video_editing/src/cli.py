@@ -182,6 +182,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
 
         if args.command == "fx-insert":
+            from engines.path_checks import protect_inputs
+            protect_inputs([Path(args.out_video), Path(args.out_report)], [Path(args.fx_manifest)])
             mf = json.loads(Path(args.fx_manifest).read_text(encoding="utf-8"))
             res = insert_fx_into_video(
                 Path(args.base_video),

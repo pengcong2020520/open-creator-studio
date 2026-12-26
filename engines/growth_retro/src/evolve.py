@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import datetime as dt
 import difflib
+import hashlib
 import json
 import re
 from collections import Counter
 from pathlib import Path
 from typing import Any
+
+from engines.path_checks import protect_inputs
+from engines.profile_coach.src.transactions import locked_profile, profile_base
 
 from .constants import EVOLVE_POLICY
 
@@ -211,6 +215,7 @@ def _is_creator_dna_v1(profile_dir: Path | None) -> bool:
         return False
 
 
+@locked_profile
 def generate_profile_patch(
     diag: dict[str, Any],
     *,
@@ -222,7 +227,10 @@ def generate_profile_patch(
     ts_iso = now.isoformat(timespec="seconds")
     patch_id = f"patch_{now.strftime('%Y%m%d_%H%M%S')}"
     grouped = _group_findings(diag)
-    genes = diag.get("winning_genes") or []
+    patterns = EVOLVE_POLICY["public_patterns"]
+    genes = [g for g in diag.get("winning_genes") or [] if g.get("gene_type") in patterns]
+    # Only fixed vocabulary goes into shareable files. Evidence stays in the review workspace.
+    public_patterns = list(dict.fromkeys(patterns[g["gene_type"]][1] for g in genes))
     v1_mode = _is_creator_dna_v1(profile_dir)
 
     channel_dna = _read_profile_json(profile_dir, "channel_dna.json")
@@ -359,7 +367,8 @@ def generate_profile_patch(
     # Detect repeated source_capture_id for full idempotency across re-runs of the same snapshot
     cap_id_str = str(diag.get("source_capture_id") or "").strip()
     existing_vg_top = dict(channel_dna.get("viral_genes") or {})
-    already_applied_capture = bool(cap_id_str and existing_vg_top.get("last_capture_id") == cap_id_str)
+    capture_ref = hashlib.sha256(cap_id_str.encode("utf-8")).hexdigest() if cap_id_str else "unknown"
+    already_applied_capture = bool(cap_id_str and existing_vg_top.get("last_capture_id") in (cap_id_str, capture_ref))
 
     # 4. High early bounce / slow hook -> edit_grammar.json + style_dna.json narrative_logic
     hook_findings = (grouped.get("D_HIGH_EARLY_BOUNCE") or []) + (grouped.get("D_SLOW_HOOK_PATTERN") or [])
@@ -443,7 +452,7 @@ def generate_profile_patch(
                     "edit_grammar.json",
                     "motion_fx_profile.fx_density_ratio",
                     "set",
-                    old_ratio,
+                    cur_fx.get("fx_density_ratio"),
                     new_ratio,
                     "high",
                     [f"{f['work_key']}@{f['platform']}: {f['evidence']}" for f in retention_findings[:4]],
@@ -455,7 +464,7 @@ def generate_profile_patch(
                 "edit_grammar.json",
                 "shot_rhythm.max_static_hold_sec",
                 "set",
-                float(old_static),
+                old_static,
                 round(max(static_floor, float(old_static) - static_step), 2),
                 "medium",
                 [f"{f['work_key']}@{f['platform']}: {f['evidence']}" for f in retention_findings[:4]],
@@ -465,13 +474,7 @@ def generate_profile_patch(
     # 5. Promotion rejected -> compliance_rules.json (optional sidecar allowed in public/)
     promo_findings = grouped.get("D_PROMOTION_REJECTED") or []
     if promo_findings:
-        reasons = sorted(
-            {
-                str(f.get("detail", {}).get("reject_reason") or "").strip()
-                for f in promo_findings
-                if f.get("detail", {}).get("reject_reason")
-            }
-        )
+        reasons = ["投放前复核平台推广资格与限制条件"]
         add_change(
             "compliance_rules.json",
             "promotion_block_reasons",
@@ -495,26 +498,11 @@ def generate_profile_patch(
                 new_titles = list(existing_vg.get("winning_title_formulas") or [])
                 new_angles = list(existing_vg.get("proven_topic_angles") or [])
 
-                for g in genes[:8]:
-                    gt = str(g.get("gene_type") or "")
-                    wk = str(g.get("work_key") or "").strip()
-                    ev = str(g.get("evidence") or "")
-                    if "HOOK" in gt:
-                        hook_pat = f"复盘验证高留存开场：{wk}"[:120]
-                        if hook_pat not in new_hooks:
-                            new_hooks.append(hook_pat)
-                    if "FAVORITE" in gt or "CTR" in gt:
-                        angle = wk[:80] if wk else "高转化实操"
-                        if angle not in new_angles:
-                            new_angles.append(angle)
-                    if "CTR" in gt:
-                        tf = f"高点击标题结构（参考 {wk}）"[:120]
-                        if tf not in new_titles:
-                            new_titles.append(tf)
-                    if "hook_type=" in ev:
-                        ht = ev.split("hook_type=", 1)[1].split(",", 1)[0].strip()[:80]
-                        if ht and ht not in new_hooks:
-                            new_hooks.append(ht)
+                buckets = {"hook": new_hooks, "title": new_titles, "angle": new_angles}
+                for g in genes:
+                    kind, pattern = patterns[g["gene_type"]]
+                    if pattern not in buckets[kind]:
+                        buckets[kind].append(pattern)
 
                 # Expand effective fx range slightly upward when retention/hook fixes fired
                 raw_fx_ratio = _get_by_path(edit_grammar, "motion_fx_profile.fx_density_ratio")
@@ -535,7 +523,7 @@ def generate_profile_patch(
 
                 updated_vg = {
                     "generation": next_gen,
-                    "last_capture_id": cap_id_str or "latest",
+                    "last_capture_id": capture_ref,
                     "winning_hook_patterns": new_hooks[:20],
                     "winning_title_formulas": new_titles[:20],
                     "proven_topic_angles": new_angles[:20],
@@ -557,14 +545,11 @@ def generate_profile_patch(
             existing_insights = list(style_dna.get("benchmark_insights") or [])
             if len(existing_insights) < 20:
                 insight = {
-                    "label": f"复盘爆款基因_{str(diag.get('source_capture_id') or 'latest')[:40]}",
+                    "label": f"复盘模式_{capture_ref[:12]}",
                     "category": "retro_winning_gene",
                     "narrative_logic": ["延续已验证的高留存与高收藏表达结构"],
                     "pacing_pattern": "保持前 2-3 秒强钩子与高密度信息推进节奏",
-                    "data_patterns": [
-                        f"{g['gene_type']}:{g['platform']}:{g['work_key']} ({g['evidence']})"[:160]
-                        for g in genes[:6]
-                    ],
+                    "data_patterns": public_patterns,
                     "growth_direction": "将高表现结构沉淀为系列化复用模板",
                     "adopted_at": now.date().isoformat(),
                 }
@@ -579,10 +564,7 @@ def generate_profile_patch(
                     "按 creator-dna/v1 契约将高表现基因沉淀进 style_dna.json.benchmark_insights",
                 )
         else:
-            top_genes = [
-                f"{g['gene_type']}:{g['platform']}:{g['work_key']} ({g['evidence']})"
-                for g in genes[:6]
-            ]
+            top_genes = public_patterns
             add_change(
                 "channel_dna.json",
                 "validated_winning_genes",
@@ -660,7 +642,14 @@ def generate_profile_patch(
                 )
 
     # 8. Always include a growth_roadmap.md patch entry so target profile dir is only updated via apply-patch
-    roadmap_entry = _build_log_entry(diag, patch_id, len(changes) + 1, script_diff=script_diff)
+    counts = diag["summary"]["severity_counts"]
+    public_summary = {
+        "source_capture_id": capture_ref,
+        "generated_at": ts_iso,
+        "winning_genes": public_patterns,
+        "summary": {"severity_counts": {k: int(counts[k]) for k in ("P0", "P1", "P2")}},
+    }
+    roadmap_entry = _build_log_entry(public_summary, patch_id, len(changes) + 1)
     add_change(
         "growth_roadmap.md",
         "iteration_log",
@@ -680,6 +669,8 @@ def generate_profile_patch(
 
     return {
         "schema_version": "1.0",
+        **({"profile_base": profile_base({"profile.json": _read_profile_json(profile_dir, "profile.json")})}
+           if v1_mode else {}),
         "patch_id": patch_id,
         "generated_at": ts_iso,
         "source_capture_id": diag.get("source_capture_id"),
@@ -821,6 +812,14 @@ def run_evolve(
     Note: --roadmap_path is strictly READ-ONLY historical input. Updates to any target
     profile directory's growth_roadmap.md must go through apply-patch --confirm.
     """
+    # Both generated files may contain unredacted, per-work evidence.
+    outputs = [out_dir / "profile_patch.json", out_dir / "growth_roadmap.md"]
+    public_roots = [profile_dir] if profile_dir else []
+    for folder in (out_dir.resolve(), *out_dir.resolve().parents):
+        if folder.name == "public" and (folder / "profile.json").is_file():
+            public_roots.append(folder)
+    protect_inputs(outputs, [diagnosis_path, roadmap_path, script_draft, script_final],
+                   readonly_dirs=public_roots)
     diag = json.loads(diagnosis_path.read_text(encoding="utf-8"))
 
     script_diff: dict[str, Any] | None = None

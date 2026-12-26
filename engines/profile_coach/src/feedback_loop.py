@@ -19,26 +19,33 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from .validator import PUBLIC_FILES, validate_cross_fields, validate_document, validate_profile
+from .transactions import check_base, check_before, check_documents, commit_files, locked_profile, profile_base
+from .validator import DEFAULT_SCHEMA_DIR, PUBLIC_FILES, validate_profile
 
 PRESETS_DIR = Path(__file__).resolve().parent.parent / "presets"
 FEEDBACK_TARGETS_PATH = PRESETS_DIR / "feedback_targets.json"
 
 
 def _load_default_targets() -> Dict[str, Tuple[str, str, str]]:
-    if FEEDBACK_TARGETS_PATH.is_file():
-        raw = json.loads(FEEDBACK_TARGETS_PATH.read_text(encoding="utf-8"))
-        return {str(k): (str(v[0]), str(v[1]), str(v[2])) for k, v in raw.items() if isinstance(v, list) and len(v) == 3}
-    return {
-        "avoid_phrase": ("style_dna.json", "deai_rules.banned_cliches", "append_unique"),
-        "prefer_phrase": ("style_dna.json", "colloquial_markers.catchphrases", "append_unique"),
-        "tone": ("style_dna.json", "tone_keywords", "append_unique"),
-        "narrative": ("style_dna.json", "narrative_logic.hook_style", "set"),
-        "pacing": ("style_dna.json", "pacing.target_chars_per_sec", "set"),
-        "visual_fx": ("edit_grammar.json", "motion_fx_profile.highlight_style", "set"),
-        "avatar": ("edit_grammar.json", "avatar_policy.mode", "set"),
-        "compliance": ("channel_dna.json", "publish_defaults.include_chapters", "set"),
-    }
+    raw = json.loads(FEEDBACK_TARGETS_PATH.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict) or not raw:
+        raise ValueError("Missing default feedback targets")
+    schemas = {name: json.loads((DEFAULT_SCHEMA_DIR / schema).read_text(encoding="utf-8"))
+               for name, schema in PUBLIC_FILES}
+    targets = {}
+    for category, target in raw.items():
+        if not isinstance(target, list) or len(target) != 3 or not all(isinstance(s, str) for s in target):
+            raise ValueError(f"Invalid feedback target: {category}")
+        name, path, op = target
+        node = schemas.get(name, {})
+        for part in path.split("."):
+            node = node.get("properties", {}).get(part, {})
+        if not node or op not in {"set", "append_unique", "remove"}:
+            raise ValueError(f"Unknown feedback mapping: {category} -> {name}.{path}")
+        if op != "set" and node.get("type") != "array":
+            raise ValueError(f"{category}: {op} requires an array")
+        targets[category] = (name, path, op)
+    return targets
 
 
 DEFAULT_TARGETS: Dict[str, Tuple[str, str, str]] = _load_default_targets()
@@ -46,7 +53,6 @@ VALID_SCOPES = {"recurring", "one_off"}
 VALID_CATEGORIES = set(DEFAULT_TARGETS.keys())
 VALID_OPERATIONS = {"set", "append_unique", "remove"}
 ALLOWED_PUBLIC_JSON = {fname for fname, _ in PUBLIC_FILES}
-SCHEMA_BY_FILE = dict(PUBLIC_FILES)
 
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
@@ -268,6 +274,8 @@ def record_feedback(
         raise ValueError(f"Invalid operation {op!r}; expected one of {sorted(VALID_OPERATIONS)}")
 
     val = _parse_proposed_value(proposed_value) if isinstance(proposed_value, str) else proposed_value
+    if t_path == "layout_grammar.split_theory_demo_enabled" and isinstance(val, str):
+        val = {"split": True, "single": False}.get(val, val)
     if val is None and category == "avoid_phrase" and before:
         val = before.strip()
     if val is None and category == "prefer_phrase" and after:
@@ -373,6 +381,7 @@ def _extract_draft_diff_phrases(draft_text: str, final_text: str) -> Tuple[List[
     return removed[:8], added[:8]
 
 
+@locked_profile
 def distill_preferences(
     profile_dir: Path,
     out_patch: Path,
@@ -496,6 +505,7 @@ def distill_preferences(
     patch = {
         "schema_version": "1.0",
         "patch_type": "conversational_dna_preference_patch",
+        "profile_base": profile_base(docs_cache),
         "generated_at": dt.datetime.now(dt.timezone.utc).astimezone().isoformat(timespec="seconds"),
         "requires_confirmation": True,
         "ignored_one_off_count": len(ignored_one_off),
@@ -523,6 +533,7 @@ def distill_preferences(
     return res
 
 
+@locked_profile
 def apply_dna_patch(
     profile_dir: Path,
     patch_path: Path,
@@ -551,6 +562,8 @@ def apply_dna_patch(
             original_texts[fname] = raw
             staged[fname] = json.loads(raw)
 
+    check_documents(staged)
+    check_base(patch, staged)
     promoted_fb_ids: set[str] = set()
     for ch in changes:
         t_file = str(ch.get("target_file") or "")
@@ -561,6 +574,8 @@ def apply_dna_patch(
         if t_file not in staged:
             raise FileNotFoundError(f"Missing public file for patch: {t_file}")
         _assert_no_privacy_leak(ch.get("after"), f"{ch.get('id', '?')}.after")
+        if op == "set":
+            check_before(ch, _get_nested(staged[t_file], t_path))
         staged[t_file] = _apply_op_in_memory(staged[t_file], t_path, op, ch.get("after"))
         for fid in (ch.get("feedback_ids") or []):
             promoted_fb_ids.add(str(fid))
@@ -568,21 +583,14 @@ def apply_dna_patch(
         if rc.get("feedback_id") and rc.get("feedback_id") != "script_diff":
             promoted_fb_ids.add(str(rc["feedback_id"]))
 
-    # Full schema + cross-field validation on staged candidate profile
-    schema_errors: List[str] = []
-    for fname, doc in staged.items():
-        for err in validate_document(doc, SCHEMA_BY_FILE[fname]):
-            schema_errors.append(f"{fname}: {err}")
-    schema_errors.extend(validate_cross_fields(staged))
-    if schema_errors:
-        raise ValueError(f"DNA preference patch rejected by creator-dna/v1 schema: {schema_errors}")
+    check_documents(staged)
 
     diffs = []
     modified_files: List[str] = []
     for fname in sorted(staged.keys()):
         old_t = original_texts[fname]
         new_t = json.dumps(staged[fname], ensure_ascii=False, indent=2) + "\n"
-        if new_t != old_t:
+        if staged[fname] != json.loads(old_t):
             modified_files.append(fname)
             diff_txt = "".join(
                 difflib.unified_diff(
@@ -629,9 +637,10 @@ def apply_dna_patch(
             encoding="utf-8",
         )
 
-        # Atomically commit modified public/*.json files
-        for fname in modified_files:
-            _atomic_write_text(pub / fname, json.dumps(staged[fname], ensure_ascii=False, indent=2) + "\n")
+        commit_files(pub, {
+            name: json.dumps(staged[name], ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+            for name in modified_files
+        })
 
     # Mark promoted records in private/feedback/feedback_log.jsonl
     log_path = _feedback_log_path(priv)
@@ -687,6 +696,7 @@ def apply_dna_patch(
     }
 
 
+@locked_profile
 def rollback_dna(profile_dir: Path, snapshot: str) -> Dict[str, Any]:
     """Atomically restore public/*.json strictly from a snapshot ID inside private/dna_history/."""
     pub, priv = _resolve_profile_roots(profile_dir)
@@ -728,22 +738,9 @@ def rollback_dna(profile_dir: Path, snapshot: str) -> Dict[str, Any]:
     if not restore_raw:
         raise ValueError(f"Snapshot contains no creator-dna/v1 JSON files: {cand.name}")
 
-    # Full 6-file schema + cross-field validation BEFORE writing a single byte!
-    errs: List[str] = []
-    for fname, _ in PUBLIC_FILES:
-        if fname not in merged_docs:
-            errs.append(f"{fname}: missing required public file after rollback merge")
-            continue
-        for e in validate_document(merged_docs[fname], SCHEMA_BY_FILE[fname]):
-            errs.append(f"{fname}: {e}")
-    errs.extend(validate_cross_fields(merged_docs))
-    if errs:
-        raise ValueError(f"Rollback aborted (no files written): {errs}")
-
-    restored: List[str] = []
-    for fname, raw in restore_raw.items():
-        _atomic_write_text(pub / fname, raw)
-        restored.append(fname)
+    check_documents(merged_docs)
+    commit_files(pub, restore_raw)
+    restored = sorted(restore_raw)
 
     val = validate_profile(profile_dir)
     if not val["ok"]:

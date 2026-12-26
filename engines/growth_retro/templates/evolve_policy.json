@@ -1,4 +1,10 @@
 {
+  "public_patterns": {
+    "STRONG_2S_HOOK": ["hook", "开场两秒内展示结果"],
+    "STRONG_3S_HOOK": ["hook", "前三秒展示核心差异"],
+    "HIGH_CTR_COVER": ["title", "标题突出可验证的结果"],
+    "HIGH_FAVORITE_VALUE": ["angle", "可收藏的实操教程"]
+  },
   "cover_max_words_tight": 15,
   "default_title_hold_sec": 2.0,
   "max_title_hold_cap_sec": 4.0,

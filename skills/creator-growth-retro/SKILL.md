@@ -64,6 +64,8 @@ description: 0 爬虫 BYOD（截图/CSV/粘贴）线上数据复盘、多平台 
 ./engines/growth_retro/retro.sh test
 ```
 
+复盘工作区会保存原始证据。请将 `--out_dir` 放在 `public/` 之外，避开作为输入的历史路谱。公开层只接收按规则提炼的模式。确认时会比对档案及字段原值，冲突后需重新生成补丁。旧文件备份在本地 `private/dna_history/`。
+
 ## 与下游 Skill 串联闭环
 
 - **`creator-profile-coach`**：回写后的 `public/` 可立即通过 `./engines/profile_coach/coach.sh validate --profile ./my-profile` 校验，并通过 `export-pack` 分享含可选 `growth_roadmap.md` 的公开风格包。

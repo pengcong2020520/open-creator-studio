@@ -15,6 +15,12 @@
   "properties": {
     "schema_version": { "type": "string", "const": "1.0" },
     "patch_id": { "type": "string", "minLength": 1 },
+    "profile_base": {
+      "type": "object",
+      "required": ["profile_id", "version"],
+      "properties": { "profile_id": { "type": "string" }, "version": { "type": "string" } },
+      "additionalProperties": false
+    },
     "generated_at": { "type": "string", "minLength": 1 },
     "source_capture_id": { "type": ["string", "null"] },
     "requires_user_approval": { "type": "boolean", "const": true },

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
@@ -24,7 +25,7 @@ DEFAULT_SCHEMA_DIR = REPO_ROOT / "spec" / "creator-dna-v1"
 
 
 def _is_number(val: Any) -> bool:
-    return isinstance(val, (int, float)) and not isinstance(val, bool)
+    return _is_integer(val) or (isinstance(val, float) and math.isfinite(val))
 
 
 def _is_integer(val: Any) -> bool:
@@ -32,6 +33,9 @@ def _is_integer(val: Any) -> bool:
 
 
 def _validate_node(value: Any, schema: Dict[str, Any], path: str, errors: List[str]) -> None:
+    if isinstance(value, float) and not math.isfinite(value):
+        errors.append(f"{path}: expected a finite number")
+        return
     if "const" in schema:
         if value != schema["const"] or type(value) is not type(schema["const"]):
             errors.append(f"{path}: expected const {schema['const']!r}, got {value!r}")
@@ -150,9 +154,13 @@ def validate_cross_fields(docs: Dict[str, Dict[str, Any]]) -> List[str]:
     """Validate logical cross-field invariants inside creator-dna/v1 documents."""
     errors: List[str] = []
 
+    def object_at(doc: dict, key: str) -> dict:
+        value = doc.get(key)
+        return value if isinstance(value, dict) else {}
+
     sd = docs.get("style_dna.json")
     if isinstance(sd, dict):
-        pacing = sd.get("pacing", {})
+        pacing = object_at(sd, "pacing")
         ss = pacing.get("sweet_spot_beat_chars")
         mb = pacing.get("max_beat_chars")
         if isinstance(ss, list) and len(ss) == 2 and _is_integer(ss[0]) and _is_integer(ss[1]):
@@ -160,7 +168,7 @@ def validate_cross_fields(docs: Dict[str, Dict[str, Any]]) -> List[str]:
                 errors.append("style_dna.json: pacing.sweet_spot_beat_chars[0] > [1]")
             if _is_integer(mb) and ss[1] > mb:
                 errors.append("style_dna.json: pacing.sweet_spot_beat_chars[1] > max_beat_chars")
-        sp = sd.get("sentence_profile", {})
+        sp = object_at(sd, "sentence_profile")
         p50 = sp.get("p50_len_chars")
         p90 = sp.get("p90_len_chars")
         if _is_number(p50) and _is_number(p90) and p50 > p90:
@@ -168,18 +176,18 @@ def validate_cross_fields(docs: Dict[str, Dict[str, Any]]) -> List[str]:
 
     eg = docs.get("edit_grammar.json")
     if isinstance(eg, dict):
-        ap = eg.get("avatar_policy", {})
+        ap = object_at(eg, "avatar_policy")
         if _is_number(ap.get("target_ratio")) and _is_number(ap.get("max_ratio")):
             if ap["target_ratio"] > ap["max_ratio"]:
                 errors.append("edit_grammar.json: avatar_policy.target_ratio > max_ratio")
         if _is_number(ap.get("fullscreen_open_sec")) and _is_number(ap.get("fullscreen_open_max_sec")):
             if ap["fullscreen_open_sec"] > ap["fullscreen_open_max_sec"]:
                 errors.append("edit_grammar.json: avatar_policy.fullscreen_open_sec > fullscreen_open_max_sec")
-        co = eg.get("cold_open", {})
+        co = object_at(eg, "cold_open")
         if _is_number(co.get("title_hold_sec")) and _is_number(co.get("max_title_hold_sec")):
             if co["title_hold_sec"] > co["max_title_hold_sec"]:
                 errors.append("edit_grammar.json: cold_open.title_hold_sec > max_title_hold_sec")
-        fo = eg.get("focus_overlays", {})
+        fo = object_at(eg, "focus_overlays")
         ul = fo.get("underline_offset_px_range")
         if isinstance(ul, list) and len(ul) == 2 and _is_integer(ul[0]) and _is_integer(ul[1]):
             if ul[0] > ul[1]:
@@ -201,7 +209,7 @@ def validate_cross_fields(docs: Dict[str, Dict[str, Any]]) -> List[str]:
 
     bv = docs.get("brand_visual.json")
     if isinstance(bv, dict):
-        sub = bv.get("subtitle_style", {})
+        sub = object_at(bv, "subtitle_style")
         if _is_integer(sub.get("min_chars_per_line")) and _is_integer(sub.get("max_chars_per_line")):
             if sub["min_chars_per_line"] >= sub["max_chars_per_line"]:
                 errors.append("brand_visual.json: subtitle_style.min_chars_per_line >= max_chars_per_line")
@@ -214,7 +222,8 @@ def validate_cross_fields(docs: Dict[str, Dict[str, Any]]) -> List[str]:
 
     ch = docs.get("channel_dna.json")
     if isinstance(ch, dict):
-        for idx, plat in enumerate(ch.get("platforms", [])):
+        platforms = ch.get("platforms")
+        for idx, plat in enumerate(platforms if isinstance(platforms, list) else []):
             if not isinstance(plat, dict):
                 continue
             td = plat.get("target_duration_sec")
@@ -258,6 +267,18 @@ def validate_cross_fields(docs: Dict[str, Dict[str, Any]]) -> List[str]:
     return errors
 
 
+def candidate_errors(docs: Dict[str, Any], schema_dir: Path = DEFAULT_SCHEMA_DIR) -> List[str]:
+    """Validate complete profiles. Never run semantic checks on malformed branches."""
+    errors: List[str] = []
+    for name, schema in PUBLIC_FILES:
+        if name not in docs:
+            errors.append(f"{name}: missing required public file")
+            continue
+        issues = validate_document(docs[name], schema, schema_dir)
+        errors.extend(f"{name}: {message}" for message in issues)
+    return errors + validate_cross_fields(docs)
+
+
 def validate_profile(profile_or_public_dir: Path, schema_dir: Path = DEFAULT_SCHEMA_DIR) -> Dict[str, Any]:
     public_dir = resolve_public_dir(profile_or_public_dir)
     errors: List[str] = []
@@ -278,23 +299,21 @@ def validate_profile(profile_or_public_dir: Path, schema_dir: Path = DEFAULT_SCH
     for data_file, schema_file in PUBLIC_FILES:
         fp = public_dir / data_file
         if not fp.exists():
-            errors.append(f"{data_file}: missing required public file")
             continue
         try:
             doc = json.loads(fp.read_text(encoding="utf-8"))
         except Exception as exc:
             errors.append(f"{data_file}: invalid JSON ({exc})")
+            loaded_docs[data_file] = None
             continue
         loaded_docs[data_file] = doc
-        for err in validate_document(doc, schema_file, schema_dir=schema_dir):
-            errors.append(f"{data_file}: {err}")
         checked_files.append(data_file)
 
     for opt_file in OPTIONAL_PUBLIC_FILES:
         if (public_dir / opt_file).exists():
             checked_files.append(opt_file)
 
-    errors.extend(validate_cross_fields(loaded_docs))
+    errors.extend(candidate_errors(loaded_docs, schema_dir))
 
     return {
         "ok": len(errors) == 0,

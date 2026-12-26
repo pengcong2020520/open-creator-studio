@@ -6,13 +6,16 @@ import copy
 import datetime as dt
 import difflib
 import json
-import os
 import re
 import shutil
-import tempfile
+import uuid
 from pathlib import Path
 from typing import Any
 
+from engines.profile_coach.src.transactions import (
+    check_base, check_before, check_documents, commit_files, locked_profile, read_documents,
+)
+from .evolve import _get_by_path
 from .constants import (
     ALLOWED_PROFILE_FILES,
     FORBIDDEN_PATCH_EXTENSIONS,
@@ -165,21 +168,7 @@ def _append_markdown_idempotent(existing_text: str, addition: str) -> str:
     return existing_text.rstrip() + "\n\n" + clean_add + "\n"
 
 
-def _atomic_write_text(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=".tmp_", suffix=path.suffix, dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(text)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp_name, path)
-    except Exception:
-        if os.path.exists(tmp_name):
-            os.unlink(tmp_name)
-        raise
-
-
+@locked_profile
 def apply_patch(
     patch_path: Path,
     profile_dir: Path,
@@ -242,6 +231,8 @@ def apply_patch(
                 orig = dest.read_text(encoding="utf-8") if dest.exists() else None
                 original_texts[dest] = orig
                 staged_json[dest] = json.loads(orig) if orig is not None else {}
+            if op in {"set", "merge_dict"}:
+                check_before(ch, _get_by_path(staged_json[dest], str(ch.get("json_path") or "")))
             staged_json[dest] = _apply_json_op(
                 staged_json[dest],
                 str(ch.get("json_path") or ""),
@@ -249,41 +240,16 @@ def apply_patch(
                 ch.get("after"),
             )
 
-    # Pre-validate creator-dna/v1 schema invariants in memory BEFORE creating backup or writing
-    prof_json_path = target_root / "profile.json"
-    is_v1_profile = False
-    if prof_json_path.exists():
-        try:
-            is_v1_profile = json.loads(prof_json_path.read_text(encoding="utf-8")).get("schema_version") == "creator-dna/v1"
-        except json.JSONDecodeError:
-            is_v1_profile = False
-
-    if is_v1_profile:
-        from engines.profile_coach.src.validator import PUBLIC_FILES, validate_cross_fields, validate_document
-
-        schema_map = dict(PUBLIC_FILES)
-        all_docs: dict[str, dict[str, Any]] = {}
-        for fname, _ in PUBLIC_FILES:
-            fp = target_root / fname
-            if fp in staged_json:
-                all_docs[fname] = staged_json[fp]
-            elif fp.exists():
-                all_docs[fname] = json.loads(fp.read_text(encoding="utf-8"))
-
-        schema_errors: list[str] = []
-        for dest, candidate in staged_json.items():
-            if dest.name in schema_map:
-                for err in validate_document(candidate, schema_map[dest.name]):
-                    schema_errors.append(f"{dest.name}: {err}")
-        schema_errors.extend(validate_cross_fields(all_docs))
-        if schema_errors:
-            raise ValueError(f"Patch violates creator-dna/v1 schema (no files written): {schema_errors}")
+    docs = read_documents(target_root)
+    check_base(patch, docs)
+    docs.update({dest.name: doc for dest, doc in staged_json.items() if dest.name in docs})
+    check_documents(docs)
 
     # Build unified diffs
     diffs: list[dict[str, str]] = []
     final_contents: dict[Path, str] = {}
     for dest, doc in staged_json.items():
-        new_text = json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
+        new_text = json.dumps(doc, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
         json.loads(new_text)
         final_contents[dest] = new_text
     for dest, text in staged_md.items():
@@ -319,9 +285,8 @@ def apply_patch(
 
     # Backup existing affected files & record newly created files
     target_root.mkdir(parents=True, exist_ok=True)
-    ts_tag = dt.datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:19]
-    backup_dir = target_root / f".backup_{ts_tag}"
-    backup_dir.mkdir(parents=True, exist_ok=True)
+    backup_dir = target_root.parent / "private" / "dna_history" / f"retro_{uuid.uuid4().hex}"
+    backup_dir.mkdir(parents=True, exist_ok=False)
     backed_up: list[str] = []
     created_files: list[str] = []
     for dest in final_contents:
@@ -349,12 +314,9 @@ def apply_patch(
         encoding="utf-8",
     )
 
-    written: list[str] = []
-    for dest, new_text in final_contents.items():
-        _atomic_write_text(dest, new_text)
-        if dest.suffix == ".json":
-            json.loads(dest.read_text(encoding="utf-8"))
-        written.append(str(dest.relative_to(target_root)))
+    changes_by_name = {dest.name: text for dest, text in final_contents.items()}
+    commit_files(target_root, changes_by_name)
+    written = list(changes_by_name)
 
     return {
         "ok": True,

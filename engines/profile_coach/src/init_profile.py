@@ -5,9 +5,11 @@ import datetime as dt
 import json
 import re
 import shutil
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from .transactions import directory_lock, publish_directory
 from .validator import REPO_ROOT, validate_profile
 
 COMMUNITY_DIR = REPO_ROOT / "community-profiles"
@@ -74,16 +76,41 @@ def init_profile(
     bg_color: Optional[str] = None,
     accent_color: Optional[str] = None,
 ) -> Dict[str, Any]:
+    if not preset or Path(preset).name != preset or preset in {".", ".."}:
+        raise ValueError("Invalid preset name")
     preset_public = COMMUNITY_DIR / preset / "public"
     if not preset_public.is_dir():
         available = sorted(p.name for p in COMMUNITY_DIR.iterdir() if p.is_dir()) if COMMUNITY_DIR.is_dir() else []
         raise ValueError(f"Unknown preset '{preset}'. Available: {available}")
 
+    if target_dir.is_symlink():
+        raise ValueError("Symlink profile directory forbidden")
     target_dir = target_dir.resolve()
-    public_dir = target_dir / "public"
-    public_dir.mkdir(parents=True, exist_ok=True)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target_public = target_dir / "public"
+    with directory_lock(target_dir), tempfile.TemporaryDirectory(dir=target_dir) as tmp:
+        if target_public.is_symlink() or (target_public.exists() and any(target_public.iterdir())):
+            raise ValueError("Profile is already initialized. Use import-pack to switch presets.")
+        public_dir = Path(tmp) / "public"
+        public_dir.mkdir()
+        prof = _populate(public_dir, preset_public, preset, profile_id or target_dir.name,
+                         display_name, niche, tagline, language, avatar_mode, bg_color, accent_color)
+        validation = validate_profile(public_dir)
+        validation["public_dir"] = str(target_public)
+        if validation["ok"]:
+            ensure_private_skeleton(target_dir)
+            publish_directory(public_dir, target_public)
+    return {
+        "ok": validation["ok"], "target_dir": str(target_dir), "preset": preset,
+        "profile_id": prof["profile_id"], "validation": validation,
+    }
 
+
+def _populate(public_dir, preset_public, preset, profile_id, display_name, niche, tagline,
+              language, avatar_mode, bg_color, accent_color):
     for src in sorted(preset_public.glob("*.json")):
+        if src.is_symlink():
+            raise ValueError("Symlink members forbidden in preset")
         shutil.copy2(src, public_dir / src.name)
 
     today = dt.date.today().isoformat()
@@ -91,7 +118,7 @@ def init_profile(
     # Customize profile.json
     prof_path = public_dir / "profile.json"
     prof = json.loads(prof_path.read_text(encoding="utf-8"))
-    prof["profile_id"] = _slugify_id(profile_id or target_dir.name)
+    prof["profile_id"] = _slugify_id(profile_id)
     if display_name:
         prof["display_name"] = display_name[:64]
     if niche:
@@ -127,12 +154,4 @@ def init_profile(
             bv["palette"]["accent"] = accent_color
         bv_path.write_text(json.dumps(bv, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    ensure_private_skeleton(target_dir)
-    validation = validate_profile(target_dir)
-    return {
-        "ok": validation["ok"],
-        "target_dir": str(target_dir),
-        "preset": preset,
-        "profile_id": prof["profile_id"],
-        "validation": validation,
-    }
+    return prof
