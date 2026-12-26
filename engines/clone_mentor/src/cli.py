@@ -64,6 +64,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_pk.add_argument("--no-auto-unassign", action="store_true", help="Keep Colab runtime alive after final flush")
 
     p_ev = sub.add_parser("eval-report", help="Render evaluation acceptance report from metrics JSON")
+    p_ev.add_argument("--mode", choices=["tts", "avatar", "both"], help="Require these metric groups")
     p_ev.add_argument("--input", required=True, help="Evaluation metrics JSON path")
     p_ev.add_argument("--thresholds-json", default=None, help="Optional JSON file overriding default evaluation thresholds")
     p_ev.add_argument("--format", default="json", choices=["json", "md"])
@@ -137,7 +138,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         if args.command == "eval-report":
             rep = eval_report_from_file(
-                Path(args.input),
+                Path(args.input), mode=args.mode,
                 thresholds_json=Path(args.thresholds_json) if args.thresholds_json else None,
             )
             if args.format == "md":

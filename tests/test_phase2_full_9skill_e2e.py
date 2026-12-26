@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
+from tests.avatar_fixtures import measured_segment
 from tests.media_fixtures import attach_media
 from pathlib import Path
 
@@ -138,18 +139,14 @@ class TestPhase2Full9SkillE2E(unittest.TestCase):
                 bundle_dir = td / "avatar_bundle"
                 self._run([str(AVATAR_SH), "pack", "--plan", str(av_plan_fp), "--out-dir", str(bundle_dir)])
                 self.assertTrue((bundle_dir / "run_avatar_colab.ipynb").exists())
-                metrics_fp = td / "avatar_metrics.json"
-                metrics_fp.write_text(json.dumps({
-                    "audio_sha256": "deadbeef1234",
-                    "duration_delta_sec": 0.01,
-                    "iod_ratio": 0.18,
-                    "pause_mar_p95": 0.06,
-                    "silence_leaks": 0,
-                    "av_lag_frames": 0,
-                    "fps": 25,
-                    "height_px": 704,
-                }), encoding="utf-8")
-                self._run([str(AVATAR_SH), "verify", "--metrics", str(metrics_fp)])
+                if exp_has_avatar_seg:
+                    audio, video, metrics = measured_segment(av_plan_fp, td / "measured")
+                    metrics_fp = td / "avatar_metrics.json"
+                    metrics_fp.write_text(json.dumps(metrics), encoding="utf-8")
+                    self._run([str(AVATAR_SH), "verify", "--metrics", str(metrics_fp), "--plan", str(av_plan_fp),
+                               "--audio", str(audio), "--video", str(video), "--profile", str(prof)])
+                else:
+                    self.assertEqual(json.loads(av_plan_fp.read_text(encoding="utf-8"))["segments"], [])
 
                 # Skill 9: creator-video-editing (chain real audio_manifest.json into subtitle-lint!)
                 tok = json.loads(self._run([str(EDIT_SH), "theme-tokens", "--profile", str(prof)]).stdout)

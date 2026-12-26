@@ -7,7 +7,9 @@ import hashlib
 import json
 import math
 import os
+import shlex
 import struct
+import subprocess
 import wave
 from pathlib import Path
 from typing import Any, Dict, List, Sequence, Tuple
@@ -226,7 +228,11 @@ def main() -> int:
     p = argparse.ArgumentParser(description="MuseTalk 1.5 v2.3 silence-gated circle runner")
     p.add_argument("--audio", required=True)
     p.add_argument("--meta-out", required=True)
-    p.add_argument("--unet-sha256", default="")
+    p.add_argument("--image", required=True)
+    p.add_argument("--unet", required=True)
+    p.add_argument("--unet-sha256", required=True)
+    p.add_argument("--generator-cmd", required=True)
+    p.add_argument("--out-mp4", required=True)
     p.add_argument("--fps", type=float, default=float(os.environ.get("OCS_AVATAR_FPS", "25.0")))
     p.add_argument("--silence-gate-dbfs", type=float, default=float(os.environ.get("OCS_SILENCE_GATE_DBFS", str(DEFAULT_SILENCE_GATE_DBFS))))
     p.add_argument("--min-silence-frames", type=int, default=int(os.environ.get("OCS_MIN_SILENCE_FRAMES", str(DEFAULT_MIN_SILENCE_FRAMES))))
@@ -236,6 +242,14 @@ def main() -> int:
     p.add_argument("--zero-whisper-pad-sec", type=float, default=float(os.environ.get("OCS_ZERO_WHISPER_PAD_SEC", str(ZERO_WHISPER_PAD_SEC))))
     p.add_argument("--pipeline-version", default=os.environ.get("OCS_PIPELINE_VERSION", PIPELINE_VERSION))
     args = p.parse_args()
+    image, weight, output = Path(args.image), Path(args.unet), Path(args.out_mp4)
+    if not weight.is_file() or not weight.stat().st_size or sha256_file(weight) != args.unet_sha256:
+        raise ValueError("Invalid or missing UNet weight")
+    if not image.is_file() or not image.stat().st_size or not args.generator_cmd.strip():
+        raise ValueError("A reference image and a MuseTalk rendering adapter are required")
+    if output.exists() or output.is_symlink():
+        raise ValueError("Use a fresh output directory for each render")
+    output.parent.mkdir(parents=True, exist_ok=True)
     manifest = build_v23_runtime_manifest(
         Path(args.audio),
         fps=args.fps,
@@ -248,6 +262,25 @@ def main() -> int:
         zero_whisper_pad_sec=args.zero_whisper_pad_sec,
         pipeline_version=args.pipeline_version,
     )
+    gate_file = output.with_suffix(".gate.json")
+    gate_file.write_text(json.dumps(manifest, allow_nan=False), encoding="utf-8")
+    cmd = shlex.split(args.generator_cmd) + [
+        "--image", str(image), "--audio", args.audio, "--unet", str(weight),
+        "--gate-json", str(gate_file), "--output", str(output), "--fps", str(args.fps),
+    ]
+    subprocess.run(cmd, check=True)
+    if output.is_symlink() or not output.is_file() or not output.stat().st_size:
+        raise RuntimeError("MuseTalk adapter produced no video")
+    proc = subprocess.run([
+        "ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0",
+        "-show_entries", "stream=duration,nb_read_frames", "-of", "json", str(output),
+    ], capture_output=True, text=True, check=True)
+    streams = json.loads(proc.stdout)["streams"]
+    if (not streams or abs(int(streams[0]["nb_read_frames"]) - manifest["n_frames"]) > 1
+            or not math.isclose(float(streams[0]["duration"]), manifest["n_frames"] / args.fps, abs_tol=1 / args.fps)):
+        raise ValueError("MuseTalk video does not cover its planned interval")
+    manifest.update(image_sha256=sha256_file(image), output_sha256=sha256_file(output),
+                    output_mp4=str(output), duration_sec=float(streams[0]["duration"]))
     mp = Path(args.meta_out)
     mp.parent.mkdir(parents=True, exist_ok=True)
     tmp = mp.with_suffix(".json.tmp")

@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import os
+import shlex
 import struct
 import subprocess
 import wave
@@ -88,9 +89,9 @@ def trim_and_remux_original_audio(
     output_mp4: Path,
     exact_dur_sec: float,
 ) -> None:
-    """Trim padded InfiniteTalk video back to exact orig_dur_sec & remux original audio via -c:a copy."""
+    """Trim padding and encode the original WAV losslessly into the MP4 container."""
     output_mp4.parent.mkdir(parents=True, exist_ok=True)
-    tmp_out = output_mp4.with_suffix(".mp4.tmp")
+    tmp_out = output_mp4.with_suffix(".tmp.mp4")
     cmd = [
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
         "-i", str(generated_mp4),
@@ -98,7 +99,7 @@ def trim_and_remux_original_audio(
         "-t", f"{exact_dur_sec:.4f}",
         "-map", "0:v:0", "-map", "1:a:0",
         "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p",
-        "-c:a", "copy", "-movflags", "+faststart",
+        "-c:a", "alac", "-movflags", "+faststart",
         str(tmp_out),
     ]
     subprocess.run(cmd, check=True)
@@ -116,6 +117,7 @@ def run_it720_single(
     pad_frames: int = TARGET_PAD_FRAMES,
 ) -> Dict[str, Any]:
     os.environ["TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD"] = "1"
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
     padded_wav = out_mp4.with_suffix(".padded.wav")
     pad_info = prepare_padded_speech_for_it720(audio_wav, padded_wav, frame_num=frame_num, fps=fps, pad_frames=pad_frames)
     raw_mp4 = out_mp4.with_suffix(".raw_padded.mp4")
@@ -125,7 +127,9 @@ def run_it720_single(
             "Provide --generator-cmd pointing to your local InfiniteTalk 14B inference script "
             "(accepts --image, --audio, --output, --frame_num)."
         )
-    cmd = generator_cmd.split() + [
+    if raw_mp4.exists() or out_mp4.exists():
+        raise ValueError("Use a fresh output directory for each render")
+    cmd = shlex.split(generator_cmd) + [
         "--image", str(image_path),
         "--audio", str(padded_wav),
         "--output", str(raw_mp4),
@@ -133,6 +137,8 @@ def run_it720_single(
         "--max_frames_num", str(frame_num),
     ]
     subprocess.run(cmd, check=True)
+    if not raw_mp4.is_file() or not raw_mp4.stat().st_size:
+        raise RuntimeError("InfiniteTalk produced no video")
     trim_and_remux_original_audio(raw_mp4, audio_wav, out_mp4, pad_info["orig_duration_sec"])
 
     audio_sha = sha256_file(audio_wav)

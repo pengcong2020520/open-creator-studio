@@ -61,9 +61,11 @@ description: 带跑「一鱼两吃」专属声音与轻量数字人素材录制�
 
 遇 `FAIL` 或 `WARN` 时，按返回的中文 `rework_actions_cn` 指导调光、调增益、锁 OBS 码率或校准音画同步；视频容器仅检查基础参数时返回 `PARTIAL_CONTAINER_PASS` 并列出 `unmeasured_checks` 提醒补测清晰度与同步。
 
+对指标 JSON 也可传 `--listening`，该参数优先于 `digital_human.is_listening_clip: false`。静听片缺少 `listen_mar_in_max` 时，已测项目通过也只返回 `PARTIAL_LISTENING_AUDIT`，需要补测。
+
 ### 4. 生成防丢机 Colab 训练 Notebook（`pack-train`）
 
-产物全程原子写入 Google Drive 并登记 `artifacts_sha256.json`，`finally` 块自动核验 SHA-256、刷盘卸载并释放 GPU（如调试时需保留会话可加 `--no-auto-unassign`）：
+从可信来源获取数据集摘要，替换下方占位值。每次执行使用独立工作目录与 Drive 下的 `runs/<运行 ID>/`。训练结束后核对检查点与 `artifacts_sha256.json`。所有阶段在同一执行单元中，异常也会分别尝试刷盘、卸载、释放 GPU。调试时可加 `--no-auto-unassign`。
 
 ```bash
 ./engines/clone_mentor/mentor.sh pack-train \
@@ -78,11 +80,17 @@ description: 带跑「一鱼两吃」专属声音与轻量数字人素材录制�
 
 （`--mode` 亦兼容 `tts` / `avatar` / `both` / `tts_qwen3` / `dh_musetalk15`。）
 
+#### 数据和训练入口
+
+- 仅使用可信归档与适配器。按 `engines/clone_mentor/templates/train_recipes.json` 的相对位置准备脚本。TTS 需要 `tts_manifest.jsonl` 及 `tts_manifest_stats.json` 中的 `total_speech_sec`、`tilt_span_db`、`single_mic_session`、`bandwidth_hz`、`valley_silence_ms`。数字人需要 `avatar_manifest_stats.json` 中的 `silent_closed_ratio`、`av_lag_frames`、`mouth_lap_med`。
+- 入口须支持 Notebook 传入的训练参数、`--run_id --stage --dataset_sha256 --recipe_json --result_json`。按生效配方执行，数字人第二阶段须消费 `--init_checkpoint`。原生脚本缺少这些接口时需配套适配器，不能忽略不支持的参数。
+- 入口在 `--result_json` 路径写入对象，包含本轮 `run_id`、`stage`、`dataset_sha256`、`recipe_sha256`、正整数 `step`、本阶段目录内的 `checkpoint` 文件名和 `checkpoint_sha256`。第二阶段还需附上输入权重的 `initial_sha256`。摘要以对应文件原始字节计算。示例见 `tests/test_avatar_training.py`。
+
 ### 5. 训练后验收评估与自检（`eval-report` / `test`）
 
 ```bash
-./engines/clone_mentor/mentor.sh eval-report --input ./eval_metrics.json --format md
+./engines/clone_mentor/mentor.sh eval-report --mode both --input ./eval_metrics.json --format md
 ./engines/clone_mentor/mentor.sh test
 ```
 
-核验必填核心指标集合（缺失或 `None` 自动判 `HOLD_NEEDS_FIX`），全部通过后再将权重指针登记至本地 `private/voice/` 或 `private/avatar/`。
+按 `--mode tts|avatar|both` 和输入声明检查 `tts`、`digital_human` 分组。显式提交的组必须完整且数值合法。核验必填核心指标集合（缺失或 `None` 自动判 `HOLD_NEEDS_FIX`），全部通过后再将权重指针登记至本地 `private/voice/` 或 `private/avatar/`。
