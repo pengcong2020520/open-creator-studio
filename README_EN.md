@@ -1,67 +1,71 @@
-# Open Creator Studio
+# Open Creator Studio 2.0
 
-[![CI](https://github.com/pengcong2020520/open-creator-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/pengcong2020520/open-creator-studio/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[CI workflow](./.github/workflows/ci.yml) · [MIT](./LICENSE)
 
-[简体中文](./README.md) · [`creator-dna/v1` Spec](./spec/creator-dna-v1/SPEC.md) · [Architecture Plan](./docs/MASTER_PLAN.md) · [Contributing](./CONTRIBUTING.md)
+[简体中文](./README.md) · [Workbench guide](./docs/guides/workbench.md) · [Find a Skill](./docs/guides/skill-installation.md)
 
-An open-source, **creator-first Skill suite for self-evolving video workflows**—no mandatory paid APIs, no platform crawlers, and a strict split between shareable style config and local private assets. Load it into Claude Code, Codex, Antigravity, Pi, or OpenCode, and drive **3 coaches + 6 production steps + 1 cross-stage QA reviewer (10 modules total)** from a single personal style profile.
+Open Creator Studio is a local workbench for video creators. Keep the original sound of a screen recording, cut out waits and inspect the edit list before making a preview. You can also use individual tools to revise a script, check pronunciation or analyze your own data.
 
-- **Inner loop**: Everyday chat feedback and script edits distill into your style profile—separating one-off instructions from lasting habits—with instant rollback.
-- **Outer loop**: Performance data you bring yourself reveals winning patterns that guide future topics, scripts, and editing rhythm.
+## Try the offline gallery
 
-## Architecture Overview
+[Browse seven local collections](./docs/guides/workbench-gallery.md), switch between the original and the effect in one player, and save a shortlist. Search for “先别告诉我答案” to see how delaying the reveal changes a race.
 
-![Architecture Overview](docs/assets/architecture_en.svg)
+Give a local assistant with access to this checkout one request.
 
-## Start with a neutral profile
+> Follow the gallery guide to create a practice workspace with all seven collections in a new folder I choose outside the repository. Open its Chinese navigation page. Use only the built-in exercises and leave my files and learning settings alone.
 
-With Python 3.11+ on macOS or Linux, run these commands from the checkout root. Use a new target directory to inspect the defaults before enabling optional style rules.
+Episode folders use the title you choose. Open the local guide to copy a request, or open the episode notes to see where to put files and what to do next.
+
+## Create your first episode
+
+Use Python 3.11+ on macOS or Linux. Open the checkout root in a terminal (for example, run `cd open-creator-studio` from its parent).
+Choose a new folder outside any Git repository. This exercise only creates local records. You can do it without a host app, account, media or FFmpeg.
 
 ```bash
-./scripts/ocs profile_coach init --target ./my-profile --preset blank-neutral
-./scripts/ocs profile_coach validate --profile ./my-profile
-./scripts/ocs video_editing theme-tokens --profile ./my-profile
+./scripts/ocs --list
+root="$HOME/创作工作台"
+./scripts/ocs workbench init --root "$root" &&
+  ./scripts/ocs workbench create --root "$root" --series 练习 --title 日期筛选 --platform youtube
 ```
 
-Validation should return `ok: true` and `errors: []`. You can also start with `tech-warm-paper` or `geek-dark-minimal`. After installation, use the host's `ocs` launcher from any project. See [installation, verification and switching styles](./docs/usage.md).
+Double-click **00-工作台导航.html** in the new workspace. Choose 素材准备 (prepare material), put a permitted copy in the episode’s 素材 folder, and add notes in 本期.md. Edit the suggested request before sending it to your local assistant. The guide never sends messages or scans files.
 
-## 10-Skill Directory
+Creating another episode makes a separate folder. When you build the [offline gallery](./docs/guides/workbench-gallery.md), reopen the same page to browse it.
 
-| Module | Group | What It Does |
-| --- | --- | --- |
-| [Profile Coach](./skills/creator-profile-coach/SKILL.md) | Setup | Builds your style profile, extracts writing habits, packs shareable themes, and saves recurring chat edits with easy rollback. |
-| [Clone Mentor](./skills/creator-clone-mentor/SKILL.md) | Setup | Provides recording checklists and domain cue cards, checks audio health automatically, and generates notebooks for compatible cloud training adapters. |
-| [Growth Retro](./skills/creator-growth-retro/SKILL.md) | Retro | Reads performance stats or screenshot notes you supply, pinpoints five-step funnel bottlenecks, and updates public style insights safely. |
-| [Topic Scout](./skills/creator-topic-scout/SKILL.md) | Production | Scores timely topic ideas against your channel history, penalizes repetition, and delivers clean title drafts with a clear brief. |
-| [Script Style](./skills/creator-script-style/SKILL.md) | Production | Recalls how you naturally phrase ideas, trims stiff phrasing and stage cues, and checks every draft before handing it off. |
-| [Voice Synthesis](./skills/creator-voice-tts/SKILL.md) | Production | Checks specialized names and pacing, repairs natural breath tails, and blends clips smoothly so narration sounds steady and human. |
-| [Video Director](./skills/creator-video-director/SKILL.md) | Production | Turns your script into a styled treatment and shot plan, validates five core rules, and exports an offline storyboard for review. |
-| [Digital Avatar](./skills/creator-digital-human/SKILL.md) | Production | Plans subtle, restrained avatar appearances, packages segment inputs, verifies render and lip-sync evidence, and prepares overlays. |
-| [Video Editing](./skills/creator-video-editing/SKILL.md) | Production | Coordinates motion graphics, concise captions, and thumbnail clarity, with an optional second master without background music. |
-| [QA Reviewer](./skills/creator-qa-reviewer/SKILL.md) | QA | Generates an author-specific rubric, flags style drift and audio-visual defects across every stage, and caps automatic repair rounds. |
+## Where to go next
 
-## Tests and release checks
+| Goal | Start here |
+| --- | --- |
+| Edit a recording with its original audio | [Workbench guide](./docs/guides/workbench.md) covers permissions, edit lists, previews and review. Media processing needs FFmpeg and ffprobe |
+| Develop a story or change a shot | [Direction guide (Chinese)](./docs/guides/direction.md) covers evidence, line approvals, shot choices and rollback |
+| Explore a topic or check a published version | [Topic and retrospective guide](./docs/guides/workbench-insights.md) |
+| Look up material or try an idea | [Reference index](./docs/guides/library.md) · [Offline gallery](./docs/guides/workbench-gallery.md) · [Editing techniques](./docs/reference/workbench-techniques.md) · [Isolated trials](./docs/guides/learning.md) |
+| Connect Codex, Antigravity or another host | `./scripts/install_skills.sh --list` shows the eight Skills. [Find a task, install or remove Skills](./docs/guides/skill-installation.md) |
+| Continue an existing project | [Engine commands and style profiles](./docs/usage.md) covers `profile_coach` and other existing commands. You can still use [community presets](./community-profiles/) |
+| Check inputs and outputs | [Media interface](./docs/reference/workbench-media.md) · [Editor probe scope](./docs/reference/editor-probe.md) · [Profile specification](./spec/creator-dna-v1/SPEC.md) |
+| Explore earlier designs | [Original Skill architecture](./docs/assets/architecture_en.svg) · [Early design](./docs/MASTER_PLAN.md) · [Workbench migration baseline](./docs/reviews/workbench-p0-baseline.md) |
 
-The [contributor guide](./CONTRIBUTING.md) covers the 15 stages in `./scripts/run_all_tests.sh`, including privacy and hardcoding checks, all 10 engines, end-to-end workflows, and validation and pack round trips for every community preset.
+The eight daily tasks cover material preparation, story development, voice, digital presenters, editing, topic selection and retrospective, independent review, and personal preferences. Choose one platform per episode. Voice and likeness require separate permission. Learning is off by default. Practice audio uses test signals.
+
+[Installation and migration](./docs/guides/skill-installation.md) retain ten compatible engines. The scripts produce local files. Host discovery and writing into a native editor need separate verification.
+
+## Contributing and license
+
+[Contribute a preset, improve an engine or run the tests](./CONTRIBUTING.md). Open Creator Studio uses the [MIT License](./LICENSE).
 
 ## Acknowledgments & References
 
-This project builds on ideas, specifications, and local media tooling from the following open-source projects and public creator methodologies:
+These projects, open standards and public methods informed the workflow design, motion effects and local media tools.
 
-- [`video-shotcraft`](https://github.com/Vincentwei1021/video-shotcraft) (Shot recipe cards & gallery: [`library.html`](https://vincentwei1021.github.io/video-shotcraft/library.html))
+- [`video-shotcraft`](https://github.com/Vincentwei1021/video-shotcraft) (shot recipes and gallery in [`library.html`](https://vincentwei1021.github.io/video-shotcraft/library.html))
 - [`HyperFrames`](https://github.com/heygen-com/hyperframes)
 - [`herk-edit-kit`](https://github.com/nateherkai/herk-edit-kit)
 - [`Remotion`](https://github.com/remotion-dev/remotion)
 - [`Agent Skills`](https://github.com/agentskills/agentskills)
-- [`AIHOT`](https://aihot.news)
+- [`AIHOT`](https://aihot.news/)
 - [`Qwen3-TTS`](https://github.com/QwenLM/Qwen3-TTS)
 - [`MuseTalk 1.5`](https://github.com/TMElyralab/MuseTalk)
 - [`InfiniteTalk`](https://github.com/MeiGen-AI/InfiniteTalk)
 - [`FunASR`](https://github.com/modelscope/FunASR)
 
-We also thank the open-source community and knowledge-creator channels whose public storytelling structure, pacing, and visual craft inspired parts of this workflow. Zero private or restricted data is included in this repository.
-
-## License
-
-[MIT License](./LICENSE)
+We also thank the open-source community and knowledge-creator channels whose public storytelling structure, pacing, and visual craft inspired parts of this workflow.

@@ -409,6 +409,16 @@ class TestZeroHardcodeEnTiktokE2E(unittest.TestCase):
             self.assertIn("E_HARDCODED_HEX_COLOR", bad_rep["by_rule"])
             self.assertIn("E_PLATFORM_BRANCH", bad_rep["by_rule"])
             self.assertIn("E_DEPRECATED_SCHEMA_KEY", bad_rep["by_rule"])
+            # Exercise the distributed UI, documentation and test sources outside engine/src.
+            paths = ("engines/workbench/entry.py", "engines/workbench/gallery/layout.js",
+                     "engines/workbench/gallery/screen.css", "docs/guide.md", "tests/example.py", "scripts/ocs")
+            for name in paths:
+                target = fake_repo / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("/" + "home" + "/temporary/fixture", encoding="utf-8")
+            expanded = scan_repository(fake_repo)
+            self.assertEqual({row["file"] for row in expanded["violations"] if row["rule"] == "E_LOCAL_HOME_PATH"},
+                             set(paths))
 
     def test_v122_blank_neutral_strict_opt_in_and_schema_bounds(self) -> None:
         blank_eg = json.loads(

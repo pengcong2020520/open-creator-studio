@@ -256,13 +256,14 @@ def _enforce_unfulfilled_p0_gap_block(
     eg: Dict[str, Any],
     shotlist: Optional[Dict[str, Any]],
     asset_manifest: Optional[Dict[str, Any]] = None,
+    *, workbench: bool = False,
 ) -> None:
     policy = eg.get("visual_authenticity_policy") or {}
-    if not shotlist and not policy.get("block_render_on_unfulfilled_p0_gaps"):
+    if not workbench and not shotlist and not policy.get("block_render_on_unfulfilled_p0_gaps"):
         return
     if not shotlist or not shotlist.get("shots"):
         raise ValueError("[E_MISSING_SHOTLIST] Rendering requires a shotlist under this profile")
-    gate = audit_real_media_and_variety_gate(shotlist, dna=eg, asset_manifest=asset_manifest)
+    gate = audit_real_media_and_variety_gate(shotlist, dna=eg, asset_manifest=asset_manifest, workbench=workbench)
     if not gate["ok"]:
         codes = ", ".join(v["code"] for v in gate["violations"])
         raise ValueError(f"Render blocked by media gate: {codes}")
@@ -274,13 +275,14 @@ def audit_real_media_and_variety_gate(
     dna: Optional[Dict[str, Any]] = None,
     profile_dir: Optional[Path] = None,
     asset_manifest: Optional[Dict[str, Any]] = None,
+    workbench: bool = False,
 ) -> Dict[str, Any]:
     """Opt-In real-media authenticity, medium variety, bespoke brief, and P0 gap render-block gate."""
     vis_auth, bespoke = _extract_media_policies(dna=dna, profile_dir=profile_dir, shotlist=shotlist)
     policy_source = (_load_profile(profile_dir)["edit_grammar"] if profile_dir is not None
                      else ((dna or {}).get("edit_grammar", dna) if dna is not None else shotlist))
     present = isinstance(policy_source.get("bespoke_motion_policy"), dict)
-    return evaluate_media_gate(shotlist, vis_auth, bespoke, asset_manifest, bespoke_enabled=present)
+    return evaluate_media_gate(shotlist, vis_auth, bespoke, asset_manifest, bespoke_enabled=present, workbench=workbench)
 
 
 def audit_source_visual_gates(
@@ -773,12 +775,13 @@ def build_master_plan(
     true_peak_dbtp: Optional[float] = None,
     shotlist: Optional[Dict[str, Any]] = None,
     asset_manifest: Optional[Dict[str, Any]] = None,
+    *, workbench: bool = False,
 ) -> Dict[str, Any]:
     ctx = _load_profile(profile_dir)
     bv = ctx["brand_visual"]
     eg = ctx["edit_grammar"]
     ch = ctx["channel_dna"]
-    _enforce_unfulfilled_p0_gap_block(eg, shotlist, asset_manifest=asset_manifest)
+    _enforce_unfulfilled_p0_gap_block(eg, shotlist, asset_manifest=asset_manifest, workbench=workbench)
     bgm_prof = bv["bgm_profile"]
     motion_fx = dict(eg["motion_fx_profile"]) if isinstance(eg.get("motion_fx_profile"), dict) else {}
     vertical_sub = dict(bv["vertical_subtitle_policy"]) if isinstance(bv.get("vertical_subtitle_policy"), dict) else None
@@ -807,13 +810,18 @@ def build_master_plan(
 
     out_dir = out_dir.resolve()
     plat = (platform or (ch["platforms"][0]["platform"] if ch.get("platforms") else "default")).lower()
+    if workbench and plat not in [p["platform"] for p in ch["platforms"]]:
+        raise ValueError("Unknown target platform")
     gate = platform_policy(ch, plat)
     is_clean = gate["forbid_external_urls"]
 
     with_bgm_mp4 = out_dir / f"master_{plat}_with_bgm.mp4"
     no_bgm_mp4 = out_dir / f"master_{plat}_no_bgm.mp4"
 
-    dual = ch.get("publish_defaults", {}).get("dual_bgm_export") is not False
+    include_original = (bgm_wav is None if workbench else
+                        ch.get("publish_defaults", {}).get("dual_bgm_export") is not False)
+    if workbench and not all(p.is_file() for p in (base_video, voice_wav, bgm_wav) if p is not None):
+        raise ValueError("Missing input for the selected mix")
     duration = media_duration(base_video, "v:0") if base_video.is_file() else None
     audio_duration = media_duration(voice_wav, "a:0") if voice_wav.is_file() else None
     if duration and audio_duration and abs(audio_duration - duration) > 0.08:
@@ -827,7 +835,7 @@ def build_master_plan(
     source = ["ffmpeg", "-y", "-i", str(base_video.resolve()), "-i", str(voice_wav.resolve())]
     encode = ["-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]
     cmd_no_bgm = [*source, "-map", "0:v:0", "-map", "1:a:0", "-af", norm, *encode, str(no_bgm_mp4)]
-    requires_bgm_wav = bgm_wav is None
+    requires_bgm_wav = not workbench and bgm_wav is None
     cmd_with_bgm: Optional[List[str]] = None
     if bgm_wav is not None:
         cmd_with_bgm = [
@@ -839,7 +847,7 @@ def build_master_plan(
     qa_fps = float(qa_pol.get("qa_contact_sheet_fps", 0.5))
     qa_tile = str(qa_pol.get("qa_contact_sheet_tile", "4x3"))
     qa_max_kb = int(qa_pol.get("qa_max_single_jpg_kb", 300))
-    qa_source_mp4 = with_bgm_mp4 if bgm_wav is not None else no_bgm_mp4 if dual else None
+    qa_source_mp4 = with_bgm_mp4 if bgm_wav is not None else no_bgm_mp4 if include_original else None
     template = str(out_dir / "review_contact_sheet_%03d.jpg")
     pages = contact_pages(template, duration or 0, qa_fps, qa_tile)
     qa_contact_sheet_cmd = [
@@ -882,7 +890,7 @@ def build_master_plan(
         },
         "dual_version_outputs": {
             "with_bgm": str(with_bgm_mp4) if bgm_wav is not None else None,
-            **({"no_bgm": str(no_bgm_mp4)} if dual else {}),
+            **({"no_bgm": str(no_bgm_mp4)} if include_original else {}),
             "same_video_stream_copy": True,
         },
         "qa_pack_24mb_guard": {
@@ -893,11 +901,16 @@ def build_master_plan(
             "max_single_jpg_kb": qa_max_kb,
         },
         "commands": {
-            **({"no_bgm": cmd_no_bgm} if dual else {}),
+            **({"no_bgm": cmd_no_bgm} if include_original else {}),
             "with_bgm": cmd_with_bgm,
             "qa_contact_sheet": qa_contact_sheet_cmd,
         },
     }
+    if workbench:
+        plan["delivery_variant"] = "no_bgm" if include_original else "with_bgm"
+        if include_original:
+            del plan["dual_version_outputs"]["with_bgm"]
+            del plan["commands"]["with_bgm"]
     out_dir.mkdir(parents=True, exist_ok=True)
     plan_fp = out_dir / "master_plan.json"
     plan_fp.write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -927,6 +940,10 @@ def package_delivery(
 
     platforms = [p["platform"] for p in ch_dna["platforms"]]
     all_warnings: List[str] = []
+    if master_plan and "delivery_variant" in master_plan:
+        if master_plan.get("platform") not in platforms:
+            raise ValueError("Unknown target platform")
+        platforms = [master_plan["platform"]]
     measured = verify_master(master_plan) if master_plan is not None else None
     if measured:
         if measured["profile_id"] != ctx["profile"]["profile_id"] or not measured["ok"]:

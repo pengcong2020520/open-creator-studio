@@ -22,6 +22,8 @@ def load_rules(rules_path: Path = DEFAULT_RULES_PATH) -> Dict[str, Any]:
 
 
 def _is_under_engine_src(rel_parts: tuple[str, ...]) -> bool:
+    if rel_parts[:2] == ("engines", "workbench"):
+        return True
     return (
         len(rel_parts) >= 4
         and rel_parts[0] == "engines"
@@ -79,7 +81,11 @@ def scan_repository(
         suffix = path.suffix.lower()
         in_engine_src = _is_under_engine_src(rel_parts) and suffix == ".py"
         in_schema_or_comm = _is_schema_or_community_json(rel_parts, suffix)
-        if not (in_engine_src or in_schema_or_comm):
+        # User-facing pages, documentation and tests must not ship machine-local
+        # paths, obsolete schema fields or model codenames either. CSS palettes
+        # and negative test fixtures are not engine policy branches.
+        extra = suffix in (".js", ".css", ".md", ".py", ".sh", ".html", ".yml", ".yaml") or rel_parts == ("scripts", "ocs")
+        if not (in_engine_src or in_schema_or_comm or extra):
             continue
 
         scanned_files += 1

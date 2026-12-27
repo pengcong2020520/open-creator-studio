@@ -1,0 +1,404 @@
+"""Exercise both entry points and simulated host directories with an isolated HOME."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+OCS = ROOT / "scripts/ocs"
+INSTALL = ROOT / "scripts/install_skills.sh"
+SKILLS = sorted(p.parent.name for p in (ROOT / "skills").glob("creator-*/SKILL.md"))
+ENTRIES = ["creator-" + key for key in (
+    "digital-human", "insights", "materials", "profile-coach", "qa-reviewer",
+    "video-director", "video-editing", "voice-tts",
+)]
+
+
+class FirstRunTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.home = self.root / "空 用户"
+        self.home.mkdir()
+        self.env = {"HOME": str(self.home), "PATH": os.environ["PATH"], "PYTHONUTF8": "1",
+                    "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1"}
+
+    def cli(self, *args, ok=True):
+        proc = subprocess.run(args, text=True, capture_output=True, env=self.env,
+                              cwd=self.root, timeout=30)
+        self.assertEqual(proc.returncode == 0, ok, proc.stdout + proc.stderr)
+        return proc.stdout if ok else proc.stderr
+
+    def test_discovery_without_installation(self):
+        for args in (("--version",), ("workbench", "--version")):
+            self.assertEqual(self.cli(OCS, *args).strip(), "Open Creator Studio 2.0")
+        self.assertEqual(SKILLS, ENTRIES)
+        self.assertEqual(self.cli(OCS, "--list").splitlines(), ENTRIES)
+        for name in ENTRIES:
+            self.assertIn("usage", self.cli(OCS, name, "--help").lower())
+            body = (ROOT / "skills" / name / "SKILL.md").read_text()
+            self.assertIn(f"name: {name}\n", body)
+            self.assertLess(len(body.splitlines()), 25)
+        help_text = self.cli(OCS, "--help")
+        listing = self.cli(INSTALL, "--list")
+        for output in (help_text, listing):
+            self.assertIn("workbench --help", output)
+            self.assertIn("docs/guides/workbench.md", output)
+            self.assertIn("docs/guides/skill-installation.md", output)
+            self.assertNotIn(str(ROOT), output)
+        self.assertEqual(re.findall(r"^  - (\S+)$", listing, re.M), SKILLS)
+        guide = (ROOT / "docs/guides/skill-installation.md").read_text(encoding="utf-8")
+        for name in SKILLS:
+            self.assertIn(f"../../skills/{name}/SKILL.md", guide)
+        for page in ("README.md", "README_EN.md"):
+            doc = (ROOT / page).read_text(encoding="utf-8")
+            self.assertLessEqual(len(doc.splitlines()), 120)
+            self.assertIn("docs/guides/workbench.md", doc)
+            self.assertIn("docs/guides/skill-installation.md", doc)
+            self.assertIn("./scripts/ocs workbench init", doc)
+            self.assertIn("./scripts/ocs workbench create", doc)
+        self.assertEqual(json.loads(self.cli(OCS, "workbench", "route", "discuss"))["writes"], [])
+        self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_readme_path_to_navigation_and_edit_preserving_removal(self):
+        preset = ROOT / "community-profiles/blank-neutral/public/channel_dna.json"
+        targets = {p["platform"] for p in json.loads(preset.read_text())["platforms"]}
+        examples = []
+        for page in ("README.md", "README_EN.md"):
+            doc = (ROOT / page).read_text(encoding="utf-8")
+            examples.append(re.search(r"```bash\n(.+?)\n```", doc, re.S).group(1))
+        self.assertEqual(examples[0], examples[1])
+        # Accept the documented local-only sequence before executing the example.
+        self.assertRegex(examples[0], r'^\./scripts/ocs --list\nroot="\$HOME/创作工作台"\n'
+                                      r'\./scripts/ocs workbench init --root "\$root" &&\n'
+                                      r' +\./scripts/ocs workbench create --root "\$root" '
+                                      r'--series \w+ --title \w+ --platform [a-z0-9_-]+$')
+        self.assertIn(examples[0].split()[-1], targets)
+        result = subprocess.run(["/bin/bash", "-e", "-c", examples[0]], cwd=ROOT, env=self.env,
+                                text=True, capture_output=True, timeout=30, check=True)
+        self.assertNotIn(str(ROOT), result.stdout)
+        self.assertNotIn(str(self.home), result.stdout)
+        lines = result.stdout.splitlines()
+        self.assertEqual(lines[:-2], ENTRIES)
+        init, project = map(json.loads, lines[-2:])
+        home = self.home / "创作工作台"
+        nav = (home / init["navigation"]).read_text()
+        self.assertEqual(len(re.findall(r"^\| [^|-].+? \|", nav, re.M)), 9)  # header + eight roles
+        for href in re.findall(r"\]\(([^)]+)\)", nav):
+            self.assertTrue((home / href).exists(), href)
+        record = home / project["directory"] / "本期.md"
+        original = record.read_bytes()
+        target = self.home / ".agents/skills"
+        args = [INSTALL, "--agent", "codex"]
+        self.cli(*args, "--copy", "--dry-run")
+        self.assertFalse(target.exists())
+        self.cli(*args, "--copy")
+        before = {p.name: p.lstat().st_ino for p in target.iterdir()}
+        self.assertNotIn("[installed]", self.cli(*args, "--copy"))
+        self.assertEqual(before, {p.name: p.lstat().st_ino for p in target.iterdir()})
+        status = self.cli(target / "ocs", "workbench", "status", "--root", home, "--id", project["id"])
+        self.assertEqual(json.loads(status)["base"], project["base"])
+        changed = target / SKILLS[0] / "SKILL.md"
+        self.assertFalse(changed.parent.is_symlink())
+        modified = changed.read_bytes() + b"\nLocal note\n"
+        changed.write_bytes(modified)
+        self.assertIn(f"[preserved] {SKILLS[0]}", self.cli(*args, "--uninstall"))
+        self.assertEqual(list(target.iterdir()), [changed.parent])
+        self.assertEqual(changed.read_bytes(), modified)
+        self.assertEqual(record.read_bytes(), original)
+
+    def test_presets_and_repeatable_install_and_uninstall(self):
+        for agent, relative in (("antigravity", ".gemini/config/skills"), ("codex", ".agents/skills"),
+                                ("claude", ".claude/skills"), ("agents", ".agents/skills")):
+            with self.subTest(agent=agent):
+                target = self.home / relative
+                args = [INSTALL, "--agent", agent]
+                preview = self.cli(*args, "--dry-run")
+                self.assertNotIn(str(self.home), preview)
+                # The dry-run target must resolve exactly, even when HOME contains spaces.
+                printed = next(s.removeprefix("[target] ") for s in preview.splitlines() if s.startswith("[target] "))
+                self.assertEqual(printed, f'"$HOME"/{relative}')
+                self.assertEqual(self.cli("/bin/sh", "-c", f"printf %s {printed}"), str(target))
+                self.assertFalse(target.exists())
+                output = self.cli(*args)
+                self.assertIn("workbench --help", output)
+                self.assertNotIn(str(self.home), output)
+                self.assertNotIn(str(ROOT), output)
+                verify = next(s.removeprefix("[verify] ") for s in output.splitlines() if s.startswith("[verify] "))
+                self.assertEqual(verify, f'{printed}/ocs workbench --help')
+                self.assertIn("init", self.cli("/bin/sh", "-c", verify))
+                self.assertEqual(sorted(p.name for p in target.iterdir()), [".ocs-source.json", *SKILLS, "ocs"])
+                for name in SKILLS:
+                    self.assertEqual((target / name).readlink(), ROOT / "skills" / name)
+                launcher = target / "ocs"
+                self.assertEqual(self.cli(launcher, "--list").splitlines(), ENTRIES)
+                self.assertNotIn(str(ROOT), self.cli(launcher, "--help"))
+                self.assertIn("init", self.cli(launcher, "workbench", "--help"))
+                before = {p.name: p.lstat().st_ino for p in target.iterdir()}
+                self.assertNotIn("[installed]", self.cli(*args))
+                self.assertIn("[dry-run] remove ocs", self.cli(*args, "--uninstall", "--dry-run"))
+                self.assertEqual({p.name: p.lstat().st_ino for p in target.iterdir()}, before)
+                self.cli(*args, "--uninstall")
+                self.cli(*args, "--uninstall")
+                self.assertEqual(list(target.iterdir()), [])
+                target.rmdir()  # The agents and codex presets intentionally share a path.
+        self.assertFalse((self.home / ".codex").exists())
+        self.assertFalse((self.home / ".gemini/antigravity").exists())
+
+    def test_custom_target_and_chinese_project_from_another_directory(self):
+        target = self.home / "另选 工具" / "skills"
+        args = [INSTALL, "--agent", "antigravity", "--target", target]
+        self.cli(*args, "--copy")
+        self.cli(*args, "--copy")
+        self.assertFalse((self.home / ".gemini").exists())
+        self.assertTrue((target / SKILLS[0] / "SKILL.md").is_file())
+        self.assertFalse((target / SKILLS[0]).is_symlink())
+        workbench = self.home / "创作 工作台"
+        launcher = target / "ocs"
+        first = json.loads(self.cli(launcher, "workbench", "init", "--root", workbench))
+        self.assertTrue((workbench / first["navigation"]).is_file())
+        episode = json.loads(self.cli(launcher, "workbench", "create", "--root", workbench,
+                                      "--series", "练习", "--title", "日期筛选", "--platform", "youtube"))
+        folder = workbench / episode["directory"]
+        self.assertTrue((folder / "本期.md").is_file())
+        self.assertTrue((folder / "素材/视频").is_dir())
+        self.assertIsNone(episode["published"])
+        self.assertEqual(json.loads(self.cli(OCS, "workbench", "init", "--root", workbench))["created"], [])
+        self.cli(*args, "--uninstall")
+        self.assertEqual(list(target.iterdir()), [])
+        current = json.loads(self.cli(OCS, "workbench", "status", "--root", workbench, "--id", episode["id"]))
+        self.assertEqual(current["base"], episode["base"])
+
+    def test_replacement_does_not_hide_still_discoverable_skill_copies(self):
+        target = self.home / "skills"
+        custom = target / SKILLS[0] / "SKILL.md"
+        custom.parent.mkdir(parents=True)
+        custom.write_text("old instructions")
+        self.cli(INSTALL, "--target", target, "--copy", "--replace")
+        self.assertEqual(len(list(target.rglob("SKILL.md"))), 8)
+        backup, = self.home.glob(".ocs-backup-*")
+        self.assertEqual((backup / SKILLS[0] / "SKILL.md").read_text(), "old instructions")
+
+    def test_replacement_isolates_nested_instructions_and_foreign_links(self):
+        target = self.home / "skills"
+        nested = target / SKILLS[0] / "previous" / "SKILL.md"
+        nested.parent.mkdir(parents=True)
+        nested.write_text("unmanaged instructions")
+        self.cli(INSTALL, "--target", target, "--copy", "--replace")
+        self.assertEqual(len(list(target.rglob("SKILL.md"))), 8)
+        backup, = self.home.glob(".ocs-backup-*")
+        self.assertEqual((backup / nested.relative_to(target)).read_text(), "unmanaged instructions")
+        # A second host may follow directory links even inside a dot-directory.
+        host = self.root / "second" / "skills"
+        host.mkdir(parents=True)
+        pointer = host / SKILLS[0]
+        pointer.symlink_to(backup / SKILLS[0] / "previous")
+        self.cli(INSTALL, "--target", host, "--copy", "--replace")
+        self.assertEqual(sum("SKILL.md" in files for _, _, files in os.walk(host, followlinks=True)), 8)
+        saved, = host.parent.glob(".ocs-backup-*")
+        self.assertEqual((saved / pointer.name).readlink(), backup / SKILLS[0] / "previous")
+
+    def test_unmanaged_entries_are_never_adopted_even_if_identical(self):
+        target = self.home / "技能"
+        target.mkdir()
+        args = [INSTALL, "--target", target]
+        prior = target / SKILLS[0]
+        prior.symlink_to(ROOT / "skills" / prior.name)
+        launcher = target / "ocs"
+        shutil.copy2(OCS, launcher)
+        self.cli(*args, ok=False)
+        self.cli(*args, "--uninstall")
+        self.cli(*args, "--replace", "--dry-run")
+        self.assertEqual(set(target.iterdir()), {prior, launcher})
+        self.cli(*args, "--replace")
+        backup, = self.home.glob(".ocs-backup-*")
+        self.assertEqual(sum("SKILL.md" in files for _, _, files in os.walk(target, followlinks=True)), 8)
+        self.cli(*args, "--uninstall")
+        self.assertEqual(list(target.iterdir()), [])
+        self.assertTrue((backup / prior.name).is_symlink())
+        self.assertEqual((backup / prior.name).readlink(), ROOT / "skills" / prior.name)
+        self.assertEqual((backup / "ocs").read_bytes(), OCS.read_bytes())
+
+    def test_copy_edits_and_other_skills_survive(self):
+        target = self.home / "skills"
+        args = [INSTALL, "--target", target]
+        self.cli(*args, "--copy")
+        custom = target / SKILLS[0] / "notes.md"
+        custom.write_text("original")
+        other = target / "other-skill"
+        other.mkdir()
+        (target / "ocs").write_text("custom command")
+        self.cli(*args, "--copy", ok=False)
+        preview = self.cli(*args, "--uninstall", "--dry-run")
+        self.assertIn(f"[preserved] {SKILLS[0]}", preview)
+        self.assertIn("[preserved] ocs", preview)
+        self.assertTrue((target / SKILLS[1]).is_dir())
+        self.cli(*args, "--uninstall")
+        self.assertEqual(set(target.iterdir()), {custom.parent, other, target / "ocs"})
+        self.assertEqual(custom.read_text(), "original")
+        self.assertEqual((target / "ocs").read_text(), "custom command")
+
+    def test_byte_identical_replacements_still_belong_to_the_user(self):
+        target = self.home / "skills"
+        args = [INSTALL, "--target", target]
+        self.cli(*args, "--copy")
+        record = target / ".ocs-source.json"
+        original = record.rename(self.home / "original")
+        shutil.copy2(original, record)
+        self.cli(*args, "--uninstall", ok=False)
+        self.assertEqual(record.read_bytes(), original.read_bytes())
+        original.replace(record)
+        launcher = target / "ocs"
+        saved = launcher.rename(self.home / "saved")
+        shutil.copy2(saved, launcher)
+        self.cli(*args, "--copy", ok=False)
+        self.cli(*args, "--uninstall")
+        self.assertEqual(list(target.iterdir()), [launcher])
+        self.assertEqual(launcher.read_bytes(), saved.read_bytes())
+
+    def test_repointed_link_and_invalid_record(self):
+        target = self.home / "skills"
+        args = [INSTALL, "--target", target]
+        self.cli(*args)
+        link = target / SKILLS[-1]
+        link.unlink()
+        link.symlink_to(self.home)
+        missing = target / SKILLS[0]
+        missing.unlink()
+        self.cli(*args, ok=False)
+        self.assertFalse(missing.is_symlink())  # Preflight prevented a partial reinstall.
+        record = target / ".ocs-source.json"
+        original = record.read_bytes()
+        for invalid in (b'{"repository":"legacy"}', original + b" ", b"not JSON"):
+            record.write_bytes(invalid)
+            self.cli(*args, "--uninstall", ok=False)
+            self.assertTrue((target / "ocs").exists())
+        record.write_bytes(original)
+        self.cli(*args, "--uninstall")
+        self.assertEqual(list(target.iterdir()), [link])
+        self.assertEqual(link.readlink(), self.home)
+
+    def legacy(self, target, *, link=False):
+        from scripts import install_skills as installer
+        old = {"creator-" + key for key in ("clone-mentor", "growth-retro", "script-style", "topic-scout")}
+        old.update(set(SKILLS) - {"creator-materials", "creator-insights"})
+        target.mkdir()
+        for key in old:
+            if link:
+                # Links to now-retired checkout directories can legitimately dangle.
+                (target / key).symlink_to(ROOT / "skills" / key)
+            else:
+                (target / key).mkdir()
+                (target / key / "SKILL.md").write_text("legacy " + key)
+        launcher = target / "ocs"
+        launcher.write_text("legacy launcher")
+        launcher.chmod(0o755)
+        config = target / installer.CONFIG
+        managed = {p.name: installer.fingerprint(p) for p in target.iterdir()}
+        config.touch()
+        config.write_bytes(installer.receipt(target, config, managed))
+        return old
+
+    def test_upgrade_preview_preserves_manual_edits_and_restore_is_exact(self):
+        for mode in ([], ["--copy"]):
+            target = self.home / ("copied" if mode else "linked")
+            old = self.legacy(target, link=not mode)
+            changed = target / "creator-clone-mentor"
+            if mode:
+                (changed / "SKILL.md").write_text("edited")
+            else:
+                changed.unlink()
+                changed.symlink_to(self.home / "other")
+            before = {p.name: p.lstat().st_ino for p in target.iterdir()}
+            cmd = (INSTALL, "--target", target, *mode)
+            self.cli(*cmd, ok=False)
+            self.assertIn("[back up edited] creator-clone-mentor", self.cli(*cmd, "--upgrade", "--dry-run"))
+            self.assertEqual(before, {p.name: p.lstat().st_ino for p in target.iterdir()})
+            self.cli(*cmd, "--upgrade")
+            backup, = self.home.glob(".ocs-rollback-*")
+            self.assertTrue((backup / "creator-clone-mentor").is_symlink() or
+                            (backup / "creator-clone-mentor/SKILL.md").read_text() == "edited")
+            self.assertEqual({p.name for p in target.glob("creator-*")}, set(SKILLS))
+            self.assertEqual(self.cli(target / "ocs", "--list").splitlines(), SKILLS)
+            self.assertNotIn("[installed]", self.cli(*cmd, "--upgrade"))
+            self.cli(*cmd, "--restore", backup, "--dry-run")
+            self.assertEqual(self.cli(target / "ocs", "--list").splitlines(), SKILLS)
+            self.cli(*cmd, "--restore", backup)
+            self.assertFalse(backup.exists())
+            self.assertEqual(before, {p.name: p.lstat().st_ino for p in target.iterdir()})
+            self.assertEqual({p.name for p in target.glob("creator-*")}, old)
+            self.cli(*cmd, "--uninstall")
+            self.assertEqual(list(target.iterdir()), [changed])
+
+    def test_upgrade_never_moves_unrecorded_entries_or_discards_new_edits(self):
+        target = self.home / "skills"
+        self.legacy(target)
+        cmd = (INSTALL, "--target", target, "--copy")
+        different = target / "creator-materials"
+        different.mkdir()
+        self.cli(*cmd, "--upgrade", ok=False)
+        different.rmdir()
+        self.cli(*cmd, "--upgrade")
+        backup, = self.home.glob(".ocs-rollback-*")
+        (different / "SKILL.md").write_text("manual change")
+        self.cli(*cmd, "--restore", backup, ok=False)
+        self.assertEqual((different / "SKILL.md").read_text(), "manual change")
+        self.assertTrue((backup / "creator-clone-mentor/SKILL.md").exists())
+        self.cli(*cmd, "--uninstall")
+        self.assertEqual(list(target.iterdir()), [different])
+
+    def test_ambiguous_or_missing_targets_do_not_write(self):
+        for args in ([], ["--agent", "unknown"], ["--target", ""], ["--agent", "codex", "--target", ""],
+                     ["--agent", "codex", "--uninstall", "--replace"]):
+            self.cli(INSTALL, *args, ok=False)
+        self.cli(INSTALL, "--agent", "codex", "--uninstall")
+        self.assertEqual(list(self.home.iterdir()), [])
+        link = self.root / "redirect"
+        link.symlink_to(self.home)
+        self.cli(INSTALL, "--target", link, ok=False)
+        self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_unknown_install_format_and_indirect_link_are_read_only(self):
+        target = self.home / "安装"
+        args = [INSTALL, "--target", target, "--copy"]
+        self.cli(*args)
+        self.assertEqual(self.cli(target / "ocs", "--version"), self.cli(OCS, "--version"))
+        record = target / ".ocs-source.json"
+        unknown = json.loads(record.read_bytes())
+        unknown["format"] = "ocs-install-v99"
+        record.write_text(json.dumps(unknown))
+        files = {p: p.read_bytes() for p in target.rglob("*") if p.is_file()}
+        for extra in ([], ["--replace"], ["--uninstall"]):
+            self.cli(*args, *extra, ok=False)
+        self.cli(target / "ocs", "workbench", "init", "--root", self.home / "不得新建", ok=False)
+        self.assertFalse((self.home / "不得新建").exists())
+        self.assertEqual(files, {p: p.read_bytes() for p in target.rglob("*") if p.is_file()})
+        alias = self.root / "间接位置"
+        alias.symlink_to(self.home, target_is_directory=True)
+        self.cli(INSTALL, "--target", alias / "新安装", ok=False)
+        self.assertFalse((self.home / "新安装").exists())
+
+    def test_redirected_preset_requires_the_explicit_destination(self):
+        other = self.root / "unrelated"
+        other.mkdir()
+        (self.home / ".agents").symlink_to(other, target_is_directory=True)
+        self.cli(INSTALL, "--agent", "codex", ok=False)
+        self.cli(INSTALL, "--agent", "codex", "--uninstall", ok=False)
+        self.assertEqual(list(other.iterdir()), [])
+        target = other / "skills"
+        self.cli(INSTALL, "--agent", "codex", "--target", target)
+        self.assertEqual(self.cli(target / "ocs", "--list").splitlines(), ENTRIES)
+        self.cli(INSTALL, "--target", target, "--uninstall")
+        self.assertEqual(list(target.iterdir()), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

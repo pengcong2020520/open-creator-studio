@@ -27,7 +27,7 @@
 - **`P1-03`** `scripts/privacy_release_gate.py`（0 媒体/权重文件、图片人脸检测 `face_count == 0`、0 本机绝对路径/个人凭证、0 爬虫 AST 扫描、支持本地外部 `--extra-blocklist-file` 且仓库源码本身不藏任何个人敏感明文或编码！）
 - **`P1-04`** 教练 1 `skills/creator-profile-coach/SKILL.md` + `engines/profile_coach/`（`init / extract-style / benchmark-adopt / export-pack / import-pack / validate / test`）
 - **`P1-05`** 教练 2 `skills/creator-clone-mentor/SKILL.md` + `engines/clone_mentor/`（`guide / cue-card / audit / pack-train / eval-report / test`，支持 L0/L1/L2 三档与存量视频免重录指引，锁定 `Qwen3-TTS` + `MuseTalk 1.5` + `InfiniteTalk 720P`）
-- **`P1-06`** 全套 Phase 1 单元测试通过 + 独立 Neon 基线对照 Review PASS + 初始化 GitHub 仓库 `pengcong2020520/open-creator-studio`（含 Milestones 与 Issues）
+- **`P1-06`** 全套 Phase 1 单元测试通过 + 独立 Neon 基线对照 Review PASS + 初始化 GitHub 仓库 `open-creator-studio`（含 Milestones 与 Issues）
 
 ### Phase 2（PR 推进）：集成第 3 位教练 Skill + 6 大生产 Skill 解耦迁移 + 双语门面
 - **`P2-01`** 教练 3 `skills/creator-growth-retro/SKILL.md` + `engines/growth_retro/`（0 爬虫 BYOD 完整迁入，全量 P1 清零）

@@ -1,8 +1,3 @@
----
-name: creator-clone-mentor
-description: 带跑「一鱼两吃」专属声音与轻量数字人素材录制、多语种与 DNA 联动提词卡定制、真实频谱与容器自动体检及返工单、以及可配置配方（参考默认 Qwen3-TTS + MuseTalk 1.5 + 可选全屏单段引擎）的云盘持久化训练与验收报告教练 Skill。
----
-
 # `creator-clone-mentor`（克隆训练教父）
 
 本 Skill 封装经实战验证的声音克隆与数字人工程标准，采用 **宿主 Agent 引导 + 纯 Python 确定性工具链** 架构（`engines/clone_mentor/mentor.sh`），帮助创作者一次录制同时满足语音与轻量出镜素材需求。

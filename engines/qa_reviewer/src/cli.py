@@ -36,6 +36,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_rub.add_argument("--out", default=None, help="Optional output rubric JSON path")
 
     p_aud = sub.add_parser("audit-dna", help="Audit stage artifacts against creator-dna/v1 to detect E_DNA_DRIFT")
+    p_aud.add_argument("--workbench", action="store_true", help="Review scoped edits without FX quotas")
     p_aud.add_argument("--profile", required=True, help="Creator profile directory")
     p_aud.add_argument("--shotlist", default=None)
     p_aud.add_argument("--fx-plan", default=None)
@@ -87,7 +88,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 evidence_bundle=_load_optional_json(args.evidence_bundle),
                 asset_manifest=_load_optional_json(args.asset_manifest),
                 delivery_manifest=_load_optional_json(args.delivery_manifest),
-                max_fx_ratio_drift=args.max_fx_drift,
+                max_fx_ratio_drift=args.max_fx_drift, workbench=args.workbench,
                 out_path=Path(args.out) if args.out else None,
             )
             _print_json(res)

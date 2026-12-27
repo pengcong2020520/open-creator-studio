@@ -51,11 +51,13 @@ class TestVideoDirector(unittest.TestCase):
                 self.assertIn(expected_bg, html_txt)
                 self.assertIn(expected_accent, html_txt)
                 self.assertIn("全局时间轴", html_txt)
-                self.assertIn("下游执行清单", html_txt)
-                self.assertIn("节奏稳定", html_txt)
-                self.assertIn("画面强相关", html_txt)
-                self.assertIn("底部单字幕", html_txt)
-                self.assertIn("平台合规", html_txt)
+                self.assertIn("给编导的意见", html_txt)
+                self.assertIn("复制意见", html_txt)
+                self.assertIn("上一镜", html_txt)
+                self.assertIn("下一镜", html_txt)
+                self.assertIn("底部单行字幕", html_txt)
+                for unverified in ("平台合规", "节奏稳定", "画面强相关"):
+                    self.assertNotIn(unverified, html_txt)
                 for forbidden in (
                     "https://",
                     "http://",
@@ -73,6 +75,70 @@ class TestVideoDirector(unittest.TestCase):
                     "avatar:none",
                 ):
                     self.assertNotIn(forbidden, html_txt, f"Unexpected token {forbidden!r} in storyboard HTML")
+
+    def test_story_and_checklist_keep_private_metadata_out_of_the_page(self):
+        import re
+        from base64 import b64encode
+        from hashlib import sha256
+        from engines.video_director.src.boards import matches_assignments
+
+        plan = {
+            "language": "zh-CN", "title": "两杯的区别", "theme": {
+                "theme_name": "Untranslated-Preset", "palette": {"accent": "red}</style><script>blocked()</script>"},
+                "typography": {"body_font_stack": "</style><script>blocked()</script>"}},
+            "shots": [{"shot_id": "S999", "visual_kind": "old_engine_layout", "section_label": "cache/opaque",
+                       "t_start": 59.97, "t_end": 65, "narration_excerpt": "保留原话 </script><img onerror=blocked()>",
+                       "avatar_role": "old_role", "bgm_energy": "legacy_bgm", "bottom_caption_layers": 2}],
+            "asset_gap_list": [{"gap_id": "GAP-UNDISCLOSED", "shot_id": "S999", "tool_name": "相机",
+                                "target_duration_sec": 5, "priority": "P0", "target_filename": "personal/path/video.mov",
+                                "prompt": "保留 </script> & 细节"}],
+        }
+        with tempfile.TemporaryDirectory() as td:
+            story = Path(td) / "审稿.html"
+            capture = Path(td) / "补拍.html"
+            render_storyboard_html(plan, story, {"errors": [{"gate": "private_code"}]})
+            result = export_asset_copyboard(plan, capture)
+            self.assertEqual(result["unfulfilled_p0_count"], 1)
+            for path in (story, capture):
+                page = path.read_text(encoding="utf-8")
+                self.assertEqual(page.count("<script>"), 1)
+                self.assertEqual(page.count("</script>"), 1)
+                self.assertNotIn("<img onerror", page)
+                self.assertIn("第 1 镜", page)
+                self.assertIn("保存文字", page)
+                self.assertIn('aria-describedby="manual"', page)
+                self.assertLess(page.index('id="manual"'), page.index('id="output"'))
+                source, = re.findall(r"<script>(.*?)</script>", page, re.S)
+                expected = b64encode(sha256(source.encode()).digest()).decode()
+                self.assertIn(f"script-src 'sha256-{expected}'", page)
+                for token in ("GAP-UNDISCLOSED", "S999", "old_engine_layout", "Untranslated-Preset",
+                              "personal/path", "cache/opaque", "private_code", "legacy_bgm", "old_role"):
+                    self.assertNotIn(token, page)
+            self.assertIn("01:00 – 01:05", story.read_text())
+            self.assertIn("5 秒", capture.read_text())
+            self.assertIn("保留 &lt;/script&gt; &amp; 细节", capture.read_text())
+            self.assertTrue(matches_assignments(capture.read_text(), plan["asset_gap_list"]))
+            self.assertTrue(matches_assignments("<button class='copy-btn'>GAP-UNDISCLOSED · 相机</button>",
+                                                plan["asset_gap_list"]))
+            plan["asset_gap_list"][0]["tool_name"] = "另一种方式"
+            self.assertFalse(matches_assignments(capture.read_text(), plan["asset_gap_list"]))
+
+    def test_empty_views_and_distinct_editions(self):
+        import re
+
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "预览.html"
+            render_storyboard_html({}, path)
+            self.assertIn("还没有分镜", path.read_text())
+            export_asset_copyboard({}, path)
+            self.assertIn("没有列出需要补充的素材", path.read_text())
+            versions = []
+            for edition in (1, 1, 2):
+                render_storyboard_html({"revision": edition, "shots": [{"narration_excerpt": "同一句话"}]},
+                                       path, {"ok": True})
+                versions.append(re.search(r'"version": "([a-f0-9]{64})"', path.read_text())[1])
+            self.assertEqual(versions[0], versions[1])
+            self.assertNotEqual(versions[1], versions[2])
 
     def test_standalone_pause_click_play_and_short_script_avatar_budget(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -415,7 +481,8 @@ class TestVideoDirector(unittest.TestCase):
             self.assertEqual(cb_zh["tools_referenced"], ["CreatorVideoTool"])
             zh_html = (td / "copyboard_zh.html").read_text(encoding="utf-8")
             self.assertIn("CreatorVideoTool", zh_html)
-            self.assertIn("创作者一键素材采集看板", zh_html)
+            self.assertIn("补拍清单", zh_html)
+            self.assertIn("复制待补清单", zh_html)
             self.assertIn("一键复制", zh_html)
             self.assertNotIn("https://", zh_html)
             self.assertNotIn("http://", zh_html)

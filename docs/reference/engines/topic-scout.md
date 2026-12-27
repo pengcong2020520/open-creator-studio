@@ -1,8 +1,3 @@
----
-name: creator-topic-scout
-description: 0 爬虫、profile 驱动的多维选题评分与契约锁定 Skill。读取 creator-dna/v1 的 channel_dna.json、可选 growth_roadmap.md 与 private/analytics/ 历史快照，对宿主 Agent 或创作者自带的候选选题打分、生成合规标题草案并输出 topic_brief.json 交接给 creator-script-style。
----
-
 # `creator-topic-scout`（选题评分与简报引擎）
 
 本 Skill 采用 **0 外部付费 API、0 平台爬虫、宿主 Agent 原生** 架构：外部趋势与痛点调研由宿主 Agent 或创作者自行整理成 JSON / CSV / Markdown，多维权重打分、近期重复度扣分、标题草案净化与下游契约锁定由 `engines/topic_scout/scout.sh` 确定性执行。

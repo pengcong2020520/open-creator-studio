@@ -448,8 +448,11 @@ class ReleaseChecks(Workspace):
             self.assertIn("[verify]", install.stdout)
             launcher = host / "ocs"
             self.assertTrue(os.access(launcher, os.X_OK))
-            engines = subprocess.check_output([str(launcher), "--list"], cwd=project, text=True).splitlines()[1:]
+            daily = subprocess.check_output([str(launcher), "--list"], cwd=project, text=True).splitlines()
+            self.assertEqual(len(daily), 8)
+            engines = subprocess.check_output([str(launcher), "--engines"], cwd=project, text=True).splitlines()[1:]
             self.assertEqual(set(engines), {p.name for p in (ROOT / "engines").iterdir() if list(p.glob("*.sh"))})
+            self.assertTrue({"clone_mentor", "script_style", "growth_retro", "topic_scout"} <= set(engines))
             for name in engines:
                 result = subprocess.run([str(launcher), name, "--help"], cwd=project, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, (name, result.stderr))

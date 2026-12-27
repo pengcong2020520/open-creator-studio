@@ -1,0 +1,76 @@
+* { box-sizing: border-box }
+:root {
+  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: #fcfbf8; color: #183c38; line-height: 1.65;
+}
+body { width: min(980px, 100% - 64px); margin: 0 auto }
+header, header strong, .request { display: flex; align-items: center; justify-content: space-between }
+header { padding: 28px 0 24px }
+header strong { gap: 12px; font-size: 22px; color: #272824 }
+.mark {
+  width: 24px; height: 23px; transform: skew(-13deg); border-radius: 3px;
+  background: linear-gradient(90deg,#303932 30%,transparent 30% 39%,#557c6a 39% 69%,transparent 69% 78%,#bc8152 78%);
+}
+#bay stop { stop-color: #b7ddce }
+#bay stop + stop { stop-color: #e4f2e9 }
+.sun { fill: #ffbf79 }
+.hill { fill: #badccd }
+.shore { fill: #78b0a6 }
+.sail { fill: #fffdf5 }
+.jib { fill: #fff }
+.hull { fill: #28665e }
+.ripples { stroke: #fff }
+header span, footer, #feedback { color: #566c65; font-size: 14px }
+header span::before { content: ""; display: inline-block; width: 7px; height: 7px;
+  border-radius: 50%; background: #39816a; margin: 0 8px 2px 0 }
+h1, h2, h3, p, ol { margin: 0 }
+section { border-radius: 22px; overflow: hidden; border: 1px solid #dbe6df }
+.first { background: linear-gradient(110deg, #f2f8ef, #dcefe6); position: relative }
+.intro { position: relative; z-index: 1; padding: 34px 34px 26px; width: 74% }
+h1 { font-size: clamp(28px, 4vw, 37px); line-height: 1.35; letter-spacing: .02em }
+.intro p { margin-top: 10px; color: #47635e }
+.landscape { width: 32%; position: absolute; top: 6px; right: 0 }
+ol { background: #ffffffdc; display: grid; grid-template-columns: repeat(3, 1fr);
+  padding: 26px 8px; list-style: none; counter-reset: step; position: relative }
+li { padding: 0 26px; counter-increment: step }
+li + li { border-left: 1px solid #dae6df }
+h3 { font-size: 17px; display: flex; align-items: center; gap: 9px }
+h3::before { content: counter(step); display: inline-grid; place-items: center; background: #ddf1e9;
+  color: #17614f; width: 24px; height: 24px; font-size: 14px; border-radius: 50% }
+li p { margin-top: 8px; color: #455e57; font-size: 15px; line-height: 1.75 }
+.ask { margin: 20px 0; background: white; padding: 26px 34px 23px }
+h2 { font-size: 22px }
+.options { display: grid; grid-template-columns: repeat(9, auto); gap: 8px; margin: 16px 0 22px }
+button { font: inherit; font-size: 15px; border-radius: 12px; cursor: pointer; color: #254c46;
+  background: white; border: 1px solid #d5e2dc; min-height: 44px; padding: 8px }
+button:hover { background: #f1f8f4; border-color: #629383 }
+button[aria-pressed="true"] { background: #e3f3ed; color: #075744; font-weight: 600; border-color: #418974 }
+:focus-visible { outline: 3px solid #c76b23; outline-offset: 3px }
+.request { padding: 20px 22px; background: #f2f7f5; border-radius: 16px; gap: 28px }
+#message { line-height: 1.8; user-select: text; -webkit-user-select: text }
+#copy { flex: none; background: #185f51; color: white; border-color: transparent; padding: 10px 22px }
+#copy:hover { background: #104b40 }
+#feedback { margin-top: 12px }
+footer { padding-bottom: 24px; text-align: center }
+@media (max-width: 960px) { .options { grid-template-columns: repeat(3, 1fr) } }
+@media (max-width: 780px) {
+  body { width: min(550px, 100% - 32px) }
+  header { padding: 18px 2px 16px }
+  header strong { font-size: 18px }
+  .intro { width: 100%; padding: 22px 20px 18px }
+  h1 { font-size: clamp(21px, 6.3vw, 28px) }
+  .intro p { font-size: 14px; max-width: 65% }
+  .landscape { width: 40%; top: 54px }
+  ol { display: block; padding: 16px 20px }
+  li { position: relative; padding: 0 0 0 32px }
+  li + li { border: none; margin-top: 10px }
+  h3 { font-size: 16px }
+  h3::before { position: absolute; left: 0 }
+  li p { font-size: 14px; line-height: 1.6; margin-top: 2px }
+  .ask { padding: 18px; margin: 14px 0 }
+  h2 { font-size: 19px }
+  .options { gap: 6px; margin: 10px 0 12px }
+  button { padding: 6px 3px; font-size: 14px; border-radius: 10px }
+  .request { align-items: stretch; flex-direction: column; gap: 12px; padding: 15px; font-size: 15px }
+  #feedback, footer { font-size: 13px }
+}

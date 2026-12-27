@@ -1,6 +1,7 @@
 """Resolve shot evidence independently of proposed visual labels."""
 from __future__ import annotations
 
+import json
 import math
 import subprocess
 from functools import lru_cache
@@ -39,7 +40,58 @@ def has_media(record: dict, medium: str = "") -> bool:
         return False
 
 
-def resolve_assets(shotlist: dict, manifest: dict | None) -> tuple:
+CAPTURES = {"real_browser_recording": "real_screencast", "real_camera_footage": "real_camera_footage"}
+# A critical gap of unknown purpose must not silently fall back to "any playable file".
+NON_OPERATION_GAPS = {"ai_video_generation", "ai_image_generation", "diagram", "illustration",
+                      "reference_document", "audio_sample", "screen_capture", "result_replay"}
+
+
+def critical(gap: dict) -> bool:
+    return str(gap.get("priority") or "P0").strip().upper() not in {"P1", "P2", "P3", "P4"}
+
+
+def requires_capture(gap: dict) -> bool:
+    purpose = str(gap.get("gap_type") or "")
+    return bool(gap.get("requires_capture") or gap.get("requires_recording") or purpose in CAPTURES
+                or (critical(gap) and purpose not in NON_OPERATION_GAPS))
+
+
+def recording(shot: dict, asset: dict, *provenance: dict) -> bool:
+    """Check a declared capture, including contrary provenance on a manifest entry.
+
+    Stream inspection alone cannot establish what happened on screen. The
+    project workflow separately binds permission and observed source intervals.
+    """
+    for record in (shot, asset, *provenance):
+        if record.get("is_mock_ui") or record.get("source_kind", "capture") != "capture":
+            return False
+        if record.get("visual_medium", "real_screencast") not in {"real_screencast", "real_camera_footage"}:
+            return False
+    if shot.get("visual_medium") not in {"real_screencast", "real_camera_footage"}:
+        return False
+    if not has_media(asset, "real_screencast"):
+        return False
+    path = Path(evidence_path(asset)).resolve()
+    try:
+        stat = path.stat()
+        return _moving_video(str(path), (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
+@lru_cache(maxsize=128)
+def _moving_video(path: str, identity: tuple) -> bool:
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-select_streams", "v:0",
+         "-read_intervals", "%+#8", "-count_frames", "-show_entries", "stream=nb_read_frames:format_tags=comment",
+         "-of", "json", path], capture_output=True, text=True, timeout=15, check=True)
+    data = json.loads(probe.stdout)
+    tag = data.get("format", {}).get("tags", {}).get("comment", "")
+    return (not tag.startswith("ocs-cut-v1:preview:") and bool(data.get("streams"))
+            and int(data["streams"][0].get("nb_read_frames", 0)) > 1)
+
+
+def resolve_assets(shotlist: dict, manifest: dict | None, *, workbench=False) -> tuple:
     """External confirmations close tasks. Only measured assets count as real time."""
     manifest = (shotlist.get("asset_manifest") or {}) if manifest is None else manifest
     if not isinstance(manifest, dict) or not isinstance(manifest.get("fulfilled_gap_ids", []), list):
@@ -75,13 +127,28 @@ def resolve_assets(shotlist: dict, manifest: dict | None) -> tuple:
         else:
             item = bound.get(sid, {})
         medium = shots.get(sid, {}).get("visual_medium", "")
-        resolved = has_media(item, medium)
+        purpose = str(gap.get("gap_type") or "")
+        needs_capture = workbench and requires_capture(gap)
+        if needs_capture:
+            shot = shots.get(sid, {})
+            # Retain the explicit recording contract of older shot lists. An
+            # unspecified obligation also needs a positive source declaration.
+            declared = (purpose in CAPTURES or shot.get("source_kind") == "capture"
+                        or item.get("source_kind") == "capture")
+            resolved = (declared and medium == CAPTURES.get(purpose, medium)
+                        and recording(shot, item, gap, entry))
+        elif workbench and purpose == "screen_capture":
+            resolved = (medium == "real_webpage_capture" and has_media(item, medium)
+                        and all(r.get("source_kind", "capture") == "capture" for r in (shots[sid], item, gap)))
+        else:
+            resolved = has_media(item, medium)
         if resolved and sid in shots:
             bound[sid] = item
-        if not evidence_path(item) and not gap.get("requires_media"):
+        if not needs_capture and not evidence_path(item) and not gap.get("requires_media"):
             resolved = (gid or sid) in ids
         key = gid or sid or str(gap)
-        if not resolved and str(gap.get("priority", "P0")).upper() == "P0" and key not in seen:
+        blocking = critical(gap) if workbench else str(gap.get("priority", "P0")).upper() == "P0"
+        if not resolved and blocking and key not in seen:
             pending.append(gap)
             seen.add(key)
     return bound, pending
