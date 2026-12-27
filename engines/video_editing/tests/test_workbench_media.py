@@ -196,14 +196,30 @@ class RecordingTests(unittest.TestCase):
         help_text = subprocess.check_output(["ffmpeg", "-hide_banner", "-h", "full"])
         rotate = (["-display_rotation", "90", "-i", self.source] if b"-display_rotation" in help_text else
                   ["-i", self.source, "-metadata:s:v:0", "rotate=90"])
+        # The 1024-sample AAC lead-in is fractional in milliseconds. With a
+        # 1 kHz movie clock older muxers start it 32 samples too early.
         subprocess.run(["ffmpeg", "-nostdin", "-v", "error", *rotate,
-                        "-output_ts_offset", "3", "-c", "copy", rotated], check=True)
+                        "-output_ts_offset", "3", "-movie_timescale", "48000", "-c", "copy", rotated],
+                       check=True)
         checks = self.invoke(source=str(rotated))["checks"]
         self.assertEqual(checks["source"]["rotation"], 90)
         self.assertEqual(checks["source"]["video_start_us"], 3000000)
         self.assertEqual(checks["output"]["rotation"], 0)
         self.assertEqual(checks["output"]["video_start_us"], 0)
         self.assertEqual((checks["output"]["width"], checks["output"]["height"]), (216, 384))
+        self.assertEqual(checks["output"]["audio_duration_ms"], 7016)
+        self.assertEqual(checks["anchors"][-1]["output_ms"], 7015)
+
+    def test_nonzero_clock_rejects_audio_ending_32_samples_early(self):
+        # Reproduce the actual short tail independently of the muxer's rounding.
+        # The last millisecond still exists, but it has only 16 of 48 samples.
+        short = self.folder / "short-tail.mp4"
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", self.source,
+                        "-itsoffset", "-0.000667", "-i", self.source, "-map", "0:v:0", "-map", "1:a:0",
+                        "-output_ts_offset", "3", "-movie_timescale", "48000", "-c", "copy", short],
+                       check=True)
+        self.invoke(source=str(short), error="MISSING_AUDIO_SAMPLE")
+        self.assertFalse(any(self.out.iterdir()))
 
     def test_black_and_silent_intervals_remain_review_cues(self):
         cues = self.folder / "cues.mp4"
