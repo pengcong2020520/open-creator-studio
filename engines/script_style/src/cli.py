@@ -33,6 +33,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_ret.add_argument("--top", "--top-k", dest="top", type=int, default=5, help="Max anchors to return")
 
     p_lint = sub.add_parser("lint", help="Run deterministic de-AI & compliance linter with repair ticket")
+    p_lint.add_argument("--workbench", action="store_true", help="Report speech habits as advice")
     p_lint.add_argument("--script", required=True, help="Script markdown/text path")
     p_lint.add_argument("--profile", default=None, help="Optional creator profile directory")
     p_lint.add_argument("--platform", default=None, help="Target platform slug (defaults to first platform in channel_dna)")
@@ -71,7 +72,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 platform=args.platform,
                 round_num=args.round_num,
                 max_rounds=args.max_rounds,
-                title=args.title,
+                title=args.title, workbench=args.workbench,
                 ruleset=args.ruleset,
             )
             if args.out_ticket:

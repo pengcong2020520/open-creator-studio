@@ -217,6 +217,7 @@ def audit_dna_alignment(
     delivery_manifest: Optional[Dict[str, Any]] = None,
     max_fx_ratio_drift: Optional[float] = None,
     out_path: Optional[Path] = None,
+    workbench: bool = False,
 ) -> Dict[str, Any]:
     """Audit stage artifacts against creator-dna/v1 (opt-in on optional sections) and reject cross-profile drift."""
     ctx = _load_profile(profile_dir)
@@ -429,10 +430,11 @@ def audit_dna_alignment(
         if expected_fx.get("fx_density_ratio") is not None:
             exp_r = float(expected_fx["fx_density_ratio"])
             if shotlist.get("fx_ratio") is None:
-                add_drift("director", "fx_ratio", exp_r, None, "shotlist missing fx_ratio")
+                if not workbench:
+                    add_drift("director", "fx_ratio", exp_r, None, "shotlist missing fx_ratio")
             else:
                 act_r = float(shotlist["fx_ratio"])
-                if not math.isfinite(act_r) or not 0 <= act_r <= 1 or abs(act_r - exp_r) > eff_max_drift:
+                if not math.isfinite(act_r) or not 0 <= act_r <= 1 or (not workbench and abs(act_r - exp_r) > eff_max_drift):
                     add_drift("director", "fx_ratio", exp_r, act_r, f"fx_ratio {act_r:.3f} deviates from DNA target {exp_r:.3f} by > {eff_max_drift:.2f}")
         sl_nl = shotlist.get("narrative_logic") or {}
         if expected_nl.get("reasoning_pattern"):
@@ -460,7 +462,8 @@ def audit_dna_alignment(
                 add_drift("director", f"shots.{s.get('shot_id')}.visual_kind", "non-terminal", "terminal_gate", "terminal_gate forbidden by DNA")
                 break
         media = evaluate_media_gate(shotlist, expected_vis_auth, expected_bespoke, asset_manifest,
-                                    bespoke_enabled=isinstance(eg.get("bespoke_motion_policy"), dict))
+                                    bespoke_enabled=isinstance(eg.get("bespoke_motion_policy"), dict),
+                                    workbench=workbench)
         drifts.extend({"stage": "director", **v} for v in media["violations"])
 
     if fx_plan is not None:
@@ -636,7 +639,7 @@ def audit_dna_alignment(
                 add_drift("editing", "master_verification", f"peak <= {peaks}", False, "Unverified or over-limit masters")
         if not delivery_manifest:
             add_drift("editing", "delivery_manifest", "outputs", None, "Empty delivery manifest")
-    if (ctx["channel_dna"].get("publish_defaults", {}).get("dual_bgm_export") is False
+    if (not workbench and ctx["channel_dna"].get("publish_defaults", {}).get("dual_bgm_export") is False
             and has_nomusic_export([delivery_manifest, evidence_bundle])):
         drifts.append({"code": "E_UNWANTED_NOMUSIC_EXPORT", "stage": "editing",
                        "field": "publish_defaults.dual_bgm_export", "expected": False,

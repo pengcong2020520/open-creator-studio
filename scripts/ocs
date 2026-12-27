@@ -14,7 +14,11 @@ def checkout() -> Path:
     if location.is_symlink():
         raise ValueError("Linked launcher configuration")
     if location.is_file():
-        relative = json.loads(location.read_text(encoding="utf-8"))["repository"]
+        data = json.loads(location.read_text(encoding="utf-8"))
+        if (not isinstance(data, dict) or not isinstance(data.get("repository"), str)
+                or (set(data) != {"repository"} and data.get("format") != "ocs-install-v1")):
+            raise ValueError("Unknown installation format")
+        relative = data["repository"]
         root = (here / relative).resolve()
     elif here.name == "scripts" and (here / "install_skills.py").is_file():
         root = here.parent
@@ -27,28 +31,48 @@ def checkout() -> Path:
 
 def main() -> int:
     root = checkout()
-    entries = {}
-    for skill in sorted((root / "skills").glob("creator-*")):
-        engine = skill.name.removeprefix("creator-").replace("-", "_")
-        scripts = list((root / "engines" / engine).glob("*.sh"))
-        if len(scripts) != 1 or not (skill / "SKILL.md").is_file():
-            raise ValueError(f"Invalid engine registration for {skill.name}")
-        entries[engine] = scripts[0]
-    if not entries:
-        raise ValueError("No installed engine entry points found")
-    if len(sys.argv) < 2 or sys.argv[1] in ("--help", "-h", "--list"):
-        print("Usage: ocs <engine> [arguments...]")
-        print("\n".join(entries))
+    args = sys.argv[1:]
+    engine = args[0].removeprefix("creator-").replace("-", "_") if args else ""
+    if engine == "materials":
+        choices = ("scan", "grant", "brief")
+        if args[1:2] in ([], ["--help"], ["-h"]):
+            print("Usage: ocs materials {scan,grant,brief} ...  (ocs workbench <action>)")
+            return 0
+        if args[1] not in choices:
+            raise ValueError("Expected scan, grant or brief")
+        engine = "workbench"
+    if args == ["--version"] or engine in ("workbench", "insights"):
+        # Load only the registered checkout, even when the caller has an engines/ folder.
+        sys.path.insert(0, str(root))
+        sys.dont_write_bytecode = True
+        from engines.workbench.__main__ import main as workbench_main
+        if args == ["--version"]:
+            return workbench_main(args)
+        return workbench_main((["insights"] if engine == "insights" else []) + args[1:])
+    # Older projects invoke engines directly. Do not infer their availability from host Skills.
+    entries = {p.parent.name: p for p in sorted((root / "engines").glob("*/*.sh"))}
+    if not args or args[0] in ("--help", "-h", "--list", "--engines"):
+        if args[:1] == ["--engines"]:
+            print("workbench", *entries, sep="\n")
+            return 0
+        if args[:1] != ["--list"]:
+            print("Usage: ocs <entry> [arguments...] | ocs --list | ocs --engines | ocs --version")
+            print("Start a local project: ocs workbench --help")
+            print("Guides in the source checkout:")
+            print("  docs/guides/workbench.md")
+            print("  docs/guides/skill-installation.md")
+            print("\nDaily Skills:")
+        for skill in sorted((root / "skills").glob("creator-*/SKILL.md")):
+            print(skill.parent.name)
         return 0
-    engine = sys.argv[1].removeprefix("creator-").replace("-", "_")
     if engine not in entries:
-        print("Unknown engine. Use ocs --list to see available engines.", file=sys.stderr)
+        print("Unknown entry. Use ocs --list or ocs --engines.", file=sys.stderr)
         return 2
     script = str(entries[engine])
     # Avoid importing a project-local src/ or engines/ package ahead of the selected checkout.
     os.environ["PYTHONSAFEPATH"] = "1"
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
-    os.execv(script, [script, *sys.argv[2:]])
+    os.execv(script, [script, *args[1:]])
 
 
 if __name__ == "__main__":

@@ -1,8 +1,3 @@
----
-name: creator-growth-retro
-description: 0 爬虫 BYOD（截图/CSV/粘贴）线上数据复盘、多平台 5 环节漏斗归因、自循环迭代路谱与 creator-dna/v1 风格档案安全演进补丁 Skill。原生对齐 --profile 档案目录，将 BYOD 快照存入 private/analytics/，经创作者确认后通过 Schema 校验与自动备份安全回写 public/。
----
-
 # `creator-growth-retro`（数据复盘与风格自进化教练）
 
 本 Skill 面向所有支持 Agent Skills 的宿主 Agent，采用 **100% 创作者自带数据（BYOD）+ 纯 Python 标准库确定性引擎** 设计：通过 `engines/growth_retro/retro.sh` 完成数据入库、5 环节定量归因、迭代路谱更新与安全补丁回写，零外部付费 API 依赖。

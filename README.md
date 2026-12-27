@@ -1,67 +1,71 @@
-# Open Creator Studio
+# Open Creator Studio 2.0
 
-[![CI](https://github.com/pengcong2020520/open-creator-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/pengcong2020520/open-creator-studio/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[验证流程](./.github/workflows/ci.yml) · [MIT](./LICENSE)
 
-[English](./README_EN.md) · [开放标准 `creator-dna/v1`](./spec/creator-dna-v1/SPEC.md) · [总体设计](./docs/MASTER_PLAN.md) · [贡献指南](./CONTRIBUTING.md)
+[English](./README_EN.md) · [工作台指南](./docs/guides/workbench.md) · [按任务找 Skill](./docs/guides/skill-installation.md)
 
-这是一套**面向创作者的开源自媒体创作 Skill 套件**——不强绑付费接口、不内置平台爬虫、公私数据严格分层。把它装进 Claude Code、Codex、Antigravity、Pi 或 OpenCode 后，只需一份个人风格档案，就能联动 **3 位上手与进化教练 + 6 步日常生产流水线 + 1 位贯穿全程的独立质检（共 10 个模块）**，让工作流在日常使用中越跑越像你自己。
+Open Creator Studio 是给视频创作者用的本地工作台。已有一段录屏，可以保留原声、剪掉等待时间，先看剪辑单，再决定是否做预览。只想改稿、核对读音或复盘数据，也可以单独选用对应的工具。
 
-- **内循环**：平时的改稿意见与偏好反馈会沉淀回个人风格档案，支持区分临时指令与长期偏好，并可随时快照回滚。
-- **外循环**：结合你自己提供的线上数据与复盘结果提炼爆款规律，反哺下一期选题、写稿和剪辑节奏。
+## 先看看工作台
 
-## 架构全景图
+[七个离线分库](./docs/guides/workbench-gallery.md)可以搜索、试听，也可以切换原画和效果进行对比。试着搜“先别告诉我答案”，看看赛道上的两次变化。选好后可把备选清单交给助手。
 
-![全链路架构全景图](docs/assets/architecture.svg)
+把这句话发给能访问本地源码的助手即可试用。
 
-## 从一份中性档案开始
+> 请在我选定的仓库外新文件夹里，按画廊指南建一份七库试用工作台，打开中文导航给我看。只用自带练习，不读我的素材，也不开启学习。
 
-在 macOS 或 Linux 上安装 Python 3.11+，从仓库根目录运行以下命令。使用新的目标目录，先查看未启用个性化策略时的默认效果。
+正式项目按中文标题分期。双击“工作台导航”，能直接复制任务给助手。打开“本期”写备注，查看素材放在哪里、下一步可以做什么。
+
+## 建立第一期
+
+在 macOS 或 Linux 上使用 Python 3.11+。下载代码后进入仓库根目录（例如从上一级运行 `cd open-creator-studio`）。
+为工作台选择仓库外的新目录。下列命令只创建本地记录，无需宿主、账号、媒体素材或 FFmpeg。
 
 ```bash
-./scripts/ocs profile_coach init --target ./my-profile --preset blank-neutral
-./scripts/ocs profile_coach validate --profile ./my-profile
-./scripts/ocs video_editing theme-tokens --profile ./my-profile
+./scripts/ocs --list
+root="$HOME/创作工作台"
+./scripts/ocs workbench init --root "$root" &&
+  ./scripts/ocs workbench create --root "$root" --series 练习 --title 日期筛选 --platform youtube
 ```
 
-校验应返回 `ok: true` 和 `errors: []`。也可以从 `tech-warm-paper` 或 `geek-dark-minimal` 起步。安装到宿主后，使用安装目录下的 `ocs` 在创作项目里调用引擎。详见[安装、跨目录验证与风格切换](./docs/usage.md)。
+建好后，双击「创作工作台」中的 **00-工作台导航.html**，选「素材准备」。把获准的副本放到「日期筛选」的素材文件夹，用「本期」记下想法。复制的句子可先改再发，页面不会自动发送或读取素材。
 
-## 10-Skill 速查表
+重复建期会另开文件夹。以后可请助手按需整理[离线画廊](./docs/guides/workbench-gallery.md)，再从同一张导航页打开。
 
-| 模块 | 分组 | 它能帮你做什么 |
-| --- | --- | --- |
-| [风&#8288;格&#8288;建&#8288;档](./skills/creator-profile-coach/SKILL.md) | 冷&#8288;启&#8288;动 | 帮你建立专属风格档案、提炼表达习惯并打包一键换肤；日常聊天的改稿偏好也会沉淀下来，支持随时回滚。 |
-| [克&#8288;隆&#8288;指&#8288;导](./skills/creator-clone-mentor/SKILL.md) | 冷&#8288;启&#8288;动 | 给出开拍检查单与行业专词提词卡，自动给录音做质量体检，按配方生成需要训练适配器的云端 Notebook。 |
-| [数&#8288;据&#8288;复&#8288;盘](./skills/creator-growth-retro/SKILL.md) | 进&#8288;化&#8288;复&#8288;盘 | 直接读取你提供的后台数据或截图数值，分析五步漏斗瓶颈、提炼爆款规律，并安全回写更新公开风格配置。 |
-| [热&#8288;点&#8288;选&#8288;题](./skills/creator-topic-scout/SKILL.md) | 日&#8288;常&#8288;生&#8288;产 | 结合账号定位与历史表现给选题打分，自动避开重复题材，产出一眼看懂的标题草案与选题简报。 |
-| [风&#8288;格&#8288;写&#8288;稿](./skills/creator-script-style/SKILL.md) | 日&#8288;常&#8288;生&#8288;产 | 参考你过往的真实表达习惯起草口播稿，去掉生硬套话并清理拍摄提示，经过多轮审核达标后再交稿。 |
-| [声&#8288;音&#8288;合&#8288;成](./skills/creator-voice-tts/SKILL.md) | 日&#8288;常&#8288;生&#8288;产 | 提前校准专有词汇与语速节奏，修补句尾自然气口并平滑拼接音频，让配音听起来自然连贯、不生硬。 |
-| [分&#8288;镜&#8288;导&#8288;演](./skills/creator-video-director/SKILL.md) | 日&#8288;常&#8288;生&#8288;产 | 按你的视觉偏好生成整集策划案与逐镜编排，自动校验五项基本规范，并输出离线就能打开审看的分镜板。 |
-| [数&#8288;字&#8288;人&#8288;出&#8288;镜](./skills/creator-digital-human/SKILL.md) | 日&#8288;常&#8288;生&#8288;产 | 按克制比例规划出镜位置与时长，按段打包素材，核验回传视频与口型测量，生成圆窗叠加方案。 |
-| [自&#8288;动&#8288;剪&#8288;辑&#8288;动&#8288;效](./skills/creator-video-editing/SKILL.md) | 日&#8288;常&#8288;生&#8288;产 | 根据风格编排画面动效与包装，把控精简字幕和封面辨识度，按档案选择是否同时交付无配乐版。 |
-| [独&#8288;立&#8288;质&#8288;检](./skills/creator-qa-reviewer/SKILL.md) | 全&#8288;程&#8288;质&#8288;检 | 按你的个人风格动态生成审核标尺，贯穿每个环节排查跑偏与音画问题，不达标时自动打回并控制返修次数。 |
+## 接下来做什么
 
-## 测试与发布检查
+| 目标 | 从哪里开始 |
+| --- | --- |
+| 用原声剪一段录屏 | [工作台指南](./docs/guides/workbench.md)讲解如何登记许可、看剪辑单、预览和复核。处理媒体时再检查 FFmpeg 和 ffprobe |
+| 推敲讲法或锁稿换画面 | [内容编导](./docs/guides/direction.md)介绍如何核对素材、按句确认、交接镜头选择和回退 |
+| 只提选题或核对发布记录 | [选题与复盘](./docs/guides/workbench-insights.md)可先看一份记录，按需留存 |
+| 找跨期材料或试一种做法 | [按分区查引用](./docs/guides/library.md) · [浏览离线画廊](./docs/guides/workbench-gallery.md) · [查技法与对照](./docs/reference/workbench-techniques.md) · [用独立样本试剪](./docs/guides/learning.md) |
+| 接入 Codex、Antigravity 等宿主 | `./scripts/install_skills.sh --list` 列出八个 Skill。[按任务查找、安装与卸载](./docs/guides/skill-installation.md) |
+| 延续原有项目 | [引擎命令与档案切换](./docs/usage.md)保留 `profile_coach` 等原有入口，可继续使用[社区风格包](./community-profiles/) |
+| 核对输入和输出 | [录屏媒体接口](./docs/reference/workbench-media.md) · [编辑器探测范围](./docs/reference/editor-probe.md) · [档案规范](./spec/creator-dna-v1/SPEC.md) |
+| 了解设计沿革 | [原有 Skill 架构图](./docs/assets/architecture.svg) · [早期设计](./docs/MASTER_PLAN.md) · [工作台迁移基线](./docs/reviews/workbench-p0-baseline.md) |
 
-[贡献指南](./CONTRIBUTING.md)说明了 `./scripts/run_all_tests.sh` 的 15 个阶段，涵盖隐私、反硬编码、10 套引擎、跨引擎流程，以及所有社区预设的校验和导出导入测试。
+日常可选素材准备、内容编导、配音、数字人、视频剪辑师、选题与复盘、独立审片、个人档案。每期选一个平台。用声和出镜需单独授权，学习默认关闭。示例只使用测试信号。
+
+[安装迁移指南](./docs/guides/skill-installation.md)说明如何保留旧项目。原有十个引擎仍可通过命令调用。脚本可生成本地文件。宿主自动发现和原生编辑器写入需另行验证。
+
+## 共建与许可
+
+欢迎[贡献风格包、改进引擎或运行测试](./CONTRIBUTING.md)。项目采用 [MIT 许可证](./LICENSE)。
 
 ## 致谢与参考出处
 
-本项目在架构设计、镜头动效语法与本地音视频工程上，受益于以下开源项目、开放规范与公开方法论：
+以下开源项目、开放规范与公开方法为工作流设计、镜头动效和本地音视频处理提供了参考。
 
-- [`video-shotcraft`](https://github.com/Vincentwei1021/video-shotcraft)（镜头配方卡库与动效画廊：[`library.html`](https://vincentwei1021.github.io/video-shotcraft/library.html)）
+- [`video-shotcraft`](https://github.com/Vincentwei1021/video-shotcraft)（镜头配方卡库与动效画廊 [`library.html`](https://vincentwei1021.github.io/video-shotcraft/library.html)）
 - [`HyperFrames`](https://github.com/heygen-com/hyperframes)
 - [`herk-edit-kit`](https://github.com/nateherkai/herk-edit-kit)
 - [`Remotion`](https://github.com/remotion-dev/remotion)
 - [`Agent Skills`](https://github.com/agentskills/agentskills)
-- [`AIHOT`](https://aihot.news)
+- [`AIHOT`](https://aihot.news/)
 - [`Qwen3-TTS`](https://github.com/QwenLM/Qwen3-TTS)
 - [`MuseTalk 1.5`](https://github.com/TMElyralab/MuseTalk)
 - [`InfiniteTalk`](https://github.com/MeiGen-AI/InfiniteTalk)
 - [`FunASR`](https://github.com/modelscope/FunASR)
 
-同时致谢广大开源创作者与知识讲解创作者在叙事结构、镜头节奏与画面编排上的启发。本仓库仅沉淀公开方法论，不包含任何个人隐私或受限数据。
-
-## 许可证
-
-[MIT License](./LICENSE)
+同时致谢广大开源创作者与知识讲解创作者在叙事结构、镜头节奏与画面编排上的启发。

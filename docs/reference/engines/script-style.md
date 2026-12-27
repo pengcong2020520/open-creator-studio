@@ -1,13 +1,10 @@
----
-name: creator-script-style
-description: 宿主 Agent 原生、0 外部 LLM API Key 强绑的口播稿风格对齐、去 AI 味硬门禁、导演指令剥离与 ≥90% 盲评放行 Skill。支持从 private/corpus/rag_chunks.jsonl（或优雅回退至 public/style_dna.json）检索风格锚点，产出带行号与 3 轮熔断机制的 repair_ticket.json。
----
-
 # `creator-script-style`（风格口播与去 AI 味引擎）
 
 本 Skill 采用 **宿主 Agent 原生起草润色 + 纯 Python 确定性硬门禁** 架构，通过 `engines/script_style/script.sh` 执行风格锚点检索、去 AI 味/合规检查、`【...】` 导演指令剥离与 `>=90%` 盲评门禁校验。
 
 本页的 `./engines/…` 命令从仓库根目录运行。安装后，在创作目录用 `"<技能安装目录>/ocs" script_style` 替换脚本路径，保留其余参数。先加 `--help` 验证入口。
+
+工作台使用 `lint --workbench`，将口语标记频率作为建议，仍检查标题、禁词和正文结构。
 
 ## 可用子命令速查
 

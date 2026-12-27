@@ -253,6 +253,7 @@ def lint_script(
     max_rounds: Optional[int] = None,
     title: Optional[str] = None,
     ruleset: Optional[str] = None,
+    workbench: bool = False,
 ) -> Dict[str, Any]:
     rules = load_profile_rules(profile_dir, ruleset=ruleset)
     eg_rules = rules.get("expression_guardrails") or {}
@@ -355,7 +356,7 @@ def lint_script(
     if char_count >= 400:
         if rules["particles"] and rules["min_particles_per_1k"] > 0 and particles_per_1k < rules["min_particles_per_1k"]:
             add(
-                "P1",
+                "advice" if workbench else "P1",
                 "sterile_no_particles",
                 1,
                 f"Particle density {particles_per_1k}/1k < {rules['min_particles_per_1k']}/1k",
@@ -363,7 +364,7 @@ def lint_script(
             )
         if quirk_vocab and rules["min_quirks_per_1k"] > 0 and quirks_per_1k < rules["min_quirks_per_1k"]:
             add(
-                "P1",
+                "advice" if workbench else "P1",
                 "sterile_no_quirks",
                 1,
                 f"Quirk/transition density {quirks_per_1k}/1k < {rules['min_quirks_per_1k']}/1k",
@@ -390,7 +391,7 @@ def lint_script(
         "p1_count": p1_count,
         "action_items": [
             {"line": f["line"], "code": f["code"], "severity": f["severity"], "fix_hint": f["fix_hint"]}
-            for f in findings
+            for f in findings if f["severity"] != "advice"
         ],
     }
 

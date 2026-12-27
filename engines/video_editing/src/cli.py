@@ -99,12 +99,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_sg.add_argument("--out", default=None, help="Optional JSON report path")
 
     p_rm = sub.add_parser("real-media-gate", help="Run Opt-In real-media authenticity, medium variety & P0 gap block gate")
+    p_rm.add_argument("--workbench", action="store_true", help="Check recording claims without style quotas")
     p_rm.add_argument("--profile", required=True, help="Creator profile directory")
     p_rm.add_argument("--shotlist", required=True, help="Input shotlist.json path")
     p_rm.add_argument("--asset-manifest", default=None, help="Optional asset_manifest.json resolving P0 gaps")
     p_rm.add_argument("--out", default=None, help="Optional JSON report path")
 
     p_mp = sub.add_parser("master-plan", help="Plan profile-selected ffmpeg masters and a paginated QA pack")
+    p_mp.add_argument("--workbench", action="store_true", help="Plan one mix for one platform")
     p_mp.add_argument("--profile", required=True, help="Creator profile directory")
     p_mp.add_argument("--base-video", required=True)
     p_mp.add_argument("--voice-wav", required=True)
@@ -235,7 +237,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             sl = json.loads(Path(args.shotlist).read_text(encoding="utf-8"))
             am = json.loads(Path(args.asset_manifest).read_text(encoding="utf-8")) if args.asset_manifest else None
             res = audit_real_media_and_variety_gate(
-                sl,
+                sl, workbench=args.workbench,
                 profile_dir=Path(args.profile),
                 asset_manifest=am,
             )
@@ -257,7 +259,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 Path(args.out_dir),
                 platform=args.platform,
                 target_lufs=args.lufs,
-                true_peak_dbtp=args.true_peak,
+                true_peak_dbtp=args.true_peak, workbench=args.workbench,
                 shotlist=sl,
                 asset_manifest=am,
             )

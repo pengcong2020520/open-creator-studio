@@ -63,7 +63,11 @@ def verify_master(plan: dict) -> dict:
     expected_video = media_duration(Path(plan["sources"]["base_video"]), "v:0")
     errors = []
     masters = {}
-    if not outputs.get("with_bgm"):
+    if "delivery_variant" in plan:
+        variant = plan["delivery_variant"]
+        if variant not in ("with_bgm", "no_bgm") or set(outputs) & {"with_bgm", "no_bgm"} != {variant}:
+            raise ValueError("Expected exactly the selected mix")
+    elif not outputs.get("with_bgm"):
         errors.append("E_MISSING_BGM_MASTER")
     for variant in ("with_bgm", "no_bgm"):
         if variant not in outputs:
