@@ -52,19 +52,10 @@ def shell(kind, title, body, payload=None):
 
 
 def start_here():
-    # A standalone gallery can also be installed on a desk predating the welcome page.
-    try:
-        from ..welcome import STEPS, TASKS
-    except ModuleNotFoundError as exc:
-        if exc.name != "engines.workbench.welcome":
-            raise
-        STEPS = ("打开分库，搜想解决的问题或素材名称。", "点开画面看详情，把想比较的条目加入备选。",
-                 "从备选清单复制给助手，或保存清单让本地助手核对后导入收藏。")
-        TASKS = ()
+    from ..welcome import ARCHIVE, REQUEST, STEPS
     steps = "".join(f"<li>{html.escape(step)}</li>" for step in STEPS)
-    tasks = "".join(f"<dt>{html.escape(name)}</dt><dd>{html.escape(example)}</dd>" for name, example in TASKS)
     return (f'<details><summary>怎么开始</summary><ol>{steps}</ol>'
-            + (f"<dl>{tasks}</dl>" if tasks else "") + "</details>")
+            f'<p>{html.escape(REQUEST)}</p><p>{html.escape(ARCHIVE)}</p></details>')
 
 
 def home(index, *, note=""):

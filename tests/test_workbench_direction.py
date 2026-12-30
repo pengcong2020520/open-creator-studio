@@ -275,7 +275,7 @@ class AuthorDecisions(Episode):
                 subprocess.run([target / "ocs", entry, "--help"], env=self.env, cwd=self.root,
                                check=True, capture_output=True)
             for entry in ("creator-video-director", "creator-materials", "creator-insights"):
-                self.assertIn("workbench", (target / entry / "SKILL.md").read_text())
+                self.assertFalse((target / entry).exists())
                 subprocess.run([target / "ocs", entry, "--help"], env=self.env, cwd=self.root,
                                check=True, capture_output=True)
             result = self.cli("compose", "--check", payload=board(line(A)), launcher=target / "ocs")

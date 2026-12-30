@@ -67,8 +67,9 @@ class ProjectTests(WorkbenchCase):
     def test_navigation_one_platform_and_crlf_round_trip(self):
         first = self.start()
         nav = (self.home / "导航.md").read_text()
-        for role in ("素材准备", "内容编导", "配音", "数字人", "视频剪辑", "选题与复盘", "独立审片", "个人档案"):
-            self.assertIn(role, nav)
+        for phrase in ("无需建期", "ocs peek", "ocs render", "ocs workbench"):
+            self.assertIn(phrase, nav)
+        self.assertNotIn("先问我标题", nav)
         self.assertTrue((self.home / "项目/素材说明.md").is_file())
         for category in storage.MEDIA.values():
             self.assertTrue((self.folder / "素材" / category).is_dir())

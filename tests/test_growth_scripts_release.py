@@ -449,7 +449,7 @@ class ReleaseChecks(Workspace):
             launcher = host / "ocs"
             self.assertTrue(os.access(launcher, os.X_OK))
             daily = subprocess.check_output([str(launcher), "--list"], cwd=project, text=True).splitlines()
-            self.assertEqual(len(daily), 8)
+            self.assertEqual(daily, ["creator-video-editing"])
             engines = subprocess.check_output([str(launcher), "--engines"], cwd=project, text=True).splitlines()[1:]
             self.assertEqual(set(engines), {p.name for p in (ROOT / "engines").iterdir() if list(p.glob("*.sh"))})
             self.assertTrue({"clone_mentor", "script_style", "growth_retro", "topic_scout"} <= set(engines))

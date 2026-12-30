@@ -21,7 +21,9 @@ PRESETS = {
     "agents": ".agents/skills",
 }
 CONFIG = ".ocs-source.json"
-RETIRED = {"creator-clone-mentor", "creator-script-style", "creator-topic-scout", "creator-growth-retro"}
+RETIRED = {"creator-clone-mentor", "creator-script-style", "creator-topic-scout", "creator-growth-retro",
+           "creator-materials", "creator-video-director", "creator-voice-tts", "creator-digital-human",
+           "creator-insights", "creator-qa-reviewer", "creator-profile-coach"}
 
 
 def display_path(path: Path) -> str:
@@ -168,7 +170,7 @@ def install(target: Path, skills: list[Path], managed: dict | None,
                          ", ".join(p.name for p in conflicts))
     command = display_path(target / "ocs")
     print(f"[launcher] {command} --list")
-    print(f"[verify] {command} workbench --help")
+    print(f"[verify] {command} peek --help")
     print("Keep the checkout for the engines. Check Skill discovery separately in your host.")
     if dry or not changes:
         if conflicts:
@@ -235,18 +237,25 @@ def identical_copy(src: Path, dst: Path) -> bool:
 
 
 def upgrade(target, skills, managed, copy, dry):
-    """Switch a known ten-Skill installation as a unit. Never follow retired symlinks."""
+    """Retire only unchanged entries from a recorded installation, including dangling links."""
     if managed is None or not RETIRED.intersection(managed):
         raise ValueError("A matching previous installation record is required")
     own = set(managed) | {CONFIG}
     for name in {p.name for p in skills} | RETIRED | {"ocs"}:
         if os.path.lexists(target / name) and name not in own:
             raise ValueError(f"Unmanaged entry preserved: {name}")
-    move = [target / name for name in sorted(own) if os.path.lexists(target / name)]
-    for entry in move:
-        if entry.name != CONFIG:
-            changed = fingerprint(entry, managed[entry.name]) != managed[entry.name]
-            print("[back up edited]" if changed else "[back up]", entry.name)
+    move = []
+    for name in sorted(own):
+        entry = target / name
+        if not os.path.lexists(entry):
+            continue
+        if name != CONFIG and fingerprint(entry, managed[name]) != managed[name]:
+            if name not in RETIRED:
+                raise ValueError(f"Modified entry preserved: {name}")
+            print("[preserved]", name, "(modified or replaced)")
+            continue
+        print("[back up]", name)
+        move.append(entry)
     if dry:
         for src in skills:
             print("[dry-run] install", src.name)
@@ -258,8 +267,13 @@ def upgrade(target, skills, managed, copy, dry):
         if inventory(target, own) != managed:
             raise ValueError("Installation record changed")
         for entry in move:
-            entry.rename(backup / entry.name)
+            previous = backup / entry.name
+            entry.rename(previous)
             saved.append(entry)
+            if entry.name != CONFIG and fingerprint(previous, managed[entry.name]) != managed[entry.name]:
+                raise ValueError(f"Entry changed during upgrade: {entry.name}")
+        if inventory(target, own, record=backup / CONFIG) != managed:
+            raise ValueError("Installation record changed during upgrade")
         manifest = {p.name: [p.lstat().st_ino, p.lstat().st_mtime_ns] for p in backup.iterdir()}
         (backup / "inventory.json").write_text(json.dumps(manifest))
         install(target, skills, None, copy, False, False)
@@ -288,7 +302,10 @@ def restore(target, backup, managed, names, dry):
         raise ValueError("Incomplete or changed backup")
     if not {p.name for p in paths} <= set(old) | {CONFIG}:
         raise ValueError("Unexpected backup contents")
-    for name in names:
+    for path in paths:
+        if path.name != CONFIG and fingerprint(path, old[path.name]) != old[path.name]:
+            raise ValueError(f"Backup entry changed: {path.name}")
+    for name in set(managed) | {p.name for p in paths if p.name != CONFIG}:
         entry = target / name
         if name in managed:
             if not os.path.lexists(entry) or fingerprint(entry, managed[name]) != managed[name]:
@@ -331,7 +348,7 @@ def restore(target, backup, managed, names, dry):
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="scripts/install_skills.sh", allow_abbrev=False,
-        description="Install bundled creator Skills and the ocs launcher. Keep this checkout.",
+        description="Install the optional editing Skill and ocs launcher. Keep this checkout.",
         epilog="Targets: " + ", ".join(f"{name} → ~/{path}" for name, path in PRESETS.items()))
     parser.add_argument("--agent", choices=PRESETS, help="select a host directory")
     parser.add_argument("--target", help="explicit skills directory, overrides --agent")
@@ -341,16 +358,16 @@ def main() -> None:
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--list", action="store_true", help="list the local workbench and bundled Skills")
     action.add_argument("--uninstall", action="store_true", help="remove only unchanged entries from this checkout")
-    action.add_argument("--upgrade", action="store_true", help="migrate a recorded legacy installation to eight Skills")
+    action.add_argument("--upgrade", action="store_true", help="migrate a recorded installation to one Skill")
     action.add_argument("--restore", type=Path, help="undo --upgrade with the returned backup directory")
     args = parser.parse_args()
     source = ROOT / "skills"
-    skills = sorted(p for p in source.glob("creator-*") if p.is_dir())
-    if not skills or any(p.is_symlink() or not (p / "SKILL.md").is_file() for p in skills):
+    skills = [source / "creator-video-editing"]
+    if any(p.is_symlink() or (p / "SKILL.md").is_symlink() or not (p / "SKILL.md").is_file() for p in skills):
         raise ValueError("Missing or invalid skill sources")
     if args.list:
-        print("Local CLI (no host required): ./scripts/ocs workbench --help")
-        print("First project: docs/guides/workbench.md")
+        print("Direct edit (no project): ./scripts/ocs peek --help | ./scripts/ocs render --help")
+        print("Existing projects: ./scripts/ocs workbench --help (docs/guides/workbench.md)")
         print("Host setup and manual directory: docs/guides/skill-installation.md")
         print("Bundled open-creator-studio skills:")
         for skill in skills:
@@ -390,7 +407,8 @@ def main() -> None:
             fcntl.flock(fd, fcntl.LOCK_EX)
         names = {p.name for p in skills} | RETIRED | {"ocs"}
         managed = inventory(target, names)
-        legacy = any(os.path.lexists(target / name) for name in RETIRED) or RETIRED.intersection(managed or {})
+        legacy = RETIRED.intersection(managed or {}) or (
+            managed is None and any(os.path.lexists(target / name) for name in RETIRED))
         if args.uninstall:
             uninstall(target, managed, args.dry_run)
         elif args.restore:

@@ -18,13 +18,13 @@ class Catalog(WorkbenchCase):
         super().setUp()
         self.lab = Lab(self.root)
 
-    def test_each_role_routes_and_7_kinds_have_accessible_indexes(self):
+    def test_optional_editing_route_and_7_kinds_have_accessible_indexes(self):
         p = self.lab
         skills = {path.parent.name for path in (ROOT / "skills").rglob("SKILL.md")}
-        intents = ("brief", "compose", "dub", "portrait", "preview", "topic", "review", "profile")
-        self.assertEqual(skills, {route(k, False, False)["skill"] for k in intents})
-        self.assertEqual(len(skills), 8)
-        self.assertEqual(route("retro", False, False)["skill"], route("topic", False, False)["skill"])
+        self.assertEqual(skills, {"creator-video-editing"})
+        self.assertEqual(route("preview", False, False)["skill"], "creator-video-editing")
+        for intent in ("brief", "compose", "dub", "portrait", "topic", "review", "profile", "retro"):
+            self.assertIsNone(route(intent, False, False)["skill"])
         self.assertEqual(len(library.KINDS), 7)
         for path in p.root.rglob("*.md"):
             for link in re.findall(r"\]\(([^)]+)\)", path.read_text()):

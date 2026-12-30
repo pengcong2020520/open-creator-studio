@@ -5,17 +5,20 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
 OCS = ROOT / "scripts/ocs"
 INSTALL = ROOT / "scripts/install_skills.sh"
 SKILLS = sorted(p.parent.name for p in (ROOT / "skills").glob("creator-*/SKILL.md"))
-ENTRIES = ["creator-" + key for key in (
+ENTRIES = ["creator-video-editing"]
+PREVIOUS = ["creator-" + key for key in (
     "digital-human", "insights", "materials", "profile-coach", "qa-reviewer",
     "video-director", "video-editing", "voice-tts",
 )]
@@ -46,10 +49,12 @@ class FirstRunTests(unittest.TestCase):
             self.assertIn("usage", self.cli(OCS, name, "--help").lower())
             body = (ROOT / "skills" / name / "SKILL.md").read_text()
             self.assertIn(f"name: {name}\n", body)
-            self.assertLess(len(body.splitlines()), 25)
+            self.assertLessEqual(len(body.splitlines()), 18)
         help_text = self.cli(OCS, "--help")
         listing = self.cli(INSTALL, "--list")
         for output in (help_text, listing):
+            self.assertIn("peek --help", output)
+            self.assertIn("render --help", output)
             self.assertIn("workbench --help", output)
             self.assertIn("docs/guides/workbench.md", output)
             self.assertIn("docs/guides/skill-installation.md", output)
@@ -63,35 +68,48 @@ class FirstRunTests(unittest.TestCase):
             self.assertLessEqual(len(doc.splitlines()), 120)
             self.assertIn("docs/guides/workbench.md", doc)
             self.assertIn("docs/guides/skill-installation.md", doc)
-            self.assertIn("./scripts/ocs workbench init", doc)
-            self.assertIn("./scripts/ocs workbench create", doc)
+            self.assertIn("./scripts/ocs peek", doc)
+            self.assertIn("./scripts/ocs render", doc)
+            self.assertNotIn("workbench create", doc)
         self.assertEqual(json.loads(self.cli(OCS, "workbench", "route", "discuss"))["writes"], [])
         self.assertEqual(list(self.home.iterdir()), [])
 
-    def test_readme_path_to_navigation_and_edit_preserving_removal(self):
-        preset = ROOT / "community-profiles/blank-neutral/public/channel_dna.json"
-        targets = {p["platform"] for p in json.loads(preset.read_text())["platforms"]}
+    def test_readme_cuts_without_a_project(self):
         examples = []
         for page in ("README.md", "README_EN.md"):
             doc = (ROOT / page).read_text(encoding="utf-8")
             examples.append(re.search(r"```bash\n(.+?)\n```", doc, re.S).group(1))
         self.assertEqual(examples[0], examples[1])
-        # Accept the documented local-only sequence before executing the example.
-        self.assertRegex(examples[0], r'^\./scripts/ocs --list\nroot="\$HOME/创作工作台"\n'
-                                      r'\./scripts/ocs workbench init --root "\$root" &&\n'
-                                      r' +\./scripts/ocs workbench create --root "\$root" '
-                                      r'--series \w+ --title \w+ --platform [a-z0-9_-]+$')
-        self.assertIn(examples[0].split()[-1], targets)
-        result = subprocess.run(["/bin/bash", "-e", "-c", examples[0]], cwd=ROOT, env=self.env,
-                                text=True, capture_output=True, timeout=30, check=True)
-        self.assertNotIn(str(ROOT), result.stdout)
-        self.assertNotIn(str(self.home), result.stdout)
-        lines = result.stdout.splitlines()
-        self.assertEqual(lines[:-2], ENTRIES)
-        init, project = map(json.loads, lines[-2:])
+        lines = examples[0].replace("\\\n  ", " ").splitlines()
+        self.assertEqual(lines[:2], ["./scripts/ocs --list", 'sample="$(mktemp -d)"'])
+        self.assertEqual(len(lines), 5)
+        self.assertTrue(lines[2].startswith("ffmpeg -nostdin -v error -f lavfi -i testsrc2="))
+        self.assertTrue(lines[3].startswith("./scripts/ocs peek --source"))
+        self.assertTrue(lines[4].startswith("./scripts/ocs render --source"))
+        # Run the documented arguments without evaluating arbitrary Markdown as shell code.
+        sample = self.root / "sample"
+        sample.mkdir()
+        outputs = []
+        for line in [lines[0], *lines[2:]]:
+            command = [arg.replace("$sample/", str(sample) + "/") for arg in shlex.split(line)]
+            outputs.append(subprocess.run(command, cwd=ROOT, env=self.env, capture_output=True,
+                                          text=True, check=True, timeout=45).stdout)
+        skill, _, peek, cut = outputs
+        self.assertEqual(skill.splitlines(), ENTRIES)
+        for row, duration in ((peek, 5500), (cut, 14000)):
+            data = json.loads(row)
+            self.assertEqual(data["video_ms"], duration)
+            self.assertTrue(Path(data["output"]).is_file())
+        self.assertFalse(list(self.root.rglob("本期.md")))
+        self.assertFalse(list(self.root.rglob(".工作台.json")))
+
+    def test_optional_project_navigation_and_edit_preserving_removal(self):
         home = self.home / "创作工作台"
+        init = json.loads(self.cli(OCS, "workbench", "init", "--root", home))
+        project = json.loads(self.cli(OCS, "workbench", "create", "--root", home,
+                                      "--title", "练习", "--platform", "youtube"))
         nav = (home / init["navigation"]).read_text()
-        self.assertEqual(len(re.findall(r"^\| [^|-].+? \|", nav, re.M)), 9)  # header + eight roles
+        self.assertIn("无需建期", nav)
         for href in re.findall(r"\]\(([^)]+)\)", nav):
             self.assertTrue((home / href).exists(), href)
         record = home / project["directory"] / "本期.md"
@@ -129,12 +147,12 @@ class FirstRunTests(unittest.TestCase):
                 self.assertEqual(self.cli("/bin/sh", "-c", f"printf %s {printed}"), str(target))
                 self.assertFalse(target.exists())
                 output = self.cli(*args)
-                self.assertIn("workbench --help", output)
+                self.assertIn("peek --help", output)
                 self.assertNotIn(str(self.home), output)
                 self.assertNotIn(str(ROOT), output)
                 verify = next(s.removeprefix("[verify] ") for s in output.splitlines() if s.startswith("[verify] "))
-                self.assertEqual(verify, f'{printed}/ocs workbench --help')
-                self.assertIn("init", self.cli("/bin/sh", "-c", verify))
+                self.assertEqual(verify, f'{printed}/ocs peek --help')
+                self.assertIn("--source", self.cli("/bin/sh", "-c", verify))
                 self.assertEqual(sorted(p.name for p in target.iterdir()), [".ocs-source.json", *SKILLS, "ocs"])
                 for name in SKILLS:
                     self.assertEqual((target / name).readlink(), ROOT / "skills" / name)
@@ -183,7 +201,7 @@ class FirstRunTests(unittest.TestCase):
         custom.parent.mkdir(parents=True)
         custom.write_text("old instructions")
         self.cli(INSTALL, "--target", target, "--copy", "--replace")
-        self.assertEqual(len(list(target.rglob("SKILL.md"))), 8)
+        self.assertEqual(len(list(target.rglob("SKILL.md"))), 1)
         backup, = self.home.glob(".ocs-backup-*")
         self.assertEqual((backup / SKILLS[0] / "SKILL.md").read_text(), "old instructions")
 
@@ -193,7 +211,7 @@ class FirstRunTests(unittest.TestCase):
         nested.parent.mkdir(parents=True)
         nested.write_text("unmanaged instructions")
         self.cli(INSTALL, "--target", target, "--copy", "--replace")
-        self.assertEqual(len(list(target.rglob("SKILL.md"))), 8)
+        self.assertEqual(len(list(target.rglob("SKILL.md"))), 1)
         backup, = self.home.glob(".ocs-backup-*")
         self.assertEqual((backup / nested.relative_to(target)).read_text(), "unmanaged instructions")
         # A second host may follow directory links even inside a dot-directory.
@@ -202,7 +220,7 @@ class FirstRunTests(unittest.TestCase):
         pointer = host / SKILLS[0]
         pointer.symlink_to(backup / SKILLS[0] / "previous")
         self.cli(INSTALL, "--target", host, "--copy", "--replace")
-        self.assertEqual(sum("SKILL.md" in files for _, _, files in os.walk(host, followlinks=True)), 8)
+        self.assertEqual(sum("SKILL.md" in files for _, _, files in os.walk(host, followlinks=True)), 1)
         saved, = host.parent.glob(".ocs-backup-*")
         self.assertEqual((saved / pointer.name).readlink(), backup / SKILLS[0] / "previous")
 
@@ -220,7 +238,7 @@ class FirstRunTests(unittest.TestCase):
         self.assertEqual(set(target.iterdir()), {prior, launcher})
         self.cli(*args, "--replace")
         backup, = self.home.glob(".ocs-backup-*")
-        self.assertEqual(sum("SKILL.md" in files for _, _, files in os.walk(target, followlinks=True)), 8)
+        self.assertEqual(sum("SKILL.md" in files for _, _, files in os.walk(target, followlinks=True)), 1)
         self.cli(*args, "--uninstall")
         self.assertEqual(list(target.iterdir()), [])
         self.assertTrue((backup / prior.name).is_symlink())
@@ -240,7 +258,7 @@ class FirstRunTests(unittest.TestCase):
         preview = self.cli(*args, "--uninstall", "--dry-run")
         self.assertIn(f"[preserved] {SKILLS[0]}", preview)
         self.assertIn("[preserved] ocs", preview)
-        self.assertTrue((target / SKILLS[1]).is_dir())
+        self.assertTrue((target / SKILLS[0]).is_dir())
         self.cli(*args, "--uninstall")
         self.assertEqual(set(target.iterdir()), {custom.parent, other, target / "ocs"})
         self.assertEqual(custom.read_text(), "original")
@@ -271,26 +289,28 @@ class FirstRunTests(unittest.TestCase):
         link = target / SKILLS[-1]
         link.unlink()
         link.symlink_to(self.home)
-        missing = target / SKILLS[0]
+        missing = target / "ocs"
         missing.unlink()
         self.cli(*args, ok=False)
-        self.assertFalse(missing.is_symlink())  # Preflight prevented a partial reinstall.
+        self.assertFalse(missing.exists())  # Preflight prevented a partial reinstall.
         record = target / ".ocs-source.json"
         original = record.read_bytes()
         for invalid in (b'{"repository":"legacy"}', original + b" ", b"not JSON"):
             record.write_bytes(invalid)
             self.cli(*args, "--uninstall", ok=False)
-            self.assertTrue((target / "ocs").exists())
+            self.assertEqual(link.readlink(), self.home)
         record.write_bytes(original)
         self.cli(*args, "--uninstall")
         self.assertEqual(list(target.iterdir()), [link])
         self.assertEqual(link.readlink(), self.home)
 
-    def legacy(self, target, *, link=False):
+    def legacy(self, target, *, link=False, eight=False):
         from scripts import install_skills as installer
         old = {"creator-" + key for key in ("clone-mentor", "growth-retro", "script-style", "topic-scout")}
-        old.update(set(SKILLS) - {"creator-materials", "creator-insights"})
-        target.mkdir()
+        old.update(set(PREVIOUS) - {"creator-materials", "creator-insights"})
+        if eight:
+            old = set(PREVIOUS)
+        target.mkdir(parents=True)
         for key in old:
             if link:
                 # Links to now-retired checkout directories can legitimately dangle.
@@ -307,11 +327,42 @@ class FirstRunTests(unittest.TestCase):
         config.write_bytes(installer.receipt(target, config, managed))
         return old
 
+    def test_eight_to_one_in_all_three_host_sandboxes(self):
+        for agent, relative in (("antigravity", ".gemini/config/skills"), ("codex", ".agents/skills"),
+                                ("claude", ".claude/skills")):
+            with self.subTest(agent=agent):
+                target = self.home / relative
+                self.legacy(target, link=agent != "claude", eight=True)
+                before = {p.name: p.lstat().st_ino for p in target.iterdir()}
+                cmd = (INSTALL, "--agent", agent)
+                self.cli(*cmd, "--upgrade", "--dry-run")
+                self.assertEqual(before, {p.name: p.lstat().st_ino for p in target.iterdir()})
+                self.cli(*cmd, "--upgrade")
+                self.assertEqual(sorted(p.name for p in target.iterdir()), [".ocs-source.json", *ENTRIES, "ocs"])
+                self.assertEqual(self.cli(target / "ocs", "--list").splitlines(), ENTRIES)
+                self.assertIn("--segment", self.cli(target / "ocs", "render", "--help"))
+                backup, = target.parent.glob(".ocs-rollback-*")
+                self.assertEqual({p.name for p in backup.glob("creator-*")}, set(PREVIOUS))
+                self.cli(*cmd, "--restore", backup)
+                self.assertEqual(before, {p.name: p.lstat().st_ino for p in target.iterdir()})
+
+    def test_failed_upgrade_restores_the_old_receipt_and_every_entry(self):
+        from scripts import install_skills as installer
+        target = self.home / "skills"
+        names = self.legacy(target, eight=True)
+        before = {p.name: p.lstat().st_ino for p in target.iterdir()}
+        managed = installer.inventory(target, names | {"ocs"})
+        with mock.patch.object(installer, "install", side_effect=OSError("interrupted")), self.assertRaises(OSError):
+            installer.upgrade(target, [ROOT / "skills" / ENTRIES[0]], managed, True, False)
+        self.assertEqual(before, {p.name: p.lstat().st_ino for p in target.iterdir()})
+        self.assertEqual(installer.inventory(target, names | {"ocs"}), managed)
+        self.assertFalse(list(self.home.glob(".ocs-rollback-*")))
+
     def test_upgrade_preview_preserves_manual_edits_and_restore_is_exact(self):
         for mode in ([], ["--copy"]):
             target = self.home / ("copied" if mode else "linked")
-            old = self.legacy(target, link=not mode)
-            changed = target / "creator-clone-mentor"
+            old = self.legacy(target, link=not mode, eight=True)
+            changed = target / "creator-voice-tts"
             if mode:
                 (changed / "SKILL.md").write_text("edited")
             else:
@@ -320,13 +371,13 @@ class FirstRunTests(unittest.TestCase):
             before = {p.name: p.lstat().st_ino for p in target.iterdir()}
             cmd = (INSTALL, "--target", target, *mode)
             self.cli(*cmd, ok=False)
-            self.assertIn("[back up edited] creator-clone-mentor", self.cli(*cmd, "--upgrade", "--dry-run"))
+            self.assertIn("[preserved] creator-voice-tts", self.cli(*cmd, "--upgrade", "--dry-run"))
             self.assertEqual(before, {p.name: p.lstat().st_ino for p in target.iterdir()})
             self.cli(*cmd, "--upgrade")
             backup, = self.home.glob(".ocs-rollback-*")
-            self.assertTrue((backup / "creator-clone-mentor").is_symlink() or
-                            (backup / "creator-clone-mentor/SKILL.md").read_text() == "edited")
-            self.assertEqual({p.name for p in target.glob("creator-*")}, set(SKILLS))
+            self.assertEqual(before[changed.name], changed.lstat().st_ino)
+            self.assertFalse(os.path.lexists(backup / changed.name))
+            self.assertEqual({p.name for p in target.glob("creator-*")}, set(SKILLS) | {changed.name})
             self.assertEqual(self.cli(target / "ocs", "--list").splitlines(), SKILLS)
             self.assertNotIn("[installed]", self.cli(*cmd, "--upgrade"))
             self.cli(*cmd, "--restore", backup, "--dry-run")
@@ -348,6 +399,7 @@ class FirstRunTests(unittest.TestCase):
         different.rmdir()
         self.cli(*cmd, "--upgrade")
         backup, = self.home.glob(".ocs-rollback-*")
+        different = target / SKILLS[0]
         (different / "SKILL.md").write_text("manual change")
         self.cli(*cmd, "--restore", backup, ok=False)
         self.assertEqual((different / "SKILL.md").read_text(), "manual change")

@@ -1,25 +1,9 @@
-# 按任务找入口与安装 Skill · Skill directory and installation
+# 安装可选的剪辑 Skill · Optional editing Skill
 
-[建第一期](../../README.md) · [First episode](../../README_EN.md) · [工作台操作](workbench.md) · [引擎命令与档案](../usage.md)
+[中文首页](../../README.md) · [English home](../../README_EN.md) · [直剪命令](direct-editing.md) · [旧项目](workbench.md)
 
-## 先选要做的事 · Pick a task
-
-从仓库根目录运行 `./scripts/ocs --list`，用 `./scripts/ocs workbench --help` 查看项目命令。没有宿主也可以直接阅读下表的说明。
-From the checkout, run `./scripts/ocs --list`. Open the linked instructions directly if your host cannot find a Skill.
-
-| 任务 · Task | 入口与停止位置 · Skill and scope |
-| --- | --- |
-| 素材准备 · Materials | [creator-materials](../../skills/creator-materials/SKILL.md) 确认检查范围，登记来源，用 `brief` 交接可用时段 |
-| 内容编导 · Direction | [creator-video-director](../../skills/creator-video-director/SKILL.md) [编排、试写与分句确认](direction.md)，按需做口播检查 |
-| 配音 · Voice | [creator-voice-tts](../../skills/creator-voice-tts/SKILL.md) [选一句试听](workbench-voice.md)，咨询读音可跳过合成 |
-| 数字人 · Avatar | [creator-digital-human](../../skills/creator-digital-human/SKILL.md) 仅适配指定句的已许可片段 |
-| 视频剪辑师 · Editing | [creator-video-editing](../../skills/creator-video-editing/SKILL.md) [原声直剪](workbench.md)、[局部返修](../reference/workbench-repairs.md)与单平台待审件 |
-| 选题与复盘 · Topics and retrospective | [creator-insights](../../skills/creator-insights/SKILL.md) [提出切口或分析已有数据](workbench-insights.md)，分别停止，不自动立项 |
-| 独立审片 · Review | [creator-qa-reviewer](../../skills/creator-qa-reviewer/SKILL.md) 核实看听覆盖，交还问题时点 |
-| 个人档案 · Profiles | [creator-profile-coach](../../skills/creator-profile-coach/SKILL.md) 处理[长期偏好与迁移](workbench-profile.md)，单期选择留在本期 |
-
-只讨论用 `./scripts/ocs workbench route discuss`，只问读音用 `route pronunciation`。均可不建项目。导航与安装器共用这八个入口。原写稿、选题、复盘和专用录制准备的[引擎命令](../usage.md)仍可独立调用。
-Use `./scripts/ocs --engines` for compatibility commands. The shared workbench CLI also runs without installing a Skill.
+从仓库根目录运行 `./scripts/ocs peek --help` 或 `./scripts/ocs render --help` 即可在同一会话直剪，无需建期。只希望给助手一份可跳过的短提示时，安装 [creator-video-editing](../../skills/creator-video-editing/SKILL.md)。`./scripts/ocs --list` 只列这一项。`--engines` 可查[兼容引擎](../usage.md)。
+Run the two commands directly from the checkout without a project. Installation adds one optional Skill. Check discovery in your own client separately from the command-line tests below.
 
 **已验证范围 · Tested scope**
 
@@ -55,12 +39,12 @@ Run from the checkout. This example uses Codex. Review `[target]` before running
 也可预览显式目录，例如 `./scripts/install_skills.sh --agent antigravity --target "$HOME/创作项目/.agents/skills" --dry-run`。预设路径经过软链或目标目录本身是软链时，请核对并用 `--target` 指定实际目录。
 For a custom folder, use the same `--target` for installation and removal. If a preset passes through a symlink or the target is a link, check its destination and specify the real directory.
 
-1. 在另一个工作目录执行输出的 `[verify]` 命令，看到 `workbench` 的子命令即可确认启动器可用。相对输入路径从当前目录计算。`"<安装目录>/ocs" --help` 列出的文档路径从仓库根目录查找。
+1. 在另一个工作目录执行输出的 `[verify]` 命令，看到 `ocs peek` 的参数即可确认启动器可用。相对输入路径从当前目录计算。`"<安装目录>/ocs" --help` 列出的文档路径从仓库根目录查找。
    Run the printed `[verify]` command from your project. It checks the launcher. Relative paths start in the current directory.
 2. 另开本地会话，只检查技能列表。用 [Codex CLI 或 IDE](https://developers.openai.com/codex/skills/) 的 `/skills` 或 `$` 搜索 `creator-video-editing`。在 [Antigravity](https://antigravity.google/docs/skills/) 输入 `/creator-video-editing` 查看建议，CLI 可先运行 `/skills reload`。无需提交创作请求。
    Check the Skill picker separately in a new local session. Search for `creator-video-editing` without sending a prompt. Host discovery has not been tested here.
-3. 找不到时先核对版本、目录、重名和软链支持。可直接读上表，或换空目标加 `--copy` 重试。这里只验证了临时目录安装和命令调用，未实测宿主加载。
-   If missing, check the client version, path, duplicate names and symlink support. Use the table above or retry with `--copy` in an empty supported location.
+3. 找不到时先核对版本、目录、重名和软链支持。可直接读开头的 Skill 链接，或换空目标加 `--copy` 重试。这里只验证了临时目录安装和命令调用，未实测宿主加载。
+   If missing, check the client version, path, duplicate names and symlink support. Read the linked Skill directly or retry with `--copy` in an empty supported location.
 
 ## 重装与卸载 · Reinstall and remove
 
@@ -78,22 +62,21 @@ Reinstall with the same options. Review conflicts before using `--replace`. Back
 用原仓库和原目标卸载。脚本只撤销本次安装记录中仍匹配的挂载、复制件和启动文件，保留改动项、其他文件、备份和工作台。记录缺失、损坏或属于其他仓库时不会猜测归属。普通替换备份需要手动恢复。
 Use the same checkout and target. Removal skips changed files and requires a matching installation record. Other Skills, backups and workbench projects stay in place. Review legacy installations and restore backups manually.
 
-## 从十项安装迁入 · Upgrade a recorded legacy installation
+## 旧版八项或十项安装迁移 · Upgrade or restore
 
-先用 `./scripts/ocs --version` 核对源码版本，安装后也可用安装目录的 `ocs --version` 复查。工作台 2.0 的八个日常入口仍可调用[十个兼容引擎](../usage.md)。已有项目无需安装或改名，见[继续制作或恢复](workbench.md#继续制作或恢复)。
+迁移只适用于原仓库路径、原目标和完整可核验的安装记录。旧项目不需要改名或重新创建。只剩源码位置、目录已换检出或记录损坏时，保留原安装并用隔离目录试用。请勿用 `--replace` 绕过归属检查。
+Use the original checkout path and target. A location alone cannot establish ownership. Keep the old install if the receipt cannot be verified.
 
-最早的安装只记录源码位置，不能证明各项归属。保留旧仓库和旧安装，先在隔离目录试用新版本。需要切换时，先把旧入口完整备份到宿主发现范围外，再安装新版本。无法核对的入口不会自动迁移。较新格式的记录请用相应版本打开。
-
-Older installations may record only a source location. Keep the original checkout and installation. Try 2.0 in a separate directory first. Move the original entries outside the host's discovery paths before switching. The installer cannot infer ownership from a location alone.
-
-仅适用于同一仓库路径、同一目标、记录可核实的旧版。保留可还原的旧仓库版本，先停止宿主加载，核对预览。示例沿用复制模式，链接模式省去 `--copy`。
+先暂停宿主加载，保留旧源码版本。下面以软链为例，复制模式加 `--copy`。先看 `--dry-run` 输出。
+Pause host discovery and keep the previous source version available. For copies add `--copy`.
 
 ```bash
-./scripts/install_skills.sh --agent codex --copy --upgrade --dry-run
-./scripts/install_skills.sh --agent codex --copy --upgrade
+./scripts/install_skills.sh --agent codex --upgrade --dry-run
+./scripts/install_skills.sh --agent codex --upgrade
 ```
 
-安装器将原入口、手改副本、启动器与原记录整组移至目标旁的 `.ocs-rollback-*`，再安装八项。重复运行不会多备份一套。遇到未登记的旧入口会停下，请先核对归属，避免宿主同时发现两版。
+核对 `[preserved]`。改过的旧角色留在原位，宿主可能仍能发现它们。未登记的冲突、手改的启动器或正在使用的剪辑 Skill 会阻止迁移。其余原安装项和记录移到目标旁的 `.ocs-rollback-*`，再安装一个 Skill。重复迁移不额外创建备份。
+Edited retired entries stay in place and may remain visible. The installer moves unchanged entries and the receipt outside the discovery directory, then installs one Skill. Conflicting unmanaged entries and edits to the launcher or active Skill stop migration.
 
-要退回，使用同一目标加输出的 `--restore` 参数，先带 `--dry-run` 核对，再去掉预览参数。新安装有手改时会停止。恢复返回原安装项及记录，旧软链和启动器还需对应的旧版仓库。普通卸载后不能直接执行此恢复操作。
-A recorded upgrade keeps the previous entries outside the discovery directory. Check the printed restore path before switching back. Restore the matching checkout for old links and launcher commands.
+保留输出的 `[restore]` 路径。回滚时在同一检出下运行 `./scripts/install_skills.sh --agent codex --restore "<备份目录>" --dry-run`，核对后去掉 `--dry-run`。新安装有手改、备份不完整或目标有冲突会停止。恢复后，旧软链需要原版本源码。请在卸载前完成回滚。
+Use the printed backup path with `--restore` on the same target before uninstalling. Preview first. Keep the old source version for restored links. A changed installation or conflicting destination blocks restoration.

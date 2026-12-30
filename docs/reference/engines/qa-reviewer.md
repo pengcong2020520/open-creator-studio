@@ -2,13 +2,13 @@
 
 `creator-qa-reviewer` 围绕每位创作者独有的 `creator-dna/v1` 档案贯穿 **选题 → 口播 → 导演 → 配音 → 数字人 → 剪辑总装** 全流程，确保每一期成品都保留作者鲜明个性（而不是退化成一套标准化模板只换背景色）。
 
-> 本 Skill 完全由宿主 Agent 原生驱动，零外部付费 API Key，引擎层采用纯 Python 标准库确定性门禁。
+> 本引擎完全由宿主 Agent 原生驱动，零外部付费 API Key，引擎层采用纯 Python 标准库确定性门禁。
 
 本页的 `./engines/…` 命令从仓库根目录运行。安装后，在创作目录用 `"<技能安装目录>/ocs" qa_reviewer` 替换脚本路径，保留其余参数。先加 `--help` 验证入口。
 
 使用 `audit-dna --workbench` 核对单平台直剪，保留必需的操作证据检查。实际视听意见由复核者通过 `ocs workbench review` 记录。
 
-按[复核指南](../../docs/guides/workbench.md)区分连续观看、实际听审和静帧观察。截图、抽帧拼图只填 `--frames-ms`，不能用首尾帧推算 `--watched`。即便已听完整音频，也须如实登记画面缺口。发现短断音、字幕遮挡或来源与操作不符时，记录成片时点和依据，可单侧退回。技术通过或模拟收据不能作为人工复核结论。
+按[复核指南](../../guides/workbench.md)区分连续观看、实际听审和静帧观察。截图、抽帧拼图只填 `--frames-ms`，不能用首尾帧推算 `--watched`。即便已听完整音频，也须如实登记画面缺口。发现短断音、字幕遮挡或来源与操作不符时，记录成片时点和依据，可单侧退回。技术通过或模拟收据不能作为人工复核结论。
 
 ## 什么时候调用
 - 在口播稿、音频、分镜/动效规划、数字人圆窗、封面与成片任一关键节点完成后，执行独立视角评审；
@@ -72,7 +72,7 @@
 （`--min-score` 与 `--max-rounds` 省略时自动读取创作者 DNA `qa_and_delivery_policy`，参考示例值 `90.0` / `3` 仅作缺省参考。）
 - 只要存在任何 `P0` 项（含评审 `p0_count > 0`、`p0_issues` 或 `--dna-audit` 产出的 `P0` 阻断项），无论评分多高均强制输出 `REJECT`（`p0_veto: true`）；
 - 只有无 P0、均分和每位评审达标、已提交审核通过且满足档案要求，才会返回 `PASS`。双评要求两个不同的 `reviewer`，四维实证要求完整的 `code_diff`、`gates_report`、`skill_tests` 和 `invocation_trace`。
-- 结构化 `invocation_trace` 核查 `required_stages`、`bypassed` 和 `profile_dna_loaded`。顶层或轨迹中的 `script_audit.cross_family_verified: false` 给出非 P0 警告。旧版非空文本轨迹继续可用。禁用双版后，额外的无配乐交付会产生 `E_UNWANTED_NOMUSIC_EXPORT`。详见[素材与评审契约](../../spec/creator-dna-v1/SPEC.md#素材与评审契约)。
+- 结构化 `invocation_trace` 核查 `required_stages`、`bypassed` 和 `profile_dna_loaded`。顶层或轨迹中的 `script_audit.cross_family_verified: false` 给出非 P0 警告。旧版非空文本轨迹继续可用。禁用双版后，额外的无配乐交付会产生 `E_UNWANTED_NOMUSIC_EXPORT`。详见[素材与评审契约](../../../spec/creator-dna-v1/SPEC.md#素材与评审契约)。
 - `total_p0 == 0` 且未达标且 `round < max_rounds` → 生成结构化 `repair_ticket` 定点返修单（`REPAIR_REQUIRED`）；
 - `total_p0 == 0` 且 `round >= max_rounds` 仍未通过 → 自动熔断并输出 `ESCALATE_TO_OWNER`，交创作者拍板。
 

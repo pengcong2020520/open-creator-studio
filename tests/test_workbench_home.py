@@ -41,11 +41,12 @@ class Home(WorkbenchCase):
         self.assertEqual(read(self.home / store.MANIFEST)["files"], {store.HOME: storage.digest(page)})
         self.assertNotIn(b"https:", page)
         self.assertIn(b"default-src 'none'", page)
-        for label, request in welcome.TASKS:
-            for phrase in (label, request):
-                self.assertIn(phrase, page.decode())
-                self.assertIn(phrase, (self.home / "导航.md").read_text())
-        self.assertEqual(len(welcome.TASKS), 8)
+        for phrase in (*welcome.STEPS, welcome.REQUEST, welcome.ARCHIVE):
+            self.assertIn(phrase, page.decode())
+            self.assertIn(phrase, (self.home / "导航.md").read_text())
+        self.assertNotIn("data-request", page.decode())
+        self.assertNotIn("建立新项目", page.decode())
+        self.assertEqual(page.count(b'id="copy"'), 1)
         self.assertFalse((self.home / "画廊").exists())
         self.assertFalse((self.home / "实验/开关").exists())
         before = stamp(self.home)
@@ -63,9 +64,9 @@ class Home(WorkbenchCase):
         formal = home.read_text()
         for target in destinations:
             self.assertIn(f'href="{target}"', formal)
-        for label, request in welcome.TASKS:
-            self.assertIn(f"<dt>{label}</dt><dd>{request}</dd>", formal)
-        self.assertEqual(formal.count("<dt>"), 8)
+        self.assertIn(welcome.REQUEST, formal)
+        self.assertIn(welcome.ARCHIVE, formal)
+        self.assertNotIn("<dt>", formal)
         self.assertTrue(all(step in formal for step in welcome.STEPS))
         self.assertNotIn("data-request", formal)
         self.assertEqual(build["generated"], 0)
@@ -151,6 +152,8 @@ class Home(WorkbenchCase):
                 self.assertTrue((file.parent / target).exists())
                 self.assertNotIn(".json", target)
             rendered = re.sub(r"\]\([^)]+\)", "]", text)
+            if file == self.home / "导航.md":
+                rendered = re.sub(r"\bocs (?:peek|render|workbench)\b", "", rendered)
             self.assertNotRegex(rendered, r"[A-Za-z/]|~~~|不应进入入口")
         self.assertIn("准备素材", project.path.read_text())
         self.assertIn("备注", project.path.read_text())
