@@ -1,6 +1,7 @@
 """Exercise both entry points and simulated host directories with an isolated HOME."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,28 @@ PREVIOUS = ["creator-" + key for key in (
     "digital-human", "insights", "materials", "profile-coach", "qa-reviewer",
     "video-director", "video-editing", "voice-tts",
 )]
+
+
+def previous_volume(record, offset=1):
+    """Simulate a v1 receipt written before the filesystem was remounted."""
+    data = json.loads(record.read_bytes())
+    del data["checksum"]
+    device = record.stat().st_dev + offset
+    data["directory"][0] = data["record"][0] = device
+
+    def update(entries):
+        for entry in entries.values():
+            entry["identity"][0] = device
+            if isinstance(entry["content"], dict):
+                update(entry["content"])
+
+    update(data["managed"])
+    return data
+
+
+def write_v1(record, data):
+    checksum = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+    record.write_text(json.dumps({**data, "checksum": checksum}, ensure_ascii=False, sort_keys=True) + "\n")
 
 
 class FirstRunTests(unittest.TestCase):
@@ -345,6 +368,128 @@ class FirstRunTests(unittest.TestCase):
                 self.assertEqual({p.name for p in backup.glob("creator-*")}, set(PREVIOUS))
                 self.cli(*cmd, "--restore", backup)
                 self.assertEqual(before, {p.name: p.lstat().st_ino for p in target.iterdir()})
+
+    def test_remounted_upgrade_and_restore_across_another_remount(self):
+        from scripts import install_skills as installer
+        for mode in ([], ["--copy"]):
+            with self.subTest(mode=mode):
+                target = self.home / ("copied" if mode else "linked")
+                self.legacy(target, link=not mode, eight=True)
+                record = target / installer.CONFIG
+                write_v1(record, previous_volume(record))
+                original = record.read_bytes()
+                before = {p.name: p.lstat().st_ino for p in target.iterdir()}
+                cmd = (INSTALL, "--target", target, *mode)
+                self.cli(*cmd, "--uninstall", "--dry-run", ok=False)
+                preview = self.cli(*cmd, "--upgrade", "--dry-run")
+                self.assertEqual(preview.count("[back up] creator-"), 8)
+                self.assertIn("[dry-run] install creator-video-editing", preview)
+                self.assertEqual(record.read_bytes(), original)
+                self.assertFalse(list(self.home.glob(".ocs-rollback-*")))
+                self.assertIn("[restore]", self.cli(*cmd, "--upgrade"))
+                backup, = self.home.glob(".ocs-rollback-*")
+                self.assertEqual((backup / record.name).read_bytes(), original)
+                self.assertEqual({p.name for p in backup.iterdir()}, set(before) | {"inventory.json"})
+                self.assertEqual(sorted(p.name for p in target.iterdir()), [record.name, *ENTRIES, "ocs"])
+                current = {name: installer.fingerprint(target / name) for name in [*ENTRIES, "ocs"]}
+                self.assertEqual(record.read_bytes(), installer.receipt(target, record, current))
+                # The current install and its backup can come from different boots.
+                write_v1(record, previous_volume(record, offset=2))
+                self.assertIn("[dry-run] restore", self.cli(*cmd, "--restore", backup, "--dry-run"))
+                self.cli(*cmd, "--restore", backup)
+                self.assertEqual(record.read_bytes(), original)
+                self.assertEqual(before, {p.name: p.lstat().st_ino for p in target.iterdir()})
+                self.assertFalse(backup.exists())
+
+    def test_remounted_upgrade_rejects_mixed_devices_and_changed_entries(self):
+        for case in ("directory", "record", "entry", "mixed-record", "mixed-entry", "mixed-child",
+                     "checkout", "checksum", "link", "link-digest", "mode", "mtime", "content"):
+            with self.subTest(case=case):
+                target = self.home / case / "skills"
+                self.legacy(target, link=case != "mixed-child", eight=True)
+                record = target / ".ocs-source.json"
+                data = previous_volume(record)
+                retired = data["managed"]["creator-voice-tts"]
+                if case in ("directory", "record"):
+                    data[case][1] += 1
+                elif case == "entry":
+                    retired["identity"][1] += 1
+                elif case == "mixed-record":
+                    data["record"][0] += 1
+                elif case == "mixed-entry":
+                    retired["identity"][0] = target.stat().st_dev
+                elif case == "mixed-child":
+                    retired["content"]["SKILL.md"]["identity"][0] += 1
+                elif case == "checkout":
+                    data["repository"] += "/other"
+                elif case == "link-digest":
+                    retired["content"] = data["managed"]["creator-materials"]["content"]
+                elif case == "mode":
+                    retired["identity"][2] ^= 1
+                elif case == "mtime":
+                    retired["identity"][3] += 1
+                write_v1(record, data)
+                if case == "checksum":
+                    record.write_bytes(record.read_bytes().replace(b'"checksum": "', b'"checksum": "0'))
+                elif case == "link":
+                    link = target / "creator-voice-tts"
+                    link.unlink()
+                    link.symlink_to(self.home)
+                elif case == "content":
+                    launcher = target / "ocs"
+                    info = launcher.stat()
+                    launcher.write_text("changed command")
+                    os.utime(launcher, ns=(info.st_atime_ns, info.st_mtime_ns))
+                before = {p.name: p.lstat().st_ino for p in target.iterdir()}
+                original = record.read_bytes()
+                cmd = (INSTALL, "--target", target, "--upgrade")
+                self.cli(*cmd, "--dry-run", ok=False)
+                self.cli(*cmd, ok=False)
+                self.assertEqual(record.read_bytes(), original)
+                self.assertEqual(before, {p.name: p.lstat().st_ino for p in target.iterdir()})
+                self.assertFalse(list(target.parent.glob(".ocs-rollback-*")))
+
+    def test_remounted_inventory_requires_one_live_device(self):
+        from scripts import install_skills as installer
+        target = self.home / "skills"
+        names = self.legacy(target, eight=True) | {"ocs"}
+        record = target / installer.CONFIG
+        write_v1(record, previous_volume(record))
+        lstat = Path.lstat
+
+        def mixed_device(path):
+            info = lstat(path)
+            if path == moved:
+                return mock.Mock(st_dev=info.st_dev + 1, st_ino=info.st_ino,
+                                 st_mode=info.st_mode, st_mtime_ns=info.st_mtime_ns)
+            return info
+
+        retired = target / "creator-voice-tts"
+        for moved in (record, retired, retired / "SKILL.md"):
+            with self.subTest(moved=moved), mock.patch.object(Path, "lstat", mixed_device):
+                self.assertIsNone(installer.inventory(target, names, migration=True))
+
+    def test_remounted_restore_rejects_edits_on_either_side(self):
+        target = self.home / "skills"
+        self.legacy(target, link=True, eight=True)
+        record = target / ".ocs-source.json"
+        write_v1(record, previous_volume(record))
+        cmd = (INSTALL, "--target", target)
+        self.cli(*cmd, "--upgrade")
+        backup, = self.home.glob(".ocs-rollback-*")
+        write_v1(record, previous_volume(record, offset=2))
+        for folder in (backup, target):
+            launcher = folder / "ocs"
+            original, info = launcher.read_bytes(), launcher.stat()
+            launcher.write_bytes(b"x" * len(original))
+            os.utime(launcher, ns=(info.st_atime_ns, info.st_mtime_ns))
+            self.cli(*cmd, "--restore", backup, "--dry-run", ok=False)
+            self.cli(*cmd, "--restore", backup, ok=False)
+            self.assertEqual(launcher.read_bytes(), b"x" * len(original))
+            self.assertTrue((backup / "inventory.json").is_file())
+            launcher.write_bytes(original)
+            os.utime(launcher, ns=(info.st_atime_ns, info.st_mtime_ns))
+        self.cli(*cmd, "--restore", backup, "--dry-run")
 
     def test_failed_upgrade_restores_the_old_receipt_and_every_entry(self):
         from scripts import install_skills as installer
