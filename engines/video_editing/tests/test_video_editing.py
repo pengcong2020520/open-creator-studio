@@ -44,7 +44,7 @@ class TestVideoEditing(unittest.TestCase):
             self.assertIn("Qwen3 TTS", ok["srt_text"])
             self.assertIn("creator DNA v1", ok["srt_text"])
 
-            # Strict mode rejects fillers and short orphan lines
+            # Short pauses are advisory, even with a profile.
             strict_bad = subtitle_lint_and_emit(
                 [
                     {"start_s": 0.0, "end_s": 1.0, "text": "好"},
@@ -58,7 +58,7 @@ class TestVideoEditing(unittest.TestCase):
             )
             self.assertFalse(strict_bad["ok"])
             codes = {i["code"] for i in strict_bad["qa"]["issues"]}
-            for exp in ("E_DOUBLE_BOTTOM_CAPTION", "E_SINGLE_CHAR_ORPHAN", "E_LINE_TOO_SHORT", "E_FILLER_RESIDUE", "E_LINE_TOO_LONG"):
+            for exp in ("E_DOUBLE_BOTTOM_CAPTION", "W_SINGLE_CHAR_PAUSE", "E_LINE_TOO_SHORT", "E_FILLER_RESIDUE", "E_LINE_TOO_LONG"):
                 self.assertIn(exp, codes)
 
             # auto_clean strips filler into warning and passes when length is within bounds

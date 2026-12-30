@@ -1,16 +1,16 @@
 # `creator-video-editing`（视频剪辑总装与交付门禁引擎）
 
-本 Skill 读取 `creator-dna/v1` 中的 `public/brand_visual.json`、`public/edit_grammar.json` 与 `public/channel_dna.json`，通过 `engines/video_editing/edit.sh` 提供全套确定性剪辑前检、总装指令与交付清单生成能力（纯 Python 标准库，0 外部付费 API）。
+本引擎读取 `creator-dna/v1` 中的 `public/brand_visual.json`、`public/edit_grammar.json` 与 `public/channel_dna.json`，通过 `engines/video_editing/edit.sh` 提供全套确定性剪辑前检、总装指令与交付清单生成能力（纯 Python 标准库，0 外部付费 API）。
 
 本页的 `./engines/…` 命令从仓库根目录运行。安装后，在创作目录用 `"<技能安装目录>/ocs" video_editing` 替换脚本路径，保留其余参数。先加 `--help` 验证入口。
 
-原声直剪先用 `ocs workbench route preview --located` 查看范围。现有分镜可用 `real-media-gate --workbench` 和 `master-plan --workbench` 核对证据并只规划一版。`package-delivery --master-plan` 沿用该单版计划的目标平台。
+旧项目原声直剪可用 `ocs workbench route preview --located` 查看范围。现有分镜可用 `real-media-gate --workbench` 和 `master-plan --workbench` 核对证据并只规划一版。`package-delivery --master-plan` 沿用该单版计划的目标平台。
 
 ## 可用子命令速查
 
 | 子命令 | 核心作用 |
 | --- | --- |
-| `subtitle-lint` | DNA 驱动字幕硬门禁（行长区间、口水垫话提醒、0 单字孤条、0 跨条断词、0 底部双字幕；未配置时按通用语义规则校验），产出 `.srt` 与 `subtitle_qa.json` |
+| `subtitle-lint` | DNA 驱动字幕硬门禁（行长区间、口水垫话提醒、单字停顿提醒、0 跨条断词、0 底部双字幕；未配置时按通用语义规则校验），产出 `.srt` 与 `subtitle_qa.json` |
 | `theme-tokens` | 导出动态双主题 CSS/JSON 动效 Token（含可选 `card_surface_style`、`layout_grammar`、`vertical_subtitle_policy`、`audio_playback_distinction`，以创作者 DNA 配置为准）、画幅安全区与下划线像素规则 |
 | `audit-source-gates` | DNA 驱动源码静态视觉门禁（Opt-In by Presence）：仅强制校验创作者 DNA 显式声明的 `card_surface_style`、`layout_grammar`、`BeforeAfterSlider` 规则，传入可选 `--shotlist` 时同步运行 `real_media_and_variety_gate`，未声明项标注 `skipped: true` |
 | `real-media-gate` | DNA 驱动的 Opt-In 真实媒体与视觉介质多样性门禁（`real_media_and_variety_gate`）：按 DNA 显式声明的 `visual_authenticity_policy` / `bespoke_motion_policy` 核查真实媒体占比、单一模板上限、连续同介质上限、`bespoke_motion_brief` 完备性及未履行 P0 素材缺口阻断 |

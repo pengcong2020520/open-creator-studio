@@ -33,6 +33,11 @@ def main() -> int:
     root = checkout()
     args = sys.argv[1:]
     engine = args[0].removeprefix("creator-").replace("-", "_") if args else ""
+    if engine in ("peek", "render"):
+        sys.path.insert(0, str(root))
+        sys.dont_write_bytecode = True
+        from engines.video_editing.src.direct import main as direct_main
+        return direct_main(engine, args[1:])
     if engine == "materials":
         choices = ("scan", "grant", "brief")
         if args[1:2] in ([], ["--help"], ["-h"]):
@@ -57,13 +62,15 @@ def main() -> int:
             return 0
         if args[:1] != ["--list"]:
             print("Usage: ocs <entry> [arguments...] | ocs --list | ocs --engines | ocs --version")
-            print("Start a local project: ocs workbench --help")
+            print("Direct edit without a project: ocs peek --help | ocs render --help")
+            print("Optional projects and archives: ocs workbench --help")
             print("Guides in the source checkout:")
+            print("  docs/guides/direct-editing.md")
             print("  docs/guides/workbench.md")
             print("  docs/guides/skill-installation.md")
-            print("\nDaily Skills:")
-        for skill in sorted((root / "skills").glob("creator-*/SKILL.md")):
-            print(skill.parent.name)
+            print("\nOptional Skill:")
+        if (root / "skills/creator-video-editing/SKILL.md").is_file():
+            print("creator-video-editing")
         return 0
     if engine not in entries:
         print("Unknown entry. Use ocs --list or ocs --engines.", file=sys.stderr)

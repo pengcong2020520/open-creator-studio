@@ -4,7 +4,7 @@
 
 ## 一、贡献新的社区公开风格包（`community-profiles/`）
 
-1. 使用 `creator-profile-coach` 初始化并调整好你的 `public/` 六份 JSON（可附可选 `public/growth_roadmap.md`）：
+1. 使用 `profile_coach` 引擎 初始化并调整好你的 `public/` 六份 JSON（可附可选 `public/growth_roadmap.md`）：
    ```bash
    ./engines/profile_coach/coach.sh init --target ./my-style --preset tech-warm-paper
    ./engines/profile_coach/coach.sh validate --profile ./my-style
@@ -19,7 +19,7 @@
 
 1. 从最新 `main` 切出清晰的功能分支（例如 `feat/<scope>` 或 `fix/<scope>`）。
 2. 引擎保持 **纯 Python 标准库优先、宿主 Agent 原生、0 外部付费 API Key、0 自动化平台爬虫**。
-3. 新增或修改 CLI 参数时，同步更新对应的 `skills/creator-*/SKILL.md`，确保文档与 `--help` 保持一致。
+3. 新增或修改 CLI 参数时，同步更新[直剪指南](docs/guides/direct-editing.md)或对应的[引擎参考](docs/usage.md)，确保文档与 `--help` 保持一致。
 
 ## 三、提 PR 前本地自检清单
 

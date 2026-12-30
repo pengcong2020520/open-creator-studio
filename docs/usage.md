@@ -1,9 +1,9 @@
 # 引擎命令与风格档案 · Engine commands and style profiles
 
-[简体中文首页](../README.md) · [English home](../README_EN.md) · [按任务选择、安装与卸载 Skill](guides/skill-installation.md) · [贡献与测试](../CONTRIBUTING.md)
+[简体中文首页](../README.md) · [English home](../README_EN.md) · [可选 Skill 安装与卸载](guides/skill-installation.md) · [贡献与测试](../CONTRIBUTING.md)
 
-只剪一段原声录屏时，可以直接[使用工作台](guides/workbench.md)，无需安装宿主插件或建立完整档案。本页介绍需要完整风格档案的原有引擎。工作台的 `档案/起点.json` 仅记录起点。
-For a recording with original sound, follow the [workbench guide](guides/workbench.md). The engine examples below use a separate style profile.
+只剪一段原声录屏时，可以使用[直剪命令](guides/direct-editing.md)，无需安装宿主插件或建立完整档案。本页介绍需要完整风格档案的原有引擎。工作台的 `档案/起点.json` 仅记录起点。
+For a recording with original sound, use [direct editing](guides/direct-editing.md). The engine examples below use a separate style profile.
 
 ## 在创作目录运行 · Work from a project
 
@@ -45,8 +45,8 @@ Use these scripts from the repository root or replace the script path with `"$OC
 | 数据复盘 · Growth Retro | [`creator-growth-retro`](reference/engines/growth-retro.md) | `./engines/growth_retro/retro.sh` |
 | 热点选题 · Topic Scout | [`creator-topic-scout`](reference/engines/topic-scout.md) | `./engines/topic_scout/scout.sh` |
 | 风格写稿 · Script Style | [`creator-script-style`](reference/engines/script-style.md) | `./engines/script_style/script.sh` |
-| 声音合成 · Voice Synthesis | `creator-voice-tts` | `./engines/voice_tts/voice.sh` |
-| 分镜导演 · Video Director | `creator-video-director` | `./engines/video_director/director.sh` |
-| 数字人出镜 · Digital Avatar | `creator-digital-human` | `./engines/digital_human/avatar.sh` |
-| 自动剪辑动效 · Video Editing | `creator-video-editing` | `./engines/video_editing/edit.sh` |
-| 独立质检 · QA Reviewer | `creator-qa-reviewer` | `./engines/qa_reviewer/review.sh` |
+| 声音合成 · Voice Synthesis | [`creator-voice-tts`](reference/engines/voice-tts.md) | `./engines/voice_tts/voice.sh` |
+| 分镜导演 · Video Director | [`creator-video-director`](reference/engines/video-director.md) | `./engines/video_director/director.sh` |
+| 数字人出镜 · Digital Avatar | [`creator-digital-human`](reference/engines/digital-human.md) | `./engines/digital_human/avatar.sh` |
+| 自动剪辑动效 · Video Editing | [`creator-video-editing`](reference/engines/video-editing.md) | `./engines/video_editing/edit.sh` |
+| 独立质检 · QA Reviewer | [`creator-qa-reviewer`](reference/engines/qa-reviewer.md) | `./engines/qa_reviewer/review.sh` |

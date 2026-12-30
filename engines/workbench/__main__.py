@@ -47,17 +47,8 @@ def route(intent: str, locked: bool, located: bool):
     if intent in ("picture", "preview", "final") and not located:
         steps = ["scan"] + steps
     result = {"steps": steps, "stop": stop, "writes": [], "locked_script": locked}
-    ownership = {
-        "creator-materials": ("brief", "assets", "library", "gallery"),
-        "creator-video-director": ("text", "compose"),
-        "creator-voice-tts": ("pronunciation", "dub"),
-        "creator-digital-human": ("portrait",),
-        "creator-video-editing": ("technique", "picture", "shot", "repair", "preview", "final", "package"),
-        "creator-insights": ("topic", "retro"),
-        "creator-qa-reviewer": ("review",),
-        "creator-profile-coach": ("profile", "choice"),
-    }
-    result["skill"] = next((k for k, intents in ownership.items() if intent in intents), None)
+    editing = ("technique", "picture", "shot", "repair", "preview", "final", "package")
+    result["skill"] = "creator-video-editing" if intent in editing else None
     if intent in ("brief", "shot", "dub", "portrait", "repair"):
         result["permission"] = {"check_before": steps[0], "auto_grant": False, "on_missing": "stop"}
     if intent == "dub":

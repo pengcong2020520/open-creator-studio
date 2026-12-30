@@ -105,6 +105,7 @@ def subtitle_lint_and_emit(
     min_chars: Optional[int] = None,
     max_chars: Optional[int] = None,
     language: Optional[str] = None,
+    preserve_text: bool = False,
 ) -> Dict[str, Any]:
     if isinstance(manifest_or_lines, dict):
         rows = manifest_or_lines.get("beats")
@@ -179,7 +180,7 @@ def subtitle_lint_and_emit(
             issues.append({"index": idx, "code": "E_EMPTY_SUBTITLE", "detail": "Empty subtitle after cleaning"})
             continue
         if clean_len <= 1:
-            issues.append({"index": idx, "code": "E_SINGLE_CHAR_ORPHAN", "detail": f"Single-char orphan line: {raw_text!r}"})
+            issues.append({"index": idx, "code": "W_SINGLE_CHAR_PAUSE", "detail": f"Check intentional pause: {raw_text!r}"})
         elif eff_min is not None and clean_len < eff_min and not is_exempt_short:
             issues.append({"index": idx, "code": "E_LINE_TOO_SHORT", "detail": f"Length {clean_len} < min {eff_min}"})
         if eff_max is not None and clean_len > eff_max:
@@ -187,6 +188,8 @@ def subtitle_lint_and_emit(
         if broken_endings and raw_text.endswith(broken_endings):
             issues.append({"index": idx, "code": "E_BROKEN_WORD_END", "detail": f"Line ends with dangling particle: {raw_text!r}"})
 
+        if preserve_text:
+            final_line = raw_text
         srt_blocks.append(f"{idx}\n{_fmt_srt_time(start_s)} --> {_fmt_srt_time(end_s)}\n{final_line}\n")
         cleaned_entries.append({"index": idx, "start_s": start_s, "end_s": end_s, "text": final_line, "char_count": clean_len})
 

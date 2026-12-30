@@ -14,9 +14,16 @@ from .workbench_media import LOCAL, inspect_media, probe, require, run, scan_out
 
 RATE = 48000
 FF = ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-n"]
+AAC = ["-c:a", "aac", "-b:a", "192k", "-ar", str(RATE)]
 LOSSLESS = ["-c:v", "libx264", "-preset", "veryfast", "-qp", "0", "-bf", "0",
             "-pix_fmt", "yuv420p", "-fps_mode", "passthrough", "-enc_time_base:v", "1:1000000",
             "-video_track_timescale", "1000000"]
+
+
+def playback_filter(duration, *, normalize=True):
+    # Reset the concatenated time base after compensating for limiter lookahead.
+    level = "loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000," if normalize and duration >= 400 else ""
+    return level + f"alimiter=limit=0.84:level=0:latency=1,asetpts=N/SR/TB,atrim=end_sample={duration * 48}"
 
 
 def pcm(path: Path, channels: int, *, formats=LOCAL[-1], gain_db=0, limit_ms=None):
@@ -145,14 +152,14 @@ def mix(stem, bed, first, last):
     return mixed
 
 
-def subtitles(lines):
+def subtitles(lines, *, preserve_text=False):
     if not lines:
         return b""
     rows = [{"start_s": line["output_ms"][0] / 1000, "end_s": line["output_ms"][1] / 1000,
              "text": line["caption"]} for line in lines]
-    result = subtitle_lint_and_emit(rows)
+    result = subtitle_lint_and_emit(rows, preserve_text=preserve_text)
     require(result["ok"], "CAPTION_TIMING_OR_TEXT")
-    require(result["srt_text"].splitlines()[2::4] == [row["text"] for row in rows],
+    require(preserve_text or result["srt_text"].splitlines()[2::4] == [row["text"] for row in rows],
             "CAPTION_NORMALIZATION_REQUIRED")
     return result["srt_text"].strip().encode() + b"\n"
 
@@ -195,7 +202,8 @@ def picture_patch(path, source, source_ms, size, box=None):
     require(abs(round(duration * 1000) - (end - start)) <= 1, "PICTURE_NOT_FRAME_ALIGNED")
 
 
-def mux(dest, before, audio, captions, picture, interval, times, duration, *, marker="ocs-cut-v1:preview:repair"):
+def mux(dest, before, audio, captions, picture, interval, times, duration, *,
+        marker="ocs-cut-v1:preview:repair", playback=False):
     args = [*FF, "-filter_complex_threads", "1", *LOCAL, "-i", str(before)]
     inputs = 1
     if picture:
@@ -211,10 +219,11 @@ def mux(dest, before, audio, captions, picture, interval, times, duration, *, ma
         video_map = ["-map", "0:v:0", "-c:v", "copy"]
     if audio:
         args += ["-f", "wav", "-i", str(audio)]
-        audio_map = ["-map", f"{inputs}:a:0", "-c:a", "alac"]
+        codec = [*AAC, "-af", playback_filter(duration)] if playback else ["-c:a", "alac"]
+        audio_map = ["-map", f"{inputs}:a:0", *codec]
         inputs += 1
     else:
-        audio_map = ["-map", "0:a:0", "-c:a", "copy"]
+        audio_map = ["-map", "0:a:0?" if playback else "0:a:0", "-c:a", "copy"]
     subtitle_map = []
     if captions:
         args += ["-f", "srt", "-i", str(captions)]

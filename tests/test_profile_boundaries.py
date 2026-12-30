@@ -83,7 +83,7 @@ class ProfileBoundaries(unittest.TestCase):
 
     def test_d02_install_preflight_backup_and_replay(self):
         host = self.td / "skills"
-        custom = host / "creator-voice-tts" / "custom.md"
+        custom = host / "creator-video-editing" / "custom.md"
         custom.parent.mkdir(parents=True)
         custom.write_text("local customization")
 

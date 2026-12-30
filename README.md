@@ -2,52 +2,47 @@
 
 [验证流程](./.github/workflows/ci.yml) · [MIT](./LICENSE)
 
-[English](./README_EN.md) · [工作台指南](./docs/guides/workbench.md) · [按任务找 Skill](./docs/guides/skill-installation.md)
+[English](./README_EN.md) · [直剪命令](./docs/guides/direct-editing.md) · [可选安装](./docs/guides/skill-installation.md)
 
-Open Creator Studio 是给视频创作者用的本地工作台。已有一段录屏，可以保留原声、剪掉等待时间，先看剪辑单，再决定是否做预览。只想改稿、核对读音或复盘数据，也可以单独选用对应的工具。
+在同一个会话里看原片、听原声、改剪法。只需指定获准使用的文件、时段和用途，就能试剪一版。无需建期、填写修订指纹或安装 Skill。
 
-## 先看看工作台
+## 先看一刀怎么剪
 
-[七个离线分库](./docs/guides/workbench-gallery.md)可以搜索、试听，也可以切换原画和效果进行对比。试着搜“先别告诉我答案”，看看赛道上的两次变化。选好后可把备选清单交给助手。
+> 只用这段录屏。先放 7 到 12.5 秒的结果，再接开头 3 秒的操作，最后重放一次结果。保留原声。
 
-把这句话发给能访问本地源码的助手即可试用。
+| 想核对什么 | 可以直接拿到什么 |
+| --- | --- |
+| 点击前有没有停顿？ | `ocs peek` 输出一段带源时码和原声的 MP4，可另取静帧 |
+| 把结果放到开头好不好懂？ | `ocs render` 按指定顺序拼接、重放，也能给剪好的视频混音、加字幕 |
 
-> 请在我选定的仓库外新文件夹里，按画廊指南建一份七库试用工作台，打开中文导航给我看。只用自带练习，不读我的素材，也不开启学习。
+助手能直接看听和剪辑时，两条命令都可以跳过。需要多留半秒，就接着在同一个会话里说。
 
-正式项目按中文标题分期。双击“工作台导航”，能直接复制任务给助手。打开“本期”写备注，查看素材放在哪里、下一步可以做什么。
+## 用合成录屏试一次
 
-## 建立第一期
-
-在 macOS 或 Linux 上使用 Python 3.11+。下载代码后进入仓库根目录（例如从上一级运行 `cd open-creator-studio`）。
-为工作台选择仓库外的新目录。下列命令只创建本地记录，无需宿主、账号、媒体素材或 FFmpeg。
+在 macOS 或 Linux 上准备 Python 3.11+、FFmpeg（含 libx264）和 ffprobe。下载源码，在终端进入仓库根目录（如 `cd open-creator-studio`）。
+下面只使用临时目录里的测试图与单音信号。
 
 ```bash
 ./scripts/ocs --list
-root="$HOME/创作工作台"
-./scripts/ocs workbench init --root "$root" &&
-  ./scripts/ocs workbench create --root "$root" --series 练习 --title 日期筛选 --platform youtube
+sample="$(mktemp -d)"
+ffmpeg -nostdin -v error -f lavfi -i testsrc2=s=320x180:r=24:d=13 \
+  -f lavfi -i sine=frequency=440:duration=13 -c:v libx264 -c:a aac "$sample/source.mp4"
+./scripts/ocs peek --source "$sample/source.mp4" --start 7 --end 12.5 --out "$sample/check"
+./scripts/ocs render --source "$sample/source.mp4" \
+  --segment 7 12.5 --segment 0 3 --segment 7 12.5 --out "$sample/cut.mp4"
 ```
 
-建好后，双击「创作工作台」中的 **00-工作台导航.html**，选「素材准备」。把获准的副本放到「日期筛选」的素材文件夹，用「本期」记下想法。复制的句子可先改再发，页面不会自动发送或读取素材。
+打开输出中 `output` 指向的文件。先看 `check/peek.mp4` 左下角从第 7 秒开始的时码，再看 14 秒的 `cut.mp4`。成片没有预览时码，最后 5.5 秒是重放。示例文件保存在本次临时目录中。
 
-重复建期会另开文件夹。以后可请助手按需整理[离线画廊](./docs/guides/workbench-gallery.md)，再从同一张导航页打开。
+## 按需查阅
 
-## 接下来做什么
-
-| 目标 | 从哪里开始 |
+| 要做的事 | 去哪里看 |
 | --- | --- |
-| 用原声剪一段录屏 | [工作台指南](./docs/guides/workbench.md)讲解如何登记许可、看剪辑单、预览和复核。处理媒体时再检查 FFmpeg 和 ffprobe |
-| 推敲讲法或锁稿换画面 | [内容编导](./docs/guides/direction.md)介绍如何核对素材、按句确认、交接镜头选择和回退 |
-| 只提选题或核对发布记录 | [选题与复盘](./docs/guides/workbench-insights.md)可先看一份记录，按需留存 |
-| 找跨期材料或试一种做法 | [按分区查引用](./docs/guides/library.md) · [浏览离线画廊](./docs/guides/workbench-gallery.md) · [查技法与对照](./docs/reference/workbench-techniques.md) · [用独立样本试剪](./docs/guides/learning.md) |
-| 接入 Codex、Antigravity 等宿主 | `./scripts/install_skills.sh --list` 列出八个 Skill。[按任务查找、安装与卸载](./docs/guides/skill-installation.md) |
-| 延续原有项目 | [引擎命令与档案切换](./docs/usage.md)保留 `profile_coach` 等原有入口，可继续使用[社区风格包](./community-profiles/) |
-| 核对输入和输出 | [录屏媒体接口](./docs/reference/workbench-media.md) · [编辑器探测范围](./docs/reference/editor-probe.md) · [档案规范](./spec/creator-dna-v1/SPEC.md) |
-| 了解设计沿革 | [原有 Skill 架构图](./docs/assets/architecture.svg) · [早期设计](./docs/MASTER_PLAN.md) · [工作台迁移基线](./docs/reviews/workbench-p0-baseline.md) |
-
-日常可选素材准备、内容编导、配音、数字人、视频剪辑师、选题与复盘、独立审片、个人档案。每期选一个平台。用声和出镜需单独授权，学习默认关闭。示例只使用测试信号。
-
-[安装迁移指南](./docs/guides/skill-installation.md)说明如何保留旧项目。原有十个引擎仍可通过命令调用。脚本可生成本地文件。宿主自动发现和原生编辑器写入需另行验证。
+| 换自己的素材、配人声和底音、加 SRT | [直剪参数与常见问题](./docs/guides/direct-editing.md) |
+| 给本地助手一份剪辑提示 | [安装、升级和回滚唯一的可选 Skill](./docs/guides/skill-installation.md) · [百字偏好卡](./docs/reference/preferences.md) |
+| 明确需要配音、出镜、复盘或建档 | [专项操作与许可](./docs/reference/on-demand.md) |
+| 继续旧项目或保留授权、版本和审片记录 | [可选项目模式 `ocs workbench`](./docs/guides/workbench.md) · [离线画廊](./docs/guides/workbench-gallery.md) · [旧引擎和社区档案](./docs/usage.md) |
+| 查阅设计和实现 | [原声剪辑接口](./docs/reference/workbench-media.md) · [编辑器探测](./docs/reference/editor-probe.md) · [早期设计](./docs/MASTER_PLAN.md) |
 
 ## 共建与许可
 

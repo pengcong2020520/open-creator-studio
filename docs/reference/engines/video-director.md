@@ -1,6 +1,6 @@
 # `creator-video-director`（视频策划与分镜导演引擎）
 
-本 Skill 读取 `creator-dna/v1` 中的视觉与剪辑语法，通过 `engines/video_director/director.sh` 确定性生成分镜方案、执行 5 大硬门禁校验并渲染离线 HTML 分镜审稿板（0 外链 CDN、0 付费 API）。
+本引擎读取 `creator-dna/v1` 中的视觉与剪辑语法，通过 `engines/video_director/director.sh` 确定性生成分镜方案、执行 5 大硬门禁校验并渲染离线 HTML 分镜审稿板（0 外链 CDN、0 付费 API）。
 
 本页的 `./engines/…` 命令从仓库根目录运行。安装后，在创作目录用 `"<技能安装目录>/ocs" video_director` 替换脚本路径，保留其余参数。先加 `--help` 验证入口。
 
@@ -18,7 +18,7 @@
 
 ## 从规划到实证
 
-规划只给出候选介质与待采集任务。传入配音清单时，按 `source_line` 关联拆拍，保留实际起点、停顿和尾垫。正式校验与剪辑、独立 QA 共用 `--asset-manifest`，示例见 [素材与评审契约](../../spec/creator-dna-v1/SPEC.md#素材与评审契约)。
+规划只给出候选介质与待采集任务。传入配音清单时，按 `source_line` 关联拆拍，保留实际起点、停顿和尾垫。正式校验与剪辑、独立 QA 共用 `--asset-manifest`，示例见 [素材与评审契约](../../../spec/creator-dna-v1/SPEC.md#素材与评审契约)。
 
 启用 `bespoke_motion_policy` 时，跨镜复用同一生成静帧的路径或 ID 会报 `E_DUP_GENERATED_IMAGE`。允许重复的参考图须在对应镜头标明 `reusable_reference: true`。
 

@@ -1,8 +1,8 @@
 # `creator-digital-human`（克制数字人规划、打包与质检引擎）
 
-本 Skill 读取 `public/edit_grammar.json` 与本地 `private/avatar/avatar_registry.json`（0 权重入仓、0 个人路径/哈希硬编码），通过 `engines/digital_human/avatar.sh` 执行规划、Colab Drive 持久化打包、6 道硬门禁验收与 `ffmpeg` 叠层命令生成。
+本引擎读取 `public/edit_grammar.json` 与本地 `private/avatar/avatar_registry.json`（0 权重入仓、0 个人路径/哈希硬编码），通过 `engines/digital_human/avatar.sh` 执行规划、Colab Drive 持久化打包、6 道硬门禁验收与 `ffmpeg` 叠层命令生成。
 
-本页的 `./engines/…` 命令从仓库根目录运行。安装后，在创作目录用 `"<技能安装目录>/ocs" digital_human` 替换脚本路径，保留其余参数。先加 `--help` 验证入口。
+请先核对[声像用途、处理环境与离线缓存](../on-demand.md)。本页的 `./engines/…` 命令从仓库根目录运行。安装后，在创作目录用 `"<技能安装目录>/ocs" digital_human` 替换脚本路径，保留其余参数。先加 `--help` 验证入口。
 
 ## 可用子命令速查
 

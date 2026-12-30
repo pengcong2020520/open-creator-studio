@@ -2,52 +2,47 @@
 
 [CI workflow](./.github/workflows/ci.yml) · [MIT](./LICENSE)
 
-[简体中文](./README.md) · [Workbench guide](./docs/guides/workbench.md) · [Find a Skill](./docs/guides/skill-installation.md)
+[简体中文](./README.md) · [Direct editing](./docs/guides/direct-editing.md) · [Optional installation](./docs/guides/skill-installation.md)
 
-Open Creator Studio is a local workbench for video creators. Keep the original sound of a screen recording, cut out waits and inspect the edit list before making a preview. You can also use individual tools to revise a script, check pronunciation or analyze your own data.
+Watch the footage, listen to the original sound and refine the cut in one conversation. Specify the files, intervals and uses you have permission for. You can start without a project, a revision ID or a Skill installation.
 
-## Try the offline gallery
+## See the cut
 
-[Browse seven local collections](./docs/guides/workbench-gallery.md), switch between the original and the effect in one player, and save a shortlist. Search for “先别告诉我答案” to see how delaying the reveal changes a race.
+> Use this recording only. Show the result at 7–12.5 seconds, then the first three seconds of setup. Replay the result once. Keep the original sound.
 
-Give a local assistant with access to this checkout one request.
+| What do you want to check? | What you get |
+| --- | --- |
+| Was there a pause before the click? | `ocs peek` makes an MP4 with source time and sound, plus optional stills |
+| Does showing the result first work? | `ocs render` joins and replays clips in the requested order. It can also mix audio and add subtitles to an existing cut |
 
-> Follow the gallery guide to create a practice workspace with all seven collections in a new folder I choose outside the repository. Open its Chinese navigation page. Use only the built-in exercises and leave my files and learning settings alone.
+Skip either command when your assistant can already view, listen and edit. Ask for another half second in the same conversation.
 
-Episode folders use the title you choose. Open the local guide to copy a request, or open the episode notes to see where to put files and what to do next.
+## Try it with a test recording
 
-## Create your first episode
-
-Use Python 3.11+ on macOS or Linux. Open the checkout root in a terminal (for example, run `cd open-creator-studio` from its parent).
-Choose a new folder outside any Git repository. This exercise only creates local records. You can do it without a host app, account, media or FFmpeg.
+On macOS or Linux, use Python 3.11+, FFmpeg with libx264, and ffprobe. Download the source and enter the checkout root (for example, `cd open-creator-studio`).
+This example uses only a test pattern and a tone in a temporary directory.
 
 ```bash
 ./scripts/ocs --list
-root="$HOME/创作工作台"
-./scripts/ocs workbench init --root "$root" &&
-  ./scripts/ocs workbench create --root "$root" --series 练习 --title 日期筛选 --platform youtube
+sample="$(mktemp -d)"
+ffmpeg -nostdin -v error -f lavfi -i testsrc2=s=320x180:r=24:d=13 \
+  -f lavfi -i sine=frequency=440:duration=13 -c:v libx264 -c:a aac "$sample/source.mp4"
+./scripts/ocs peek --source "$sample/source.mp4" --start 7 --end 12.5 --out "$sample/check"
+./scripts/ocs render --source "$sample/source.mp4" \
+  --segment 7 12.5 --segment 0 3 --segment 7 12.5 --out "$sample/cut.mp4"
 ```
 
-Double-click **00-工作台导航.html** in the new workspace. Choose 素材准备 (prepare material), put a permitted copy in the episode’s 素材 folder, and add notes in 本期.md. Edit the suggested request before sending it to your local assistant. The guide never sends messages or scans files.
-
-Creating another episode makes a separate folder. When you build the [offline gallery](./docs/guides/workbench-gallery.md), reopen the same page to browse it.
+Open the files named in each `output` field. In `check/peek.mp4`, the clock at the bottom left starts at seven seconds. The 14-second `cut.mp4` has no preview clock and ends with a 5.5-second replay. The files stay in the temporary directory.
 
 ## Where to go next
 
-| Goal | Start here |
+| Goal | Guide |
 | --- | --- |
-| Edit a recording with its original audio | [Workbench guide](./docs/guides/workbench.md) covers permissions, edit lists, previews and review. Media processing needs FFmpeg and ffprobe |
-| Develop a story or change a shot | [Direction guide (Chinese)](./docs/guides/direction.md) covers evidence, line approvals, shot choices and rollback |
-| Explore a topic or check a published version | [Topic and retrospective guide](./docs/guides/workbench-insights.md) |
-| Look up material or try an idea | [Reference index](./docs/guides/library.md) · [Offline gallery](./docs/guides/workbench-gallery.md) · [Editing techniques](./docs/reference/workbench-techniques.md) · [Isolated trials](./docs/guides/learning.md) |
-| Connect Codex, Antigravity or another host | `./scripts/install_skills.sh --list` shows the eight Skills. [Find a task, install or remove Skills](./docs/guides/skill-installation.md) |
-| Continue an existing project | [Engine commands and style profiles](./docs/usage.md) covers `profile_coach` and other existing commands. You can still use [community presets](./community-profiles/) |
-| Check inputs and outputs | [Media interface](./docs/reference/workbench-media.md) · [Editor probe scope](./docs/reference/editor-probe.md) · [Profile specification](./spec/creator-dna-v1/SPEC.md) |
-| Explore earlier designs | [Original Skill architecture](./docs/assets/architecture_en.svg) · [Early design](./docs/MASTER_PLAN.md) · [Workbench migration baseline](./docs/reviews/workbench-p0-baseline.md) |
-
-The eight daily tasks cover material preparation, story development, voice, digital presenters, editing, topic selection and retrospective, independent review, and personal preferences. Choose one platform per episode. Voice and likeness require separate permission. Learning is off by default. Practice audio uses test signals.
-
-[Installation and migration](./docs/guides/skill-installation.md) retain ten compatible engines. The scripts produce local files. Host discovery and writing into a native editor need separate verification.
+| Cut your own footage, mix a voice and background audio, add SRT | [Direct editing and troubleshooting](./docs/guides/direct-editing.md) |
+| Give a local assistant editing guidance | [Install, upgrade or restore the single optional Skill](./docs/guides/skill-installation.md) · [Short preference card](./docs/reference/preferences.md) |
+| Request voice, likeness, a retrospective or a profile | [Specialized tasks and permissions](./docs/reference/on-demand.md) |
+| Continue a project or keep versioned approvals and reviews | [Optional `ocs workbench` project mode](./docs/guides/workbench.md) · [Offline gallery](./docs/guides/workbench-gallery.md) · [Engines and profiles](./docs/usage.md) |
+| Explore the design | [Original sound interface](./docs/reference/workbench-media.md) · [Editor probe](./docs/reference/editor-probe.md) · [Earlier design](./docs/MASTER_PLAN.md) |
 
 ## Contributing and license
 
