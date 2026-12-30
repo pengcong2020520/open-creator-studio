@@ -58,18 +58,40 @@ def fingerprint(path: Path, previous: dict | None = None) -> dict | None:
     return {"identity": identity, "content": content}
 
 
-def receipt(target: Path, config: Path, managed: dict) -> bytes:
+def receipt_fields(target: Path, config: Path, managed: dict) -> dict:
     # Keep the launcher's repository field relative. Bind the inventory to this directory
     # and reject accidental edits before using it for removal.
     info, record = target.stat(), config.lstat()
-    data = {"repository": os.path.relpath(ROOT, target), "format": "ocs-install-v1",
+    return {"repository": os.path.relpath(ROOT, target), "format": "ocs-install-v1",
             "directory": [info.st_dev, info.st_ino], "record": [record.st_dev, record.st_ino],
             "managed": managed}
-    data["checksum"] = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+
+
+def encode_receipt(fields: dict) -> bytes:
+    checksum = hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
+    data = {**fields, "checksum": checksum}
     return (json.dumps(data, ensure_ascii=False, sort_keys=True) + "\n").encode()
 
 
-def inventory(target: Path, names: set[str], *, record=None) -> dict | None:
+def receipt(target: Path, config: Path, managed: dict) -> bytes:
+    return encode_receipt(receipt_fields(target, config, managed))
+
+
+def remap_device(entry: dict, old: int, new: int) -> bool:
+    """Translate only the device in a verified, single-volume v1 fingerprint tree."""
+    if not isinstance(entry, dict) or entry.keys() != {"identity", "content"}:
+        return False
+    identity, content = entry["identity"], entry["content"]
+    if (not isinstance(identity, list) or len(identity) != 4
+            or not all(type(n) is int for n in identity) or identity[0] != old):
+        return False
+    identity[0] = new
+    if stat.S_ISDIR(identity[2]):
+        return isinstance(content, dict) and all(remap_device(child, old, new) for child in content.values())
+    return (stat.S_ISLNK(identity[2]) or stat.S_ISREG(identity[2])) and isinstance(content, str)
+
+
+def inventory(target: Path, names: set[str], *, record=None, migration: bool = False) -> dict | None:
     config = record or target / CONFIG
     if config.is_symlink() or not config.is_file() or config.stat().st_nlink != 1:
         return None
@@ -83,9 +105,35 @@ def inventory(target: Path, names: set[str], *, record=None) -> dict | None:
     managed = data.get("managed") if isinstance(data, dict) else None
     # Only known basenames in the bundle may ever be moved.
     if (not isinstance(managed, dict) or not managed.keys() <= names
-            or not all(isinstance(value, dict) for value in managed.values())
-            or raw != receipt(target, config, managed)):
+            or not all(isinstance(value, dict) for value in managed.values())):
         return None
+    expected = receipt_fields(target, config, managed)
+    if raw == encode_receipt(expected):
+        return managed
+
+    # APFS may assign a different st_dev after a remount. Reconstruct the exact old
+    # bytes (including checkout, both live inodes and checksum) before translating.
+    directory = data.get("directory")
+    if not migration or not isinstance(directory, list) or len(directory) != 2:
+        return None
+    old, new = directory[0], expected["directory"][0]
+    if type(old) is not int or old < 0 or old == new or expected["record"][0] != new:
+        return None
+    expected["directory"][0] = expected["record"][0] = old
+    if raw != encode_receipt(expected):
+        return None
+    # A moved receipt describes the entries beside it in the backup or staging
+    # directory. Even edited retired entries must block a device transition.
+    for name, entry in managed.items():
+        path = config.parent / name
+        if not remap_device(entry, old, new):
+            return None
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        if fingerprint(path, entry) != entry:
+            return None
     return managed
 
 
@@ -264,7 +312,7 @@ def upgrade(target, skills, managed, copy, dry):
     backup = Path(tempfile.mkdtemp(prefix=".ocs-rollback-", dir=target.parent))
     saved = []
     try:
-        if inventory(target, own) != managed:
+        if inventory(target, own, migration=True) != managed:
             raise ValueError("Installation record changed")
         for entry in move:
             previous = backup / entry.name
@@ -272,7 +320,7 @@ def upgrade(target, skills, managed, copy, dry):
             saved.append(entry)
             if entry.name != CONFIG and fingerprint(previous, managed[entry.name]) != managed[entry.name]:
                 raise ValueError(f"Entry changed during upgrade: {entry.name}")
-        if inventory(target, own, record=backup / CONFIG) != managed:
+        if inventory(target, own, record=backup / CONFIG, migration=True) != managed:
             raise ValueError("Installation record changed during upgrade")
         manifest = {p.name: [p.lstat().st_ino, p.lstat().st_mtime_ns] for p in backup.iterdir()}
         (backup / "inventory.json").write_text(json.dumps(manifest))
@@ -292,7 +340,7 @@ def restore(target, backup, managed, names, dry):
             or backup.resolve().parent != target.parent or not backup.is_dir()
             or managed is None or set(managed) != names - RETIRED):
         raise ValueError("Need the matching backup and current installation")
-    old = inventory(target, names, record=backup / CONFIG)
+    old = inventory(target, names, record=backup / CONFIG, migration=True)
     if old is None or not RETIRED.intersection(old):
         raise ValueError("Backup does not match this target and checkout")
     index = backup / "inventory.json"
@@ -324,7 +372,7 @@ def restore(target, backup, managed, names, dry):
                 path.rename(stage / name)
                 moved.append(path)
                 if name == CONFIG:
-                    valid = inventory(target, names, record=stage / name) == managed
+                    valid = inventory(target, names, record=stage / name, migration=True) == managed
                 else:
                     valid = fingerprint(stage / name, managed[name]) == managed[name]
                 if not valid:
@@ -406,7 +454,7 @@ def main() -> None:
             stack.callback(os.close, fd)
             fcntl.flock(fd, fcntl.LOCK_EX)
         names = {p.name for p in skills} | RETIRED | {"ocs"}
-        managed = inventory(target, names)
+        managed = inventory(target, names, migration=args.upgrade or args.restore is not None)
         legacy = RETIRED.intersection(managed or {}) or (
             managed is None and any(os.path.lexists(target / name) for name in RETIRED))
         if args.uninstall:
